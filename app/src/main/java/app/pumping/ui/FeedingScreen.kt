@@ -13,7 +13,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.pumping.data.*
 import app.pumping.domain.*
-import java.time.format.DateTimeFormatter
 
 @Composable
 fun FeedingScreen(records:List<Feeding>,s:Settings,now:Long,log:()->Unit,edit:(Feeding)->Unit,reminder:()->Unit) {
@@ -29,10 +28,7 @@ fun FeedingScreen(records:List<Feeding>,s:Settings,now:Long,log:()->Unit,edit:(F
         }}
         ordered.groupBy{dayOf(it.start)}.forEach { (date,rows) ->
             item(key=date.toString()) {
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                    Text(date.format(DateTimeFormatter.ofPattern("EEE d MMM")),Modifier.weight(1f))
-                    Text("${rows.size} ${if(rows.size==1)"feed" else "feeds"}")
-                }
+                DailyHistoryHeader(date,feedingDailyHistory(rows),true,s)
                 Spacer(Modifier.height(8.dp))
                 CardBlock {
                     rows.forEachIndexed { index,f ->

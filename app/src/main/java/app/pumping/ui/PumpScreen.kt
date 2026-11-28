@@ -14,7 +14,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.pumping.data.*
 import app.pumping.domain.*
-import java.time.format.DateTimeFormatter
 
 @Composable
 fun PumpScreen(
@@ -65,11 +64,7 @@ fun PumpScreen(
             .groupBy { dayOf(it.start) }
             .forEach { (date, rows) ->
                 item(key = date.toString()) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(date.format(DateTimeFormatter.ofPattern("EEE d MMM")))
-                        Text("${rows.size} / ${rows.sumOf {it.activeSeconds}/60} min")
-                        Text(quantity(rows.sumOf { it.volume }, s), fontWeight = FontWeight.Bold)
-                    }
+                    DailyHistoryHeader(date,pumpDailyHistory(rows),false,s)
                     Spacer(Modifier.height(8.dp))
                     CardBlock {
                         rows.forEachIndexed { i, row ->

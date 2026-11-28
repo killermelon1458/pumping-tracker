@@ -42,6 +42,7 @@ Version| Purpose
 1.5.1-dev| Feeding multiselect/nursing, editor consistency, Room 8 and native backup v6
 1.5.2-dev| Physical-acceptance Feeding Time tile/label corrections and reminder behavior audit
 1.5.3-dev| Feeding visual parity, Stats intake summaries and single-occurrence reminders
+1.5.4-dev| Shared four-field daily history headers with partial/missing totals
 
 The historical "1.4.0-beta.1" release is grandfathered into the convention.
 
@@ -74,6 +75,7 @@ Version| Version code
 1.5.1-dev| 19
 1.5.2-dev| 20
 1.5.3-dev| 21
+1.5.4-dev| 22
 
 Development and beta builds of the same revision may share a version code because their Android application IDs differ.
 
@@ -137,7 +139,7 @@ Stage development builds under:
 
 `dev-builds/VERSION/Pumping-VERSION.apk`
 
-For the current checkpoint: `dev-builds/1.5.3-dev/Pumping-1.5.3-dev.apk`.
+For the current checkpoint: `dev-builds/1.5.4-dev/Pumping-1.5.4-dev.apk`.
 
 Each development version directory retains its APK, checksum, automatic `.build.json` verification report, and `BUILD_INFO.md` with actual test results and limitations. `dev-builds/` is ignored by Git but remains available locally for Syncthing; ignoring a directory does not remove it or disable synchronization.
 
