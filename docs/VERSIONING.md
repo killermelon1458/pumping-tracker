@@ -37,6 +37,10 @@ Version| Purpose
 1.4.8-beta| Promotion of the accepted 1.4.8 development milestone
 1.4.9-dev| History cleanup, stash timestamp/discard parity, independent editor layouts and global picker style
 1.4.10-dev| Scrollable customization footer and compact section layout rows
+1.4.10-beta| Accepted public editor-customization milestone
+1.5.0-dev| Independent Feeding tracker, formulas, optional stock integration, Room 7 and native backup v5
+1.5.1-dev| Feeding multiselect/nursing, editor consistency, Room 8 and native backup v6
+1.5.2-dev| Physical-acceptance Feeding Time tile/label corrections and reminder behavior audit
 
 The historical "1.4.0-beta.1" release is grandfathered into the convention.
 
@@ -46,7 +50,7 @@ Android version codes
 
 Android "versionCode" is an integer and must increase as development revisions advance.
 
-The current public baseline is "1.4.8-beta", version code 15. Historical "1.4.0-beta.1" uses code 7.
+The current public baseline is "1.4.10-beta", version code 17. Historical "1.4.0-beta.1" uses code 7.
 
 Examples:
 
@@ -64,6 +68,10 @@ Version| Version code
 1.4.8-beta| 15
 1.4.9-dev| 16
 1.4.10-dev| 17
+1.4.10-beta| 17
+1.5.0-dev| 18
+1.5.1-dev| 19
+1.5.2-dev| 20
 
 Development and beta builds of the same revision may share a version code because their Android application IDs differ.
 
@@ -127,7 +135,7 @@ Stage development builds under:
 
 `dev-builds/VERSION/Pumping-VERSION.apk`
 
-For the current checkpoint: `dev-builds/1.4.10-dev/Pumping-1.4.10-dev.apk`.
+For the current checkpoint: `dev-builds/1.5.2-dev/Pumping-1.5.2-dev.apk`.
 
 Each development version directory retains its APK, checksum, automatic `.build.json` verification report, and `BUILD_INFO.md` with actual test results and limitations. `dev-builds/` is ignored by Git but remains available locally for Syncthing; ignoring a directory does not remove it or disable synchronization.
 

@@ -137,7 +137,7 @@ internal fun EditorLayoutToolbar(store: SettingsStore, state: EditorLayoutState?
 /** Keyed presentation only: form values, drafts, authority and validation remain editor-owned. */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-internal fun EditorSections(state: EditorLayoutState, forced: Set<String> = emptySet(),
+internal fun EditorSections(state: EditorLayoutState, forced: Set<String> = emptySet(), forcedLabel: String = "Recorded information", unavailable: Set<String> = emptySet(),
     content: @Composable ColumnScope.(String) -> Unit) {
     val kind = state.kind
     val arrangement = state.arrangement
@@ -206,7 +206,7 @@ internal fun EditorSections(state: EditorLayoutState, forced: Set<String> = empt
             arrangement.order.forEachIndexed { index, id ->
                 val section = kind.sections.first { it.id == id }
                 val hidden = id in arrangement.hidden
-                if (state.editing || !hidden || id in forced) key(kind.key,id) {
+                if (state.editing || (id !in unavailable && (!hidden || id in forced))) key(kind.key,id) {
                     val lifted = state.draggingSection == id
                     val placement = if (state.editing) Modifier.animateBounds(this@LookaheadScope, boundsTransform = { _, _ -> if (lifted) snap() else tween(160) }) else Modifier
                     Box(Modifier.fillMaxWidth().then(placement)
@@ -246,7 +246,7 @@ internal fun EditorSections(state: EditorLayoutState, forced: Set<String> = empt
                                 }
                             }
                         }
-                        if (!state.editing && hidden && id in forced) Text("Recorded information", style = MaterialTheme.typography.labelSmall)
+                        if (!state.editing && hidden && id in forced) Text(forcedLabel, style = MaterialTheme.typography.labelSmall)
                         Box {
                             CompositionLocalProvider(LocalEditorInteraction provides !state.editing,
                                 LocalEditorCommit provides (!state.editing && !state.pickerMenuOpen)) {

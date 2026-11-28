@@ -15,17 +15,24 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.pumping.*
+import app.pumping.R
 import app.pumping.data.*
 import kotlinx.coroutines.delay
 
 @Composable
 fun PumpingRoot(vm: PumpViewModel) {
     val s by vm.settings.collectAsStateWithLifecycle()
+    val feedings by vm.feedings.collectAsStateWithLifecycle()
+    val openFeeding by vm.openFeeding.collectAsStateWithLifecycle()
     val sessions by vm.sessions.collectAsStateWithLifecycle()
     val pumps by vm.pumps.collectAsStateWithLifecycle()
     val phases by vm.phases.collectAsStateWithLifecycle()
@@ -39,6 +46,7 @@ fun PumpingRoot(vm: PumpViewModel) {
     var sheet by rememberSaveable { mutableStateOf("") }
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
     var bagId by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(openFeeding) { if(openFeeding) {tab=4;vm.openFeeding.value=false} }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -70,31 +78,35 @@ fun PumpingRoot(vm: PumpViewModel) {
         Scaffold(
             bottomBar = {
                 NavigationBar {
-                    val labels = listOf("Pump", "Stash", "Stats", "Profile")
+                    val labels = listOf("Pump", "Feeding", "Stash", "Stats", "Profile")
+                    // Keep existing saved navigation identities; Feeding gets a new stable ID.
+                    val routes = listOf(0,4,1,2,3)
                     val icons =
                         listOf(
                             Icons.Outlined.WaterDrop,
+                            Icons.Outlined.ChildCare,
                             Icons.Outlined.AcUnit,
                             Icons.Outlined.BarChart,
                             Icons.Outlined.Person,
                         )
                     labels.forEachIndexed { i, label ->
                         NavigationBarItem(
-                            selected = tab == i,
-                            onClick = { tab = i },
-                            icon = { Icon(icons[i], label) },
-                            label = { Text(label) },
+                            modifier = Modifier.testTag("tab-${label.lowercase()}"),
+                            selected = tab == routes[i],
+                            onClick = { tab = routes[i] },
+                            icon = { if(routes[i]==4) Icon(painterResource(R.drawable.ic_feeding_bottle),label,Modifier.size(24.dp)) else Icon(icons[i], label) },
+                            label = { Text(label,maxLines=1,overflow=TextOverflow.Ellipsis) },
                             colors =
                                 NavigationBarItemDefaults.colors(
                                     indicatorColor =
-                                        (if (i == 1) MaterialTheme.colorScheme.secondary
+                                        (if (routes[i] == 1) MaterialTheme.colorScheme.secondary
                                             else MaterialTheme.colorScheme.primary)
                                             .copy(alpha = 0.15f),
                                     selectedIconColor =
-                                        if (i == 1) MaterialTheme.colorScheme.secondary
+                                        if (routes[i] == 1) MaterialTheme.colorScheme.secondary
                                         else MaterialTheme.colorScheme.primary,
                                     selectedTextColor =
-                                        if (i == 1) MaterialTheme.colorScheme.secondary
+                                        if (routes[i] == 1) MaterialTheme.colorScheme.secondary
                                         else MaterialTheme.colorScheme.primary,
                                 ),
                         )
@@ -124,6 +136,7 @@ fun PumpingRoot(vm: PumpViewModel) {
                                 stashedSessionIds = bags.mapNotNull { it.bag.sourceSession }.toSet(),
                                 detailedSessionIds = detailedSessionIds.toSet(),
                             )
+                        4 -> FeedingScreen(feedings,s,now,{editId=null;sheet="feeding"},{editId=it.id;sheet="feeding"},{sheet="feedingReminder"},{sheet="formulas"})
                         1 ->
                             StashScreen(
                                 bags,
@@ -148,7 +161,7 @@ fun PumpingRoot(vm: PumpViewModel) {
         }
         if (sheet.isNotEmpty())
             Dialog(
-                onDismissRequest = { if (sheet !in listOf("session", "bag", "use")) sheet = "" },
+                onDismissRequest = { if (sheet !in listOf("session", "bag", "use", "feeding")) sheet = "" },
                 properties =
                     DialogProperties(
                         usePlatformDefaultWidth = false,
@@ -188,6 +201,9 @@ fun PumpingRoot(vm: PumpViewModel) {
                                 { sheet = "" },
                                 { sheet = "reminderSettings" },
                             )
+                        "feeding" -> if(editId==null || feedings.any{it.id==editId}) FeedingEditor(vm,s,feedings.find{it.id==editId},requestNotification,{sheet=""}) else Text("Loading feeding…")
+                        "feedingReminder" -> FeedingReminderScreen(vm,s,requestNotification,{sheet=""})
+                        "formulas" -> FormulaManager(vm,{sheet=""})
                         "bag" -> BagEditor(vm, s, { sheet = "" })
                         "use" -> UsageEditor(vm, s, bags, bagId, { sheet = "" })
                         "detail" ->

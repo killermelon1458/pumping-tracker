@@ -37,3 +37,13 @@ The notification small icon is an original white-alpha 24 dp milk-bottle vector 
 Use a Samsung One UI device to verify the status-bar silhouette, collapsed and expanded notifications, sound/vibration, heads-up configuration, locked-screen actions and notification-category settings. Test with Samsung sleeping/deep-sleeping/background restrictions, silent/DND modes, exact access granted/revoked, and POST_NOTIFICATIONS allowed/denied. An AOSP emulator cannot establish Samsung-specific rendering or battery behavior. Inexact alarms can be substantially delayed; Android idle alarm quotas can also delay a five-minute snooze even with precise access. A user force-stop in Android Settings suppresses alarms until the app is opened again.
 
 Android platform references: [alarm scheduling and restrictions](https://developer.android.com/develop/background-work/services/alarms), [exact access on Android 14+](https://developer.android.com/about/versions/14/changes/schedule-exact-alarms), [notification channels and user settings](https://developer.android.com/develop/ui/compose/notifications/channels).
+
+
+## Feeding reminders (1.5.0 development)
+
+Feeding has its own optional interval/reference controls in Feeding → Next Feeding and Profile, with automatic reminders off initially. Start is the default; End uses Start when no end was recorded. A manual schedule needs no prior feeding. Notification title is “It's time to feed”, with actual elapsed context at delivery, Snooze 5 min and Dismiss. The dedicated channel, notification ID, alarm kinds and persistent generations are separate from pumping reminders; these actions never cancel or reschedule a pumping alarm.
+
+The existing AlarmManager exact-access/inexact fallback and reboot/time-change receiver are reused. The selected interval is caregiver-configured and is not an age-based recommendation. Backups may restore interval/reference only when requested; they do not enable automatic Feeding alerts or restore live alarm generations. Phone-specific notification/battery limits still require physical testing. See [Feeding limitations](docs/FEEDING.md).
+
+
+For the owner-requested full audit of Feeding controls and actual scheduling edge cases, see [Feeding reminder behavior](docs/FEEDING_REMINDER_BEHAVIOR.md). The 1.5.2 presentation correction deliberately does not modify reminder production code; the audit identifies unresolved recurrence/manual-override/cancellation terminology for owner review.

@@ -96,6 +96,17 @@ fun DeleteRecordsDialog(
                                 "Pump kept: ${dateTime(it.start,s)} · ${quantity(it.volume,s)}. Other bags from this pump remain linked."
                             )
                         }
+                    val removedIds=removed.map{it.id}.toSet()
+                    val feedingAudits=p.feedingLinks.filter{it.bagRecordId in removedIds}
+                    if(feedingAudits.isNotEmpty()) {
+                        Text("Linked feeding records are kept. Deleted bags/transactions leave historical withdrawal snapshots:")
+                        feedingAudits.forEach { w ->
+                            val f=p.feedings.find{it.id==w.feedingId}
+                            Text("Bag #${w.bagNumber} · ${quantity(w.amount,s)} withdrawn at ${dateTime(w.time,s)} · feeding ${w.feedingRecordId}")
+                            if(f!=null)Text("Intake kept: ${dateTime(f.start,s)} · ${quantity(f.total,s)} consumed")
+                            else Text("The live feeding association was already removed; the withdrawal audit remains.")
+                        }
+                    }
                     if (p.deletedSession(related) != null) Text("Any timing intervals belonging to this pump session are also permanently removed.")
                     Text(
                         "Deletion is permanent and changes the affected totals. It does not record feeding, discard, donation or other milk use."

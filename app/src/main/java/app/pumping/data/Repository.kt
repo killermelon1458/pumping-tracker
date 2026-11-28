@@ -68,6 +68,8 @@ class Repository(val db: PumpDatabase) {
                     .distinctBy { it.id }
                     .sortedWith(compareBy<Bag> { it.number }.thenBy { it.id })
             val ids = bags.map { it.id }.toSet()
+            val feedingLinks = feeding.allWithdrawals().filter { it.bagId in ids }
+            val feedingIds = feedingLinks.mapNotNull { it.feedingId }.toSet()
             DeletionPlan(
                 target,
                 id,
@@ -76,6 +78,8 @@ class Repository(val db: PumpDatabase) {
                 dao.allMovements()
                     .filter { it.bagId in ids }
                     .sortedWith(compareBy<Movement> { it.time }.thenBy { it.id }),
+                feedingLinks,
+                feeding.allFeedings().filter { it.id in feedingIds },
             )
         }
 
@@ -178,6 +182,7 @@ class Repository(val db: PumpDatabase) {
             dao.insertMovement(
                 Movement(bagId = id, time = time, kind = reason, delta = -amount, notes = notes)
             )
+            validateInventoryLedger(bag,dao.allMovements().filter{it.bagId==id})
         }
 
     suspend fun transfer(id: String, location: String, days: Int, now: Long) =

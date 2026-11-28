@@ -31,6 +31,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun notificationOpened(intent: Intent?) {
+        val feedingToken=intent?.getStringExtra("feeding-notification-token").orEmpty()
+        if(feedingToken.isNotEmpty()) {
+            model.openFeeding.value=true
+            model.launch { model.app.reminders.receive(model.app,Intent(Reminders.FEED_DISMISS).putExtra("token",feedingToken)) }
+        }
         val token = intent?.getStringExtra("pump-notification-token").orEmpty()
         if (token.isNotEmpty())
             model.launch {

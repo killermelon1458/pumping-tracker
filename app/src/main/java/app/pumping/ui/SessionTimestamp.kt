@@ -32,16 +32,17 @@ import java.time.format.DateTimeFormatter
 @Composable
 internal fun SessionTimestamp(
     label: String, value: Long, settings: Settings, expanded: Boolean, enabled: Boolean,
-    openDate: () -> Unit, openTime: () -> Unit, cancelTime: () -> Unit, change: (Long) -> Unit,
+    openDate: () -> Unit, openTime: () -> Unit, cancelTime: () -> Unit, unset: Boolean = false, dateChange: ((Long) -> Unit)? = null, change: (Long) -> Unit,
 ) {
     val context = LocalContext.current
     val interactive = enabled && LocalEditorInteraction.current
     val latestValue by rememberUpdatedState(value)
     val latestChange by rememberUpdatedState(change)
+    val latestDateChange by rememberUpdatedState(dateChange)
     var calendarOpen by rememberSaveable { mutableStateOf(false) }
     val z = Instant.ofEpochMilli(value).atZone(ZoneId.systemDefault())
     val tag = label.lowercase(java.util.Locale.ROOT)
-    Column(Modifier.fillMaxWidth().testTag("timestamp-$tag").semantics { stateDescription = dateTime(value, settings) }) {
+    Column(Modifier.fillMaxWidth().testTag("timestamp-$tag").semantics { stateDescription = if(unset) "Not recorded" else dateTime(value, settings) }) {
         FlowRow(verticalArrangement = Arrangement.Center) {
             Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) { Text("$label:") }
             TextButton(onClick = {
@@ -52,7 +53,7 @@ internal fun SessionTimestamp(
             }
             Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) { Text("·") }
             TextButton(openTime, enabled = interactive, modifier = Modifier.testTag("$tag-time").semantics { contentDescription = "$label time" }) {
-                Text(clock(value, settings))
+                Text(if(unset) "Choose time" else clock(value, settings))
             }
         }
         if (expanded) key(label) {
@@ -65,7 +66,7 @@ internal fun SessionTimestamp(
     if (calendarOpen) DisposableEffect(context) {
         val initial = Instant.ofEpochMilli(latestValue).atZone(ZoneId.systemDefault())
         val dialog = DatePickerDialog(context, { _, year, month, day ->
-            latestChange(editorDate(latestValue, LocalDate.of(year, month + 1, day), ZoneId.systemDefault()))
+            (latestDateChange ?: latestChange)(editorDate(latestValue, LocalDate.of(year, month + 1, day), ZoneId.systemDefault()))
         }, initial.year, initial.monthValue - 1, initial.dayOfMonth)
         dialog.setOnDismissListener { calendarOpen = false }
         dialog.show()

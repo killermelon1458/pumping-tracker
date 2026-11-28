@@ -19,12 +19,17 @@ class Backup(private val repo: Repository, private val settings: SettingsStore) 
                 .put("freezer", current.freezerDays)
                 .put("deepDays", current.deepDays)
                 .put("savings", current.savingsPerLiter)
+                .put("feedingMinutes", current.feedingMinutes)
+                .put("feedingReference", current.feedingReference.name)
         return repo.db.withTransaction {
             repo.dao.reconcileDeletedLinks()
             repo.dao.synchronizeLegacyReservations()
             JSONObject()
                 .put("format", "Pumping")
-                .put("version", 4)
+                .put("version", 6)
+                .put("feedings", JSONArray().apply { repo.feeding.allFeedings().forEach { put(feedingJson(it)) } })
+                .put("formula_profiles", JSONArray().apply { repo.feeding.allFormulas().forEach { put(formulaJson(it)) } })
+                .put("feeding_withdrawals", JSONArray().apply { repo.feeding.allWithdrawals().forEach { put(withdrawalJson(it)) } })
                 .put("preferences_snapshot", preferences)
                 .put("session_phases", JSONArray().apply {
                     repo.dao.allPhases().forEach { p -> put(JSONObject().put("id", p.id)
@@ -159,14 +164,16 @@ class Backup(private val repo: Repository, private val settings: SettingsStore) 
         }
     }
 
-    suspend fun import(text: String, applyLegacySettings: Boolean = false) {
+    suspend fun import(text: String, applyLegacySettings: Boolean = false, replace: Boolean = false, replaceConfirmed: Boolean = false) {
+        require(!replace || replaceConfirmed) { "Replace requires explicit confirmation and a safety backup" }
         require(text.length <= LegacyFormat.MAX_BYTES) { "Backup exceeds 20 MB." }
         val root = LegacyFormat.parseJson(text)
-        val version = root.getInt("version")
-        require(root.getString("format") == "Pumping" && version in 1..4) {
+        val version = LegacyFormat.integer(root.get("version"),1,6)
+        require(root.getString("format") == "Pumping" && version in 1..6) {
             "Unsupported backup format"
         }
         validateNativeBackupFields(root, version)
+        val feedingData = parseFeedingBackup(root, version)
         fun JSONObject.nullLong(k: String) = if (isNull(k)) null else getLong(k)
         fun JSONObject.nullString(k: String) = if (isNull(k)) null else getString(k)
         fun objects(k: String): List<JSONObject> {
@@ -323,6 +330,7 @@ class Backup(private val repo: Repository, private val settings: SettingsStore) 
                                 "movement",
                                 "legacy-stash",
                                 "session-allocation",
+                                "feeding", "formula", "feeding-withdrawal",
                             )
                     ) {
                         "Invalid deletion marker."
@@ -341,9 +349,13 @@ class Backup(private val repo: Repository, private val settings: SettingsStore) 
             "Missing pump profile in backup"
         }
         repo.db.withTransaction {
+            if (replace) repo.clearAllRecordsForReplacement()
             val incomingState = DeletedRecords(incomingDeletions)
             require(
-                repo.dao.allSessions().none { incomingState.session(it.id) } &&
+                repo.feeding.allFeedings().none { incomingState.contains("feeding",it.id) } &&
+                    repo.feeding.allFormulas().none { incomingState.contains("formula",it.id) } &&
+                    repo.feeding.allWithdrawals().none { incomingState.contains("feeding-withdrawal",it.id) } &&
+                    repo.dao.allSessions().none { incomingState.session(it.id) } &&
                     repo.dao.allBags().none { incomingState.bag(it.id) } &&
                     repo.dao.allMovements().none { incomingState.movement(it.id) } &&
                     repo.dao.legacyRecords().none { incomingState.record(it) }
@@ -396,36 +408,7 @@ class Backup(private val repo: Repository, private val settings: SettingsStore) 
                 require(b.sourceSession == null || sessions.any { it.id == b.sourceSession }) {
                     "Missing source session"
                 }
-                val ledger = moves.filter { it.bagId == b.id }
-                require(
-                    ledger.count { it.kind == "ADD" } == 1 &&
-                        ledger.first { it.kind == "ADD" }.delta == b.initial
-                ) {
-                    "Invalid addition ledger"
-                }
-                var remaining = 0L
-                ledger
-                    .sortedWith(
-                        compareBy<Movement> { it.time }.thenBy { if (it.kind == "ADD") 0 else 1 }
-                    )
-                    .forEach { m ->
-                        require(
-                            m.time >= b.stored &&
-                                when (m.kind) {
-                                    "ADD" -> m.delta > 0
-                                    "TRANSFER" -> m.delta == 0L
-                                    "Feeding",
-                                    "Donation",
-                                    "Other",
-                                    "Discard" -> m.delta < 0
-                                    else -> false
-                                }
-                        ) {
-                            "Invalid inventory transaction"
-                        }
-                        remaining = Math.addExact(remaining, m.delta)
-                        require(remaining in 0..b.initial) { "Invalid inventory balance" }
-                    }
+                validateInventoryLedger(b,moves.filter { it.bagId==b.id },allowReturns=version>=5)
             }
             require(moves.all { m -> bags.any { it.id == m.bagId } }) { "Missing bag" }
             sessions.forEach { s ->
@@ -455,16 +438,7 @@ class Backup(private val repo: Repository, private val settings: SettingsStore) 
             val unionMoves = oldM.values.toList() + moves.filter { it.id !in oldM }
             val unionBags = oldB.values.toList() + bags.filter { it.id !in oldB }
             unionBags.forEach { b ->
-                var balance = 0L
-                unionMoves
-                    .filter { it.bagId == b.id }
-                    .sortedWith(
-                        compareBy<Movement> { it.time }.thenBy { if (it.kind == "ADD") 0 else 1 }
-                    )
-                    .forEach { m ->
-                        balance = Math.addExact(balance, m.delta)
-                        require(balance in 0..b.initial) { "Merged backup would overdraw a bag" }
-                    }
+                validateInventoryLedger(b,unionMoves.filter { it.bagId==b.id },allowReturns=true)
             }
             (oldS.values.toList() + sessions.filter { it.id !in oldS }).forEach { s ->
                 require(
@@ -481,6 +455,7 @@ class Backup(private val repo: Repository, private val settings: SettingsStore) 
             phases.filter { it.sessionId !in oldS }.forEach { repo.dao.insertPhase(it) }
             bags.filter { it.id !in oldB }.forEach { repo.dao.insertBag(it) }
             moves.filter { it.id !in oldM }.forEach { repo.dao.insertMovement(it) }
+            repo.mergeFeedingBackup(feedingData, state, unionBags, (oldM.values.toList() + moves.filter { it.id !in oldM }))
             val oldLegacy = repo.dao.legacyRecords().associateBy { it.kind to it.id }
             require(
                 legacyRecords.all { r ->

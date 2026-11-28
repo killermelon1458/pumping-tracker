@@ -10,14 +10,14 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import app.pumping.PumpViewModel
 
 @Composable
-fun ReminderDeliverySettings(vm: PumpViewModel, permission: () -> Unit) {
+fun ReminderDeliverySettings(vm: PumpViewModel, permission: () -> Unit, feeding: Boolean = false) {
     val context = LocalContext.current
     var refresh by remember { mutableIntStateOf(0) }
     var migrate by remember { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh++ }
     val exact = remember(refresh) { vm.app.reminders.canScheduleExact() }
     val allowed = remember(refresh) { vm.app.reminders.canNotify() }
-    val legacy = remember(refresh) { vm.app.reminders.usesLegacyChannel() }
+    val legacy = remember(refresh,feeding) { !feeding && vm.app.reminders.usesLegacyChannel() }
     Text(
         if (exact)
             "Precise alarms are available. Android battery and Do Not Disturb rules still apply."
@@ -41,7 +41,7 @@ fun ReminderDeliverySettings(vm: PumpViewModel, permission: () -> Unit) {
     TextButton(permission) { Text("Enable notification permission") }
     TextButton({
         try {
-            context.startActivity(vm.app.reminders.channelSettingsIntent())
+            context.startActivity(if(feeding)vm.app.reminders.feedingChannelSettingsIntent() else vm.app.reminders.channelSettingsIntent())
         } catch (_: ActivityNotFoundException) {
             vm.error.value = "Notification-channel settings are unavailable on this device."
         }
@@ -66,7 +66,7 @@ fun ReminderDeliverySettings(vm: PumpViewModel, permission: () -> Unit) {
                 vm.app.reminders.createDedicatedChannel()
                 refresh++
                 migrate = false
-                context.startActivity(vm.app.reminders.channelSettingsIntent())
+                context.startActivity(if(feeding)vm.app.reminders.feedingChannelSettingsIntent() else vm.app.reminders.channelSettingsIntent())
             },
         )
 }

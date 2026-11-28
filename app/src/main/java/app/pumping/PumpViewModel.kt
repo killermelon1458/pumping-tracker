@@ -15,6 +15,11 @@ class PumpViewModel(application: Application) : AndroidViewModel(application) {
     val app = application as PumpingApp
     val repo = app.repository
     val store = app.settings
+    val feedings = repo.feeding.feedings().stateIn(viewModelScope,SharingStarted.Eagerly,emptyList())
+    val formulas = repo.feeding.formulas().stateIn(viewModelScope,SharingStarted.Eagerly,emptyList())
+    val feedingWithdrawals = repo.feeding.withdrawals().stateIn(viewModelScope,SharingStarted.Eagerly,emptyList())
+    val openFeeding = MutableStateFlow(false)
+    val feedingAlarm = store.feedingAlarm.stateIn(viewModelScope,SharingStarted.Eagerly,FeedingAlarmState())
     val sessions =
         repo.dao
             .sessions()
@@ -38,6 +43,9 @@ class PumpViewModel(application: Application) : AndroidViewModel(application) {
         get() = Global.getInt(app.contentResolver, Global.BOOT_COUNT, 0)
 
     init {
+        launch { combine(store.settings,repo.feeding.feedings()) { s,rows ->
+            listOf(s.feedingMinutes,s.feedingReference,s.feedingAutomatic,rows.map { Triple(it.id,it.start,it.end) })
+        }.distinctUntilChanged().collect { app.feedingReminders.restore(app) } }
         launch {
             val t = store.timer.first()
             if (t.id.isNotEmpty() && repo.dao.session(t.id) != null)

@@ -57,7 +57,7 @@ class DatabaseMigrationTest {
         }
         val upgraded =
             Room.databaseBuilder(context, PumpDatabase::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,MIGRATION_6_7, MIGRATION_7_8)
                 .allowMainThreadQueries()
                 .build()
         try {
@@ -200,7 +200,7 @@ class DatabaseMigrationTest {
         }
         val upgraded =
             Room.databaseBuilder(context, PumpDatabase::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,MIGRATION_6_7, MIGRATION_7_8)
                 .allowMainThreadQueries()
                 .build()
         try {
@@ -263,7 +263,7 @@ class DatabaseMigrationTest {
             old.version=3
         } finally { old.close() }
         fun open()=Room.databaseBuilder(context,PumpDatabase::class.java,name)
-            .addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6).allowMainThreadQueries().build()
+            .addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6,MIGRATION_6_7, MIGRATION_7_8).allowMainThreadQueries().build()
         var upgraded=open()
         try {
             val dao=upgraded.dao();val s=dao.session("old")!!
@@ -327,7 +327,7 @@ class DatabaseMigrationTest {
                 old.version=3
             } finally { old.close() }
             val upgraded=Room.databaseBuilder(context,PumpDatabase::class.java,name)
-                .addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6).allowMainThreadQueries().build()
+                .addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6,MIGRATION_6_7, MIGRATION_7_8).allowMainThreadQueries().build()
             try {
                 val r=Repository(upgraded)
                 assertEquals(original.dao.allSessions().toSet(),r.dao.allSessions().toSet())
@@ -390,7 +390,7 @@ class DatabaseMigrationTest {
                 old.version=4
             } finally { old.close() }
             val upgraded=Room.databaseBuilder(context,PumpDatabase::class.java,name)
-                .addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6).allowMainThreadQueries().build()
+                .addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6,MIGRATION_6_7, MIGRATION_7_8).allowMainThreadQueries().build()
             try {
                 val r=Repository(upgraded)
                 assertEquals(original.dao.allSessions().toSet(),r.dao.allSessions().toSet())
@@ -470,7 +470,7 @@ class DatabaseMigrationTest {
                 old.version=5
             } finally { old.close() }
             val upgraded=Room.databaseBuilder(context,PumpDatabase::class.java,name)
-                .addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6).allowMainThreadQueries().build()
+                .addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6,MIGRATION_6_7, MIGRATION_7_8).allowMainThreadQueries().build()
             try {
                 val r=Repository(upgraded)
                 assertEquals(original.dao.allSessions().toSet(),r.dao.allSessions().toSet())

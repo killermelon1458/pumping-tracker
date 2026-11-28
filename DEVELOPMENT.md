@@ -1,5 +1,6 @@
 # Development builds and revision counters
 
+Current private milestone: **1.5.2-dev / code20**, Room8/nativev6. Older milestone sections below describe their historical state.
 The authoritative policy is [docs/VERSIONING.md](docs/VERSIONING.md). Pumping uses **MAJOR.MINOR.REVISION** with a build-channel suffix. The third number is an intentional revision counter, not strict Semantic Versioning.
 
 The published `1.4.0-beta.1` (code 7) remains unchanged. Stages 1–3 added breastfeeding context, pump profiles, power-pump intervals, Room 6 and native backup v4. Accepted UX baseline `1.4.7-dev` (code 14), commit `40c8e04` / tag `v1.4.7-dev`, retains independent date/time wheels, semantic discard and immediate Duration synchronization. Accepted `1.4.8-dev` (code 15), commit `70e373f` / annotated tag `v1.4.8-dev`, adds Stage 4A combined statistics filters and comparisons and is promoted unchanged to `1.4.8-beta` (code 15). Legacy-export improvements (Stage 4B) remain deferred. See [the implementation/acceptance plan](docs/NEXT_BETA_PLAN.md).
@@ -40,7 +41,7 @@ Use a disposable emulator for `./gradlew :app:connectedDebugAndroidTest`; instru
 Identical builds may be restaged; a different APK under an existing versioned filename fails without replacing it. Explicitly resolve/archive a candidate collision or advance the revision for changed distributable content. Keep previous versioned APKs. Tests are not invented by staging: retain commands/results in each development version directory's `BUILD_INFO.md` (release verification reports remain under `test-builds/`).
 
 ```bash
-adb install -r dev-builds/1.4.10-dev/Pumping-1.4.10-dev.apk
+adb install -r dev-builds/1.5.2-dev/Pumping-1.5.2-dev.apk
 ```
 
 Profile displays the variant's generated `BuildConfig.VERSION_NAME`, e.g. `1.4.10-dev`. Production updates retain their permanent ID/certificate and preserve all user data through tested migrations. See [RELEASE_SIGNING.md](RELEASE_SIGNING.md) for owner-configured external credentials, signing guards, verification and manual publication. The verifier reads the shared revision and stages `Pumping-<revision>-beta.apk` only after verifying a genuine release. A version convention alone does not authorize a release, tag, upload or publication. Each action still requires explicit owner authorization.
@@ -67,3 +68,19 @@ Owner-tested 1.4.9 remains an immutable artifact. Current development is **1.4.1
 ## 1.4.10 beta promotion checkpoint
 
 The owner physically accepted 1.4.10-dev and authorized a two-phase production promotion. Phase A commits accepted source and release documentation, then stops for owner-local signing using `./gradlew --no-daemon --no-configuration-cache :app:assembleRelease`. Release suffix/identity produce 1.4.10-beta/code 17 without changing the accepted application source. Phase B requires certificate/identity validation, signed 1.4.8-beta upgrade and focused fresh-install checks before authorized publication. Reuse the existing development test reports. See [release notes](docs/releases/1.4.10-beta.md); no Stage 4B/1.5.0 work.
+
+
+## 1.5.0 Feeding development milestone
+
+Current development is **1.5.0-dev / code 18**, above published 1.4.10-beta/code 17. The five tabs are Pump, Feeding, Stash, Stats and Profile. Feeding is independent of pumping and stock; optional stock withdrawals and consumed milk have distinct quantities and durable audit identities. Room 6→7 is additive; native JSON v5 retains v1–v4 and legacy iOS import compatibility. See [Feeding decisions](docs/FEEDING.md). No networking, synchronization framework or Stage 4B is included. New feeding layouts and live reminder schedules remain device-local; supported interval/reference preferences can be backed up without activating alarms on import.
+
+Use the existing version-derived staging workflow. This milestone is for owner physical-device review, with standard debug signing and separate development storage. Do not commit, tag, publish or use production signing without further authorization.
+
+
+## 1.5.1 Feeding UX and direct breastfeeding
+
+The 1.5.1-dev/code19 milestone preserved the1.5.0 APK and cumulative staged work. Room7→8 adds an independent direct-nursing flag/nullable measurement without reinterpreting old bottle sources; nativev6 retains v1–v5/iOS imports. [Feeding semantics](docs/FEEDING.md) define source combinations, mixed authority, optional timing, local end-toggle preference, stock invariants and independent Pump context. Profile groups equipment/supplies and separates parts; Pump's existing manager is accessible in the editor. No synchronization, auto associations, nursing timer or Stage4B. Stage for review only: no commit/tag/push/publication until separately authorized.
+
+## 1.5.2 physical-acceptance UI correction
+
+Feeding Time controls now keep Record end time last, with Duration first when enabled. Stash removal and Feeding notes use concise labels. Optional validation, timing state, Room8/nativev6 and reminder implementation are unchanged. [Reminder audit](docs/FEEDING_REMINDER_BEHAVIOR.md) explains actual behavior and pending owner design decisions. Test results, hash and physical-device checklist live in `dev-builds/1.5.2-dev/BUILD_INFO.md`. Preserve all earlier artifacts. No commit, tag, publication or Stage4B is authorized.

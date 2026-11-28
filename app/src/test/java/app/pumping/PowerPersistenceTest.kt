@@ -69,7 +69,7 @@ class PowerPersistenceTest {
         r.saveSession(s,listOf(Allocation(60000,"Freezer",180)),p);r.archivePumpProfile(profile.id,true)
         val bag=r.dao.linkedBags(s.id).single();r.useBag(bag.id,10000,"Donation",bag.stored+1,"Synthetic use")
         r.saveSession(s.copy(id="deleted",pumpProfileId=null),phases=powerPreset("deleted"));r.deleteSession("deleted")
-        val exported=backup(r).export();assertEquals(4,JSONObject(exported).getInt("version"))
+        val exported=backup(r).export();assertEquals(6,JSONObject(exported).getInt("version"))
         val other=memory()
         try {
             val repo=Repository(other);val b=backup(repo);b.import(exported);b.import(exported)
@@ -84,7 +84,7 @@ class PowerPersistenceTest {
         val old=Session(id="old",start=1000,end=61000,activeSeconds=60,volume=1000,breastfedBefore=BreastfeedingStatus.YES,pumpProfileId=p.id)
         r.saveSession(old)
         for(v in 1..3){
-            val root=JSONObject(backup(r).export()).put("version",v);root.remove("session_phases")
+            val root=JSONObject(backup(r).export()).put("version",v).apply { remove("feedings");remove("formula_profiles");remove("feeding_withdrawals") };root.remove("session_phases")
             val row=root.getJSONArray("sessions").getJSONObject(0);row.remove("powerStatus");row.remove("elapsedKnown")
             if(v<3){root.remove("pump_profiles");row.remove("pumpProfileId")};if(v==1)row.remove("breastfedBefore")
             val other=memory()
@@ -98,7 +98,7 @@ class PowerPersistenceTest {
     @Test fun invalidNativeIntervalsAndStalePhaseListsRollBack()=runBlocking {
         val s=session();val p=powerPreset(s.id);r.saveSession(s,phases=p);val text=backup(r).export()
         val malformed=listOf(
-            JSONObject(text).put("version",5),
+            JSONObject(text).put("version",7),
             JSONObject(text).apply{getJSONArray("session_phases").getJSONObject(0).put("sessionId","orphan")},
             JSONObject(text).apply{getJSONArray("session_phases").getJSONObject(0).put("position",99)},
             JSONObject(text).apply{getJSONArray("session_phases").getJSONObject(0).put("seconds",-1)},

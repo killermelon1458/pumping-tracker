@@ -54,6 +54,8 @@ data class DeletionPlan(
     val session: Session?,
     val bags: List<Bag>,
     val movements: List<Movement>,
+    val feedingLinks: List<FeedingWithdrawal> = emptyList(),
+    val feedings: List<Feeding> = emptyList(),
 ) {
     fun deletedSession(includeRelated: Boolean): Session? =
         if (target == DeleteTarget.SESSION || includeRelated) session else null

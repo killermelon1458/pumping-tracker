@@ -24,6 +24,9 @@ class Reminders(private val context: Context) {
         val PUMP_NOTIFICATION_ID = "pump".hashCode()
         const val SNOOZE = "pump-snooze-action"
         const val DISMISS = "pump-dismiss-action"
+        const val FEED_SNOOZE = "feeding-snooze-action"
+        const val FEED_DISMISS = "feeding-dismiss-action"
+        const val FEED_CHANNEL = "feeding-reminders"
     }
 
     private val mutex = Mutex()
@@ -36,6 +39,12 @@ class Reminders(private val context: Context) {
 
     /** An existing user's channel is never replaced or raised without explicit opt-in. */
     fun createChannels() {
+        if (manager.getNotificationChannel(FEED_CHANNEL) == null)
+            manager.createNotificationChannel(NotificationChannel(FEED_CHANNEL,"Feeding reminders",NotificationManager.IMPORTANCE_HIGH).apply {
+                description="Your chosen feeding reminders";enableVibration(true)
+                setSound(AndroidSettings.System.DEFAULT_NOTIFICATION_URI,AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build())
+                lockscreenVisibility=Notification.VISIBILITY_PRIVATE
+            })
         if (
             manager.getNotificationChannel(PUMP_CHANNEL) == null &&
                 manager.getNotificationChannel(LEGACY_CHANNEL) == null
@@ -86,6 +95,9 @@ class Reminders(private val context: Context) {
         Intent(AndroidSettings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
             .putExtra(AndroidSettings.EXTRA_APP_PACKAGE, context.packageName)
             .putExtra(AndroidSettings.EXTRA_CHANNEL_ID, pumpChannelId())
+
+    fun feedingChannelSettingsIntent() = Intent(AndroidSettings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+        .putExtra(AndroidSettings.EXTRA_APP_PACKAGE,context.packageName).putExtra(AndroidSettings.EXTRA_CHANNEL_ID,FEED_CHANNEL)
 
     fun exactSettingsIntent() =
         Intent(
@@ -165,7 +177,8 @@ class Reminders(private val context: Context) {
     fun notify(kind: String, title: String, message: String, token: String = ""): Boolean {
         if (!canNotify()) return false
         val channel =
-            if (kind == "pump") pumpChannelId()
+            if (kind == "feeding") FEED_CHANNEL
+            else if (kind == "pump") pumpChannelId()
             else if (manager.getNotificationChannel(LEGACY_CHANNEL) != null) LEGACY_CHANNEL
             else OTHER_CHANNEL
         if (
@@ -180,6 +193,7 @@ class Reminders(private val context: Context) {
                 Intent(context, MainActivity::class.java)
                     .setData(Uri.parse("pumping://notification/open/$kind/$token"))
                     .putExtra("pump-notification-token", if (kind == "pump") token else "")
+                    .putExtra("feeding-notification-token", if (kind == "feeding") token else "")
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
@@ -194,14 +208,16 @@ class Reminders(private val context: Context) {
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setCategory(Notification.CATEGORY_REMINDER)
                 .setShowWhen(true)
-        if (kind == "pump") {
+        if (kind == "pump" || kind == "feeding") {
+            val snoozeAction=if(kind=="feeding")FEED_SNOOZE else SNOOZE
+            val dismissAction=if(kind=="feeding")FEED_DISMISS else DISMISS
             n.addAction(
-                Notification.Action.Builder(null, "Snooze 5 min", action(SNOOZE, token)).build()
+                Notification.Action.Builder(null, "Snooze 5 min", action(snoozeAction, token)).build()
             )
             n.addAction(
-                Notification.Action.Builder(null, "Dismiss", action(DISMISS, token)).build()
+                Notification.Action.Builder(null, "Dismiss", action(dismissAction, token)).build()
             )
-            n.setDeleteIntent(action(DISMISS, token))
+            n.setDeleteIntent(action(dismissAction, token))
         }
         return try {
             manager.notify(kind.hashCode(), n.build())
@@ -309,6 +325,7 @@ class Reminders(private val context: Context) {
         mutex.withLock {
             reconcilePump(app)
             restoreOther(app)
+            app.feedingReminders.restore(app)
         }
 
     private suspend fun restoreOther(app: PumpingApp) {
@@ -362,6 +379,9 @@ class Reminders(private val context: Context) {
     suspend fun receive(app: PumpingApp, intent: Intent, now: Long = System.currentTimeMillis()) =
         mutex.withLock {
             val kind = intent.action ?: return@withLock
+            if(kind in listOf("feeding","feeding-snooze",FEED_SNOOZE,FEED_DISMISS)) {
+                app.feedingReminders.receive(app,intent,now);return@withLock
+            }
             if (kind in listOf("pump", "pump-snooze", SNOOZE, DISMISS)) {
                 // A killed process can start directly here; read timing and permissions at
                 // delivery.

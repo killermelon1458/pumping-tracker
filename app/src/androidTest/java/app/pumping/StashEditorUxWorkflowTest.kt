@@ -85,7 +85,7 @@ class StashEditorUxWorkflowTest {
   runBlocking{val bag=app().repository.dao.allBags().single();assertEquals(75000L,app().repository.dao.remaining(bag.id));val m=app().repository.dao.allMovements().single{it.delta<0};assertEquals("Donation",m.kind);assertEquals(-25000L,m.delta);assertEquals(11,Instant.ofEpochMilli(m.time).atZone(ZoneId.systemDefault()).hour)}
  }
  @Test fun useMilkRevertingReasonAndNotesClearsWarning(){
-  use();compose.onNodeWithText("Donation").performClick();compose.onNodeWithText("Feeding").performClick()
+  use();compose.onNodeWithText("Donation").performClick();compose.onNode(hasText("Feeding",substring=false) and hasAnyAncestor(hasTestTag("section-usage-reason"))).performClick()
   compose.onNodeWithTag("Notes (optional)").performScrollTo().performTextInput("Synthetic");closeKeyboard();cancel();compose.onNodeWithText("Discard usage draft?").assertExists()
   compose.onNodeWithTag("confirm-cancel").performClick();compose.onNodeWithTag("Notes (optional)").performTextClearance();closeKeyboard();Espresso.pressBack()
   compose.onNodeWithText("Discard usage draft?").assertDoesNotExist()

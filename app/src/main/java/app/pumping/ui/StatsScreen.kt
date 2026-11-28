@@ -160,11 +160,13 @@ fun StatsScreen(
             item { PumpComparison(groups, grouping, s) { groupingName = it.name } }
         } else item {
             CardBlock(Modifier.testTag("stats-stash-summary")) {
-                val added = ledger.filter { it.delta > 0 }.sumOf { it.delta }
+                val added = inventorySummary(ledger).added
+                val corrections = inventorySummary(ledger).corrections
                 val used = -ledger.filter { it.delta < 0 }.sumOf { it.delta }
                 Text("Added ${quantity(added,s)}")
-                Text("Used ${quantity(used,s)}")
-                Text("Net ${quantity(added-used,s)}", color = MaterialTheme.colorScheme.secondary)
+                Text("${if(corrections>0)"Withdrawn" else "Used"} ${quantity(used,s)}")
+                if(corrections>0)Text("Explicit stock corrections: +${quantity(corrections,s)}")
+                Text("Net ${quantity(added-used+corrections,s)}", color = MaterialTheme.colorScheme.secondary)
                 Text("Current inventory: ${quantity(bags.sumOf{it.remaining},s)}")
                 Text("Inventory totals are independent of Pump filters.", style = MaterialTheme.typography.bodySmall)
             }
@@ -264,13 +266,13 @@ fun StatsScreen(
         item {
             CardBlock {
                 Text("Estimated savings", style = MaterialTheme.typography.titleLarge)
-                val fed = moves.filter { it.kind == "Feeding" }.sumOf { -it.delta }
+                val fed = moves.filter { it.kind == "Feeding" }.sumOf { -it.delta } - moves.filter{it.kind=="RETURN"}.sumOf{it.delta}
                 val rate = s.savingsPerLiter.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO
                 Text(
                     "${java.math.BigDecimal(fed).divide(java.math.BigDecimal(1000000)).multiply(rate).setScale(2,java.math.RoundingMode.HALF_UP)} currency units"
                 )
                 Text(
-                    "Based on all-time milk used for feeding and your cost per liter in Profile, independent of Pump filters. An estimate, not a purchase record."
+                    "Based on all-time net stash withdrawals marked Feeding (not measured infant intake) and your cost per liter in Profile, independent of Pump filters. An estimate, not a purchase record."
                 )
             }
         }

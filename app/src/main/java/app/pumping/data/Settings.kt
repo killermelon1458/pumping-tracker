@@ -36,6 +36,10 @@ data class Settings(
     val expiryAlerts: Boolean = false,
     val lastExpiryAlert: Long = 0,
     val savingsPerLiter: String = "0",
+    val feedingMinutes: Int = 180,
+    val feedingReference: PumpReference = PumpReference.START,
+    val feedingAutomatic: Boolean = false,
+    val feedingRecordEnd: Boolean = false,
     val timePickerStyle: TimePickerStyle = TimePickerStyle.CLOCK_FACE,
 ) {
     fun days(location: String) =
@@ -107,6 +111,10 @@ class SettingsStore(
                 fridgeDays = p[intPreferencesKey("fridge")] ?: 4,
                 freezerDays = p[intPreferencesKey("freezer")] ?: 180,
                 deepDays = p[intPreferencesKey("deepDays")] ?: 365,
+                feedingMinutes = p[intPreferencesKey("feedingMinutes")] ?: 180,
+                feedingReference = PumpReference.from(p[stringPreferencesKey("feedingReference")]),
+                feedingAutomatic = stored[booleanPreferencesKey("feedingAutomatic")] ?: false,
+                feedingRecordEnd = stored[booleanPreferencesKey("feedingRecordEnd")] ?: false,
                 reminderMinutes = p[intPreferencesKey("reminderMinutes")] ?: 180,
                 nextPump = p[longPreferencesKey("nextPump")] ?: 0,
                 pumpReference = PumpReference.from(p[stringPreferencesKey("pumpReference")]),
@@ -153,6 +161,28 @@ class SettingsStore(
             it[intPreferencesKey("reminderMinutes")] = minutes
             it[stringPreferencesKey("pumpReference")] = reference.name
             it[intPreferencesKey("morningHour")] = morning
+        }
+    }
+
+    val feedingAlarm = store.data.map { p ->
+        FeedingAlarmState(enabled=p[booleanPreferencesKey("feedingEnabled")] ?: false,
+            automatic=p[booleanPreferencesKey("feedingAlarmAutomatic")] ?: false,
+            due=p[longPreferencesKey("feedingDue")] ?: 0, token=p[stringPreferencesKey("feedingToken")] ?: "",
+            basis=p[stringPreferencesKey("feedingBasis")] ?: "", snoozeAt=p[longPreferencesKey("feedingSnoozeAt")] ?: 0,
+            snoozeToken=p[stringPreferencesKey("feedingSnoozeToken")] ?: "", visibleToken=p[stringPreferencesKey("feedingVisibleToken")] ?: "")
+    }
+    suspend fun saveFeedingAlarm(s: FeedingAlarmState) { store.edit { p ->
+        p[booleanPreferencesKey("feedingEnabled")]=s.enabled;p[booleanPreferencesKey("feedingAlarmAutomatic")]=s.automatic
+        p[longPreferencesKey("feedingDue")]=s.due;p[stringPreferencesKey("feedingToken")]=s.token;p[stringPreferencesKey("feedingBasis")]=s.basis
+        p[longPreferencesKey("feedingSnoozeAt")]=s.snoozeAt;p[stringPreferencesKey("feedingSnoozeToken")]=s.snoozeToken;p[stringPreferencesKey("feedingVisibleToken")]=s.visibleToken
+    } }
+    suspend fun feedingOptions(minutes: Int, reference: PumpReference, automatic: Boolean) {
+        require(minutes in 1..10080) { "Choose a feeding interval from 1 to 10080 minutes" }
+        val token=dao?.currentLegacyPreferences()?.token
+        store.edit {
+            it[intPreferencesKey("feedingMinutes")]=minutes;it[stringPreferencesKey("feedingReference")]=reference.name
+            it[booleanPreferencesKey("feedingAutomatic")]=automatic
+            if(token!=null) {it[stringPreferencesKey("legacy-ack-feedingMinutes")]=token;it[stringPreferencesKey("legacy-ack-feedingReference")]=token}
         }
     }
 

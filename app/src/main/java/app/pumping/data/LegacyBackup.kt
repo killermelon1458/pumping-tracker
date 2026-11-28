@@ -377,13 +377,7 @@ class LegacyBackup(private val repo: Repository, private val settings: SettingsS
         val current = settings.settings.first()
         repo.db.withTransaction {
             if (mode == LegacyImportMode.REPLACE) {
-                repo.dao.clearMovements()
-                repo.dao.clearBags()
-                repo.dao.clearSessions()
-                repo.dao.clearPumpProfiles()
-                repo.dao.clearLegacyRecords()
-                repo.dao.clearLegacyMetadata()
-                repo.dao.clearDeletions()
+                repo.clearAllRecordsForReplacement()
             }
             val check = preview(checked)
             require(check.conflicts == 0) {
@@ -466,6 +460,7 @@ class LegacyBackup(private val repo: Repository, private val settings: SettingsS
     suspend fun export(): LegacyExport {
         val currentSettings = settings.settings.first()
         return repo.db.withTransaction {
+            require(repo.feeding.allFeedings().isEmpty() && repo.feeding.allFormulas().isEmpty() && repo.feeding.allWithdrawals().isEmpty() && repo.dao.deletions().none { it.kind in listOf("feeding","formula","feeding-withdrawal") }) { "Legacy .pumping cannot preserve Feeding records, formulas, withdrawal links or their deletion history. Use complete native JSON v6." }
             repo.dao.reconcileDeletedLinks()
             val deleted = DeletedRecords(repo.dao.deletions())
             val raw = repo.dao.legacyRecords().filterNot { deleted.record(it) }
@@ -489,13 +484,13 @@ class LegacyBackup(private val repo: Repository, private val settings: SettingsS
             root.put("export_date", LocalDateTime.now().format(legacyTimestamp))
             val sessions = repo.dao.allSessions()
             require(sessions.all { it.breastfedBefore == BreastfeedingStatus.UNKNOWN }) {
-                "Legacy .pumping cannot preserve Breastfed before pumping. Export complete records (JSON v4) instead."
+                "Legacy .pumping cannot preserve Breastfed before pumping. Export complete records (JSON v6) instead."
             }
             require(repo.dao.allPumpProfiles().isEmpty() && sessions.all { it.pumpProfileId == null }) {
-                "Legacy .pumping cannot preserve pump profiles or associations. Export complete records (JSON v4) instead."
+                "Legacy .pumping cannot preserve pump profiles or associations. Export complete records (JSON v6) instead."
             }
             require(sessions.all { it.powerStatus == PowerPumpStatus.UNKNOWN && it.elapsedKnown } && repo.dao.allPhases().isEmpty()) {
-                "Legacy .pumping cannot preserve power-pump classification, active-only timing or intervals. Use complete native JSON v4."
+                "Legacy .pumping cannot preserve power-pump classification, active-only timing or intervals. Use complete native JSON v6."
             }
             val bags = repo.dao.allBags()
             val moves = repo.dao.allMovements()

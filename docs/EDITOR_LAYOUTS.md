@@ -37,3 +37,18 @@ Like section layouts, picker presentation is **device-local**, excluded from unc
 ## Compact organization (1.4.10)
 
 The existing Time picker and Edit Layout text buttons retain their size, theme, spacing and callbacks. They now follow ordinary fields inside the one scroll container, outside keyed/reorderable sections. Save/Cancel stay sticky. In layout mode, Reset/Cancel/Done remain in the layout toolbar. Each section uses a single row: checkbox, ellipsized section name, accessible Up, accessible Down, unchanged drag handle at the far right. Required sections show a checked disabled checkbox. The interactive targets remain 48 dp; larger fonts truncate the name rather than wrapping controls or removing accessibility labels. Drag detection, auto-scroll/animations, stable IDs and stored preferences are unchanged.
+
+
+## Feeding editor (1.5.0)
+
+Feeding has its own `editor-layout-feeding` preference and stable section IDs: `details` and `source` are required; `formula`, `stash`, `notes` and `reminder` are optional. Existing Pump/Bag/Usage keys and encodings are untouched. Meaningful recorded or draft information forces hidden sections into view without overwriting the saved layout. It reuses the same footer, drag/accessibility controls, semantic discard policy and global picker presentation. UI layouts and picker style remain device-local and outside native v5 backups; the Feeding data itself uses Room 7/native v5.
+
+
+## Feeding refinement (1.5.1)
+
+The same `details` and `source` IDs are now labelled Time and Consumed. They retain their order and required visibility, so no preference encoding change resets existing customization. Quantity/source controls are together in Consumed. Formula is conditional in normal mode; customization still shows its row, and saved historical profile/label information remains accessible. Nursing-only new drafts hide irrelevant Stash selection; retained links/drafts stay accessible. `feedingRecordEnd` is a separate device-local preference, excluded from backups. Pump/Bag/Usage keys and behavior are unchanged. Manage Pumps opens the existing manager over the preserved Pump draft; Manage Formulas retains its existing role. See [Feeding semantics](FEEDING.md).
+
+
+### 1.5.2 Feeding Time tile presentation
+
+Record end time stays at the bottom: Start → toggle when off; Duration → Start → End → toggle when on. Duration and End remain nullable until actually supplied. This is presentation only; saved section IDs/order, editor snapshots, timing authority, picker behavior and device-local preferences are unchanged. Stash removal and Feeding notes omit redundant optional wording.

@@ -198,6 +198,9 @@ interface PumpDao {
 @Database(
     entities =
         [
+            Feeding::class,
+            FormulaProfile::class,
+            FeedingWithdrawal::class,
             SessionPhase::class,
             PumpProfile::class,
             Session::class,
@@ -208,9 +211,10 @@ interface PumpDao {
             LegacyPreferences::class,
             DeletionMarker::class,
         ],
-    version = 6,
+    version = 8,
     exportSchema = true,
 )
 abstract class PumpDatabase : RoomDatabase() {
+    abstract fun feedingDao(): FeedingDao
     abstract fun dao(): PumpDao
 }

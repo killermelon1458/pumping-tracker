@@ -11,6 +11,7 @@ import androidx.compose.ui.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.pumping.*
 import app.pumping.data.*
 import app.pumping.domain.*
@@ -34,7 +35,8 @@ fun StashScreen(
         else today.withDayOfMonth(1).plusMonths(offset.toLong())
     val until = if (period == "Week") from.plusDays(7) else from.plusMonths(1)
     val ledger = moves.filter { it.time >= dayStart(from) && it.time < dayStart(until) }
-    val added = ledger.filter { it.delta > 0 }.sumOf { it.delta }
+    val added = inventorySummary(ledger).added
+    val corrections = inventorySummary(ledger).corrections
     val used = -ledger.filter { it.delta < 0 }.sumOf { it.delta }
     val active = bags.filter { it.remaining > 0 }
     var showAll by rememberSaveable { mutableStateOf(false) }
@@ -154,7 +156,7 @@ fun StashScreen(
             CardBlock {
                 Text("Added − Used = Result")
                 Text(
-                    "${quantity(added,s)} − ${quantity(used,s)} = ${quantity(added-used,s)}",
+                    "${quantity(added,s)} − ${quantity(used,s)}${if(corrections>0)" + ${quantity(corrections,s)} corrected" else ""} = ${quantity(added-used+corrections,s)}",
                     color = MaterialTheme.colorScheme.secondary,
                 )
             }
@@ -164,7 +166,7 @@ fun StashScreen(
                 val b = bags.find { it.bag.id == m.bagId }
                 Text("${dateTime(m.time,s)} · #${b?.bag?.number ?: "?"}")
                 Text(
-                    "${m.kind}  ${if(m.delta>0) "+" else ""}${quantity(m.delta,s)}",
+                    "${inventoryKindLabel(m.kind)}  ${if(m.delta>0) "+" else ""}${quantity(m.delta,s)}",
                     color = MaterialTheme.colorScheme.secondary,
                 )
                 if (m.notes.isNotEmpty()) Text(m.notes)
@@ -394,6 +396,8 @@ fun BagDetail(
     close: () -> Unit,
     use: () -> Unit,
 ) {
+    val feedingLinks by vm.feedingWithdrawals.collectAsStateWithLifecycle()
+    var reversing by remember { mutableStateOf<FeedingWithdrawal?>(null) }
     var location by rememberSaveable { mutableStateOf(b?.bag?.location ?: "Fridge") }
     var transfer by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
@@ -439,13 +443,20 @@ fun BagDetail(
                 items(moves.filter { it.bagId == b.bag.id }, key = { it.id }) { m ->
                     CardBlock {
                         Text(dateTime(m.time, s))
-                        Text("${m.kind} · ${quantity(m.delta,s)}")
+                        Text("${inventoryKindLabel(m.kind)} · ${quantity(m.delta,s)}")
+                        feedingLinks.find{it.movementRecordId==m.id}?.let { w ->
+                            Text("Feeding stock withdrawal · ${dateTime(w.feedingStart,s)}. Intake is recorded separately.")
+                            if(w.feedingId==null)Text("Feeding association removed; stock/audit retained.")
+                            if(w.reversedAt!=null)Text("Explicitly corrected at ${dateTime(w.reversedAt,s)}")
+                            else TextButton({reversing=w}){Text("Reverse feeding withdrawal")}
+                        }
                         if (m.kind == "TRANSFER") Text("${m.oldLocation} → ${m.newLocation}")
                         if (m.notes.isNotEmpty()) Text(m.notes)
                     }
                 }
             }
     }
+    reversing?.let { w ->Confirm("Reverse stock withdrawal?","Credit ${quantity(w.amount,s)} to bag #${w.bagNumber} only to correct milk that was not actually removed. This creates an auditable correction; it does not change feeding intake or automatically return leftovers.",{reversing=null},{reversing=null;vm.launch{vm.repo.reverseFeedingWithdrawal(w.id,true)}}) }
     if (deleting && b != null)
         DeleteRecordsDialog(vm, s, DeleteTarget.BAG, b.bag.id, { deleting = false }, close)
     if (transfer && b != null)

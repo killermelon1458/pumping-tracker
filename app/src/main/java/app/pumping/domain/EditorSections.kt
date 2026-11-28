@@ -4,6 +4,14 @@ package app.pumping.domain
 data class EditorSection(val id: String, val title: String, val required: Boolean = false)
 
 enum class EditorKind(val key: String, val sections: List<EditorSection>) {
+    FEEDING("feeding", listOf(
+        EditorSection("details", "Time", true),
+        EditorSection("source", "Consumed", true),
+        EditorSection("formula", "Formula"),
+        EditorSection("stash", "Stash source"),
+        EditorSection("notes", "Notes"),
+        EditorSection("reminder", "Next Feeding"),
+    )),
     PUMP("pump", listOf(
         EditorSection("timing", "Timing", true),
         EditorSection("power", "Power Pump"),

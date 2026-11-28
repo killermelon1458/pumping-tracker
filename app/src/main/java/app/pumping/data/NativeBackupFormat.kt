@@ -10,7 +10,7 @@ internal fun validateNativeBackupFields(root: JSONObject, version: Int) {
         }
     }
     fields(root, setOf("format", "version", "preferences_snapshot", "deletions", "sessions", "bags",
-        "movements", "legacy_records", "legacy_metadata", "legacy_preferences") + (if (version >= 3) setOf("pump_profiles") else emptySet()) + (if (version >= 4) setOf("session_phases") else emptySet()))
+        "movements", "legacy_records", "legacy_metadata", "legacy_preferences") + (if (version >= 3) setOf("pump_profiles") else emptySet()) + (if (version >= 4) setOf("session_phases") else emptySet()) + (if (version >= 5) setOf("feedings", "formula_profiles", "feeding_withdrawals") else emptySet()))
     val sessionFields = setOf("id", "start", "end", "activeSeconds", "volume", "left", "right",
         "notes", "mode", "created", "updated") + (if (version >= 2) setOf("breastfedBefore") else emptySet()) +
         (if (version >= 3) setOf("pumpProfileId") else emptySet()) +

@@ -8,11 +8,12 @@ import app.pumping.reminders.Reminders
 open class PumpingApp : Application() {
     open val db by lazy {
         Room.databaseBuilder(this, PumpDatabase::class.java, "pumping.db")
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
             .build()
     }
     val repository by lazy { Repository(db) }
     open val settings by lazy { SettingsStore(this, db.dao()) }
+    val feedingReminders by lazy { app.pumping.reminders.FeedingReminders(this) }
     val reminders by lazy { Reminders(this) }
 
     override fun onCreate() {

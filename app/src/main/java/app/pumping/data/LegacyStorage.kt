@@ -47,6 +47,8 @@ internal fun validateLegacyPreferences(prefs: org.json.JSONObject) {
             "fridge",
             "freezer",
             "deepDays" -> app.pumping.data.LegacyFormat.integer(prefs.get(k), 1, 3650)
+            "feedingMinutes" -> LegacyFormat.integer(prefs.get(k),1,10080)
+            "feedingReference" -> require(prefs.get(k) in listOf("START","END"))
             "savings" ->
                 require(
                     prefs.get(k) is String &&
@@ -74,6 +76,8 @@ internal fun mergeLegacyPreferences(
         .put("freezer", current.freezerDays)
         .put("deepDays", current.deepDays)
         .put("savings", current.savingsPerLiter)
+        .put("feedingMinutes", current.feedingMinutes)
+        .put("feedingReference", current.feedingReference.name)
         .apply {
             normalizedUnitPreferences(incoming).let { values ->
                 values.keys().forEach { key -> put(key, values.get(key)) }

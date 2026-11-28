@@ -61,7 +61,7 @@ fun ProfileScreen(
                 TextButton({ open("reminderSettings") }) {
                     Text("Reminders · every ${s.reminderMinutes} min")
                 }
-                TextButton({ open("parts") }) { Text("Pump Parts Reminder") }
+                TextButton({ open("feedingReminder") }) { Text("Feeding reminders") }
                 TextButton({ open("storage") }) { Text("Storage Duration Settings") }
                 Toggle(
                     "Deep Freezer",
@@ -77,7 +77,12 @@ fun ProfileScreen(
                 Toggle("Dark Mode", s.dark, { vm.launch { vm.store.bool("dark", it) } })
             }
         }
-        item { CardBlock { TextButton({ open("pumps") }) { Text("My Pumps") } } }
+        item { CardBlock(Modifier.testTag("equipment-supplies")) {
+            Text("Equipment and Supplies", style = MaterialTheme.typography.titleMedium)
+            TextButton({ open("pumps") }) { Text("My Pumps") }
+            TextButton({ open("formulas") }) { Text("My Formulas") }
+        } }
+        item { CardBlock(Modifier.testTag("pump-parts")) { TextButton({ open("parts") }) { Text("Pump Parts Reminder") } } }
         item { BackupControls(vm) }
         item {
             CardBlock {

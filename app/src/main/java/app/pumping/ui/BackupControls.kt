@@ -18,10 +18,16 @@ import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+private data class NativeReplacementRequest(val text: String, val preferences: Boolean)
+
 private data class ReplacementRequest(val preview: LegacyPreview, val applySettings: Boolean)
 
 @Composable
 fun BackupControls(vm: PumpViewModel) {
+    val currentFeedings by vm.repo.feeding.feedings().collectAsState(initial = emptyList())
+    var nativeSafety by remember { mutableStateOf<NativeReplacementRequest?>(null) }
+    var nativeConfirmation by remember { mutableStateOf<NativeReplacementRequest?>(null) }
+    var nativeFeedingCount by remember { mutableIntStateOf(0) }
     val resolver = LocalContext.current.contentResolver
     val backup = remember { Backup(vm.repo, vm.store) }
     val legacy = remember { LegacyBackup(vm.repo, vm.store) }
@@ -50,6 +56,14 @@ fun BackupControls(vm: PumpViewModel) {
                     status = "Complete record backup exported. Keep this sensitive file private."
                 }
         }
+    val nativeSafetyExport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val request=nativeSafety;nativeSafety=null
+        if(uri!=null && request!=null) vm.launch {
+            busy=true
+            try {withContext(Dispatchers.IO){BackupFiles.write(resolver,uri,backup.export())};nativeConfirmation=request}
+            finally {busy=false}
+        } else status="Replace cancelled. No records changed."
+    }
     val safetyExport =
         rememberLauncherForActivityResult(
             ActivityResultContracts.CreateDocument("application/json")
@@ -109,10 +123,11 @@ fun BackupControls(vm: PumpViewModel) {
                                     LegacyFormat.parseJson(selected)
                                 }
                             require(
-                                root.opt("format") == "Pumping" && root.optInt("version") in 1..4
+                                root.opt("format") == "Pumping" && root.optInt("version") in 1..6
                             ) {
                                 "Not a supported native Pumping backup. Original iPhone backups must use the .pumping envelope."
                             }
+                            nativeFeedingCount = root.optJSONArray("feedings")?.length() ?: 0
                             nativeCounts =
                                 root.getJSONArray("sessions").length() to
                                     root.getJSONArray("bags").length()
@@ -229,7 +244,7 @@ fun BackupControls(vm: PumpViewModel) {
                         if (mode == "Merge")
                             "Existing imported IDs keep local edits. Conflicts reject the entire import."
                         else
-                            "Replace removes all current sessions, bags, ledger and legacy records. First save a safety backup, then confirm replacement."
+                            "Replace removes all current sessions, bags, ledger, feeding/formula records and audits. ${currentFeedings.size} feeding records will be removed; iOS cannot restore them. First save a native v6 safety backup, then confirm."
                     )
                     Field("Source time zone", zone, { zone = it })
                     TextButton(
@@ -300,8 +315,10 @@ fun BackupControls(vm: PumpViewModel) {
             text = {
                 Column {
                     Text(
-                        "${counts.first} sessions · ${counts.second} bags. Identical records are skipped. Conflicts reject the complete import."
+                        "${counts.first} sessions · ${counts.second} bags · $nativeFeedingCount feedings. Identical records are skipped. Conflicts reject the complete import."
                     )
+                    Choices(listOf("Merge","Replace"),mode) {mode=it}
+                    if(mode=="Replace") Text("Replace removes all current records, including ${currentFeedings.size} feedings, formulas and withdrawal audits. Older files may contain no Feeding data. Save a native v6 safety backup before confirming.")
                     Toggle(
                         "Restore supported preferences",
                         applySettings,
@@ -314,6 +331,11 @@ fun BackupControls(vm: PumpViewModel) {
                 TextButton(
                     {
                         val selected = text!!
+                        if(mode=="Replace") {
+                            nativeSafety=NativeReplacementRequest(selected,applySettings)
+                            nativeSafetyExport.launch("pumping-safety-${LocalDate.now()}.json")
+                            return@TextButton
+                        }
                         busy = true
                         vm.launch {
                             try {
@@ -331,7 +353,7 @@ fun BackupControls(vm: PumpViewModel) {
                     },
                     enabled = !busy,
                 ) {
-                    Text("Import")
+                    Text(if(mode=="Replace") "Save safety backup" else "Import")
                 }
             },
             dismissButton = {
@@ -346,10 +368,20 @@ fun BackupControls(vm: PumpViewModel) {
                 }
             },
         )
+    nativeConfirmation?.let { request ->
+        Confirm("Replace all native records?","Safety backup saved. This removes all current pump/stash/feeding/formula records and audits (${currentFeedings.size} current feedings), then restores the selected file. Older backups cannot restore Feeding data.",
+            {nativeConfirmation=null}, {
+                nativeConfirmation=null;busy=true
+                vm.launch { try {
+                    withContext(Dispatchers.IO){backup.import(request.text,request.preferences,replace=true,replaceConfirmed=true)}
+                    vm.app.reminders.restore(vm.app);text=null;nativeCounts=null;status="Native replacement complete. Safety backup saved."
+                } finally {busy=false} }
+            })
+    }
     replacementConfirm?.let { request ->
         Confirm(
             "Replace all records?",
-            "Safety backup saved. This removes your current sessions, stash records and pump profiles and imports ${request.preview.plan.pumpCount} pumps and ${request.preview.plan.stashCount} stash events. ${if(request.applySettings) "Supported preferences will also change." else "Preferences will be kept."}",
+            "Safety backup saved. This removes your current sessions, stash records, pump profiles, ${currentFeedings.size} feeding records, formulas and withdrawal audits (iOS cannot restore Feeding data), and imports ${request.preview.plan.pumpCount} pumps and ${request.preview.plan.stashCount} stash events. ${if(request.applySettings) "Supported preferences will also change." else "Preferences will be kept."}",
             { replacementConfirm = null },
             {
                 replacementConfirm = null

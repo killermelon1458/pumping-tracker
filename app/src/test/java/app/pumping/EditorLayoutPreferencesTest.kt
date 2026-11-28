@@ -50,7 +50,7 @@ class EditorLayoutPreferencesTest {
         val before=Backup(repo,store).export()
         store.saveEditorLayout(EditorKind.PUMP,EditorArrangement.default(EditorKind.PUMP).visible(EditorKind.PUMP,"notes",false))
         assertEquals(before,Backup(repo,store).export())
-        assertEquals(session,repo.dao.session(session.id));assertEquals(6,db.openHelper.readableDatabase.version)
+        assertEquals(session,repo.dao.session(session.id));assertEquals(8,db.openHelper.readableDatabase.version)
     }
     @Test fun normalizationKeepsNewRequiredAndOptionalSectionsDiscoverable()=runBlocking {
         preferences.edit{it[stringPreferencesKey("editor-layout-pump")]="1|milk,timing|timing,breastfeeding"}
@@ -113,7 +113,7 @@ class EditorLayoutPreferencesTest {
         assertEquals(TimePickerStyle.SCROLL_WHEELS,store.settings.first().timePickerStyle)
         assertEquals(layout,store.editorLayout(EditorKind.PUMP).first())
         assertFalse(repo.dao.allSessions().isEmpty())
-        assertEquals(6,db.openHelper.readableDatabase.version)
+        assertEquals(8,db.openHelper.readableDatabase.version)
     }
 
 }

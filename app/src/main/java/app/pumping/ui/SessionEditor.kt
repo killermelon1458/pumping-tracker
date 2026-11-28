@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.pumping.*
@@ -21,6 +22,7 @@ fun SessionEditor(
 ) {
     val layout = rememberEditorLayout(EditorKind.PUMP, vm.store)
     val pumps by vm.pumps.collectAsStateWithLifecycle()
+    var managingPumps by rememberSaveable { mutableStateOf(false) }
     var selectedPump by rememberSaveable { mutableStateOf(existing?.pumpProfileId) }
     var pumpInitialized by rememberSaveable { mutableStateOf(existing != null) }
     LaunchedEffect(Unit) {
@@ -454,6 +456,7 @@ fun SessionEditor(
                         selectedPump = it
                         pumpInitialized = true
                     }
+                    TextButton({ managingPumps = true }, enabled = LocalEditorInteraction.current) { Text("Manage Pumps") }
                 }
                 "milk" -> CardBlock {
                     Toggle("No milk expressed", zero, { zero = it })
@@ -592,6 +595,9 @@ fun SessionEditor(
             { discard = false },
             close,
         )
+    if (managingPumps) androidx.compose.ui.window.Dialog(onDismissRequest = {}, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(androidx.compose.ui.Modifier.fillMaxSize().systemBarsPadding().testTag("pump-manager")) { PumpManager(vm) { managingPumps = false } }
+    }
     if (deleting && existing != null)
         DeleteRecordsDialog(vm, s, DeleteTarget.SESSION, existing.id, { deleting = false }, close)
 }
