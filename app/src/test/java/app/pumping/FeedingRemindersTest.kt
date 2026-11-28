@@ -42,11 +42,11 @@ class FeedingRemindersTest {
         val after=app.settings.feedingAlarm.first();app.reminders.receive(app,Intent(Reminders.FEED_DISMISS).putExtra("token",after.visibleToken),snoozed.snoozeAt)
         assertEquals("",app.settings.feedingAlarm.first().visibleToken);assertEquals(pump,app.settings.pumpAlarm.first());assertEquals(1,app.repository.feeding.allFeedings().size)
     }
-    @Test fun automaticUsesReferenceAndReplacesAfterTimingEdits()=runBlocking {
+    @Test fun automaticUsesStartAndIgnoresEndOnlyEdits()=runBlocking {
         val f=seed();app.feedingReminders.options(app,240,PumpReference.START,true)
         val a=app.settings.feedingAlarm.first();assertEquals(f.start+240*60000,a.due)
-        app.feedingReminders.options(app,240,PumpReference.END,true);val b=app.settings.feedingAlarm.first();assertEquals(f.end!!+240*60000,b.due);assertNotEquals(a.token,b.token)
-        app.repository.saveFeeding(f.copy(end=f.end+600000));app.feedingReminders.restore(app);assertEquals(f.end+600000+240*60000,app.settings.feedingAlarm.first().due)
+        app.feedingReminders.options(app,240,PumpReference.END,true);val b=app.settings.feedingAlarm.first();assertEquals(f.start+240*60000,b.due);assertEquals(a.token,b.token)
+        app.repository.saveFeeding(f.copy(end=f.end!!+600000));app.feedingReminders.restore(app);assertEquals(f.start+240*60000,app.settings.feedingAlarm.first().due)
         app.repository.saveFeeding(app.repository.feeding.feeding(f.id)!!.copy(end=null));app.feedingReminders.restore(app);assertEquals(f.start+240*60000,app.settings.feedingAlarm.first().due)
         app.repository.deleteFeeding(f.id);app.feedingReminders.restore(app);assertEquals(0,app.settings.feedingAlarm.first().due)
     }
@@ -63,10 +63,10 @@ class FeedingRemindersTest {
         assertEquals("No previous feeding recorded.",manager.activeNotifications.single{it.id=="feeding".hashCode()}.notification.extras.getString(Notification.EXTRA_TEXT))
         assertEquals(0,app.settings.feedingAlarm.first().due)
     }
-    @Test fun restoreRetainsDurableGenerationAndDismissKeepsAutomaticFuture()=runBlocking {
+    @Test fun restoreRetainsDurableGenerationAndDismissDoesNotRepeat()=runBlocking {
         seed();app.feedingReminders.options(app,240,PumpReference.START,true);val state=app.settings.feedingAlarm.first()
         FeedingReminders(app).restore(app);assertEquals(state,app.settings.feedingAlarm.first())
-        app.reminders.receive(app,alarm("feeding",state),state.due);val displayed=app.settings.feedingAlarm.first();assertTrue(displayed.due>state.due)
+        app.reminders.receive(app,alarm("feeding",state),state.due);val displayed=app.settings.feedingAlarm.first();assertEquals(0L,displayed.due)
         app.reminders.receive(app,Intent(Reminders.FEED_DISMISS).putExtra("token",displayed.visibleToken),state.due)
         assertEquals(displayed.due,app.settings.feedingAlarm.first().due);assertTrue(app.settings.feedingAlarm.first().enabled)
     }

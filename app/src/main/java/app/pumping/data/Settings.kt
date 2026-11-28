@@ -165,13 +165,14 @@ class SettingsStore(
     }
 
     val feedingAlarm = store.data.map { p ->
-        FeedingAlarmState(enabled=p[booleanPreferencesKey("feedingEnabled")] ?: false,
+        FeedingAlarmState(version=p[intPreferencesKey("feedingAlarmVersion")] ?: 0,handledEvents=p[stringSetPreferencesKey("feedingHandledEvents")] ?: emptySet(),enabled=p[booleanPreferencesKey("feedingEnabled")] ?: false,
             automatic=p[booleanPreferencesKey("feedingAlarmAutomatic")] ?: false,
             due=p[longPreferencesKey("feedingDue")] ?: 0, token=p[stringPreferencesKey("feedingToken")] ?: "",
             basis=p[stringPreferencesKey("feedingBasis")] ?: "", snoozeAt=p[longPreferencesKey("feedingSnoozeAt")] ?: 0,
             snoozeToken=p[stringPreferencesKey("feedingSnoozeToken")] ?: "", visibleToken=p[stringPreferencesKey("feedingVisibleToken")] ?: "")
     }
     suspend fun saveFeedingAlarm(s: FeedingAlarmState) { store.edit { p ->
+        p[intPreferencesKey("feedingAlarmVersion")]=s.version;p[stringSetPreferencesKey("feedingHandledEvents")]=s.handledEvents
         p[booleanPreferencesKey("feedingEnabled")]=s.enabled;p[booleanPreferencesKey("feedingAlarmAutomatic")]=s.automatic
         p[longPreferencesKey("feedingDue")]=s.due;p[stringPreferencesKey("feedingToken")]=s.token;p[stringPreferencesKey("feedingBasis")]=s.basis
         p[longPreferencesKey("feedingSnoozeAt")]=s.snoozeAt;p[stringPreferencesKey("feedingSnoozeToken")]=s.snoozeToken;p[stringPreferencesKey("feedingVisibleToken")]=s.visibleToken

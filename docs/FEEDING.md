@@ -54,3 +54,8 @@ Actual verification and APK identity/checksum are in the local versioned BUILD_I
 ## 1.5.2 physical-acceptance follow-up
 
 Time tile order is Start → Record end time when off, and Duration → Start → End → Record end time when on. Duration, Stash removal and Feeding notes use concise labels without changing validation. Room8/nativev6, nullable timing and quantities are unchanged. [The Feeding reminder audit](FEEDING_REMINDER_BEHAVIOR.md) explains actual existing scheduling and pending design questions; no reminder redesign is included.
+
+
+## 1.5.3 stabilization
+
+The main Feeding log now follows Pump's established typography/action cards/date grouping/history cards, in both themes. Its only primary actions are Set reminder and Log feed. Formula management remains in Profile and the editor. Daily intake analytics moved to Stats → Feeding without changing known/unknown quantities or arithmetic. Editor timing/quantity/customization, formula identity and Stash semantics are unchanged. [Feeding reminders](FEEDING_REMINDER_BEHAVIOR.md) now use a Start-based single occurrence, not the prior repeating cadence or End reference. Older reminder paragraphs above are historical and superseded by that document. Room8/nativev6 and supported older imports remain unchanged.

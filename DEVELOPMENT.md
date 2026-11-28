@@ -1,6 +1,8 @@
+> Current owner policy (2026-11-28): every completed, verified development build requires a local versioned Git commit, without further approval or physical acceptance. Record the exact commit and APK hash in BUILD_INFO.md. This supersedes historical no-commit text below; tags, pushes and publication still require separate authorization. APKs, personal data and signing secrets remain excluded.
+
 # Development builds and revision counters
 
-Current private milestone: **1.5.2-dev / code20**, Room8/nativev6. Older milestone sections below describe their historical state.
+Current private milestone: **1.5.3-dev / code21**, Room8/nativev6. Older milestone sections below describe their historical state.
 The authoritative policy is [docs/VERSIONING.md](docs/VERSIONING.md). Pumping uses **MAJOR.MINOR.REVISION** with a build-channel suffix. The third number is an intentional revision counter, not strict Semantic Versioning.
 
 The published `1.4.0-beta.1` (code 7) remains unchanged. Stages 1–3 added breastfeeding context, pump profiles, power-pump intervals, Room 6 and native backup v4. Accepted UX baseline `1.4.7-dev` (code 14), commit `40c8e04` / tag `v1.4.7-dev`, retains independent date/time wheels, semantic discard and immediate Duration synchronization. Accepted `1.4.8-dev` (code 15), commit `70e373f` / annotated tag `v1.4.8-dev`, adds Stage 4A combined statistics filters and comparisons and is promoted unchanged to `1.4.8-beta` (code 15). Legacy-export improvements (Stage 4B) remain deferred. See [the implementation/acceptance plan](docs/NEXT_BETA_PLAN.md).
@@ -41,7 +43,7 @@ Use a disposable emulator for `./gradlew :app:connectedDebugAndroidTest`; instru
 Identical builds may be restaged; a different APK under an existing versioned filename fails without replacing it. Explicitly resolve/archive a candidate collision or advance the revision for changed distributable content. Keep previous versioned APKs. Tests are not invented by staging: retain commands/results in each development version directory's `BUILD_INFO.md` (release verification reports remain under `test-builds/`).
 
 ```bash
-adb install -r dev-builds/1.5.2-dev/Pumping-1.5.2-dev.apk
+adb install -r dev-builds/1.5.3-dev/Pumping-1.5.3-dev.apk
 ```
 
 Profile displays the variant's generated `BuildConfig.VERSION_NAME`, e.g. `1.4.10-dev`. Production updates retain their permanent ID/certificate and preserve all user data through tested migrations. See [RELEASE_SIGNING.md](RELEASE_SIGNING.md) for owner-configured external credentials, signing guards, verification and manual publication. The verifier reads the shared revision and stages `Pumping-<revision>-beta.apk` only after verifying a genuine release. A version convention alone does not authorize a release, tag, upload or publication. Each action still requires explicit owner authorization.
@@ -84,3 +86,7 @@ The 1.5.1-dev/code19 milestone preserved the1.5.0 APK and cumulative staged work
 ## 1.5.2 physical-acceptance UI correction
 
 Feeding Time controls now keep Record end time last, with Duration first when enabled. Stash removal and Feeding notes use concise labels. Optional validation, timing state, Room8/nativev6 and reminder implementation are unchanged. [Reminder audit](docs/FEEDING_REMINDER_BEHAVIOR.md) explains actual behavior and pending owner design decisions. Test results, hash and physical-device checklist live in `dev-builds/1.5.2-dev/BUILD_INFO.md`. Preserve all earlier artifacts. No commit, tag, publication or Stage4B is authorized.
+
+## 1.5.3 Feeding release stabilization
+
+Feeding reuses Pump last-record/action styling and its grouped-card presentation. Only Set reminder and Log feed appear at the top. Formula management remains in Profile and Log Feeding; daily intake summaries are in Stats → Feeding. Start-based automatic Feeding alerts are single occurrences, with durable consumed-event identities and explicit migration from the earlier cadence. One pending feeding occurrence is supported; manual selection replaces it without disabling Automatic for a later feeding event. No Pump scheduler, Room8/nativev6, navigation architecture or Stage4B changes. The source baseline1.5.2 was matched to its recorded patch and locally committed; earlier exact1.5.0/1.5.1 rollback trees were not reconstructed.

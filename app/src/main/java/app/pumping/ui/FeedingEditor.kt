@@ -54,11 +54,10 @@ fun FeedingEditor(vm:PumpViewModel,s:Settings,existing:Feeding?,permission:()->U
     var notes by rememberSaveable{mutableStateOf(existing?.notes ?: "")}
     var requestsText by rememberSaveable{mutableStateOf("[]")}
     val requests=decodeWithdrawals(requestsText)
+    val reminderFeedings by vm.feedings.collectAsState()
     var autoReminder by rememberSaveable{mutableStateOf(s.feedingAutomatic)}
     var minutes by rememberSaveable{mutableStateOf(s.feedingMinutes.toString())}
     var referenceName by rememberSaveable{mutableStateOf(s.feedingReference.name)}
-    var manualReminder by rememberSaveable{mutableStateOf(false)}
-    var reminderTime by rememberSaveable{mutableLongStateOf(nextReminder(start,s.feedingMinutes))}
     var expanded by rememberSaveable{mutableStateOf<String?>(null)}
     var initialized by rememberSaveable{mutableStateOf(false)}
     var initial by rememberSaveable{mutableStateOf<EditorSnapshot?>(null)}
@@ -71,8 +70,7 @@ fun FeedingEditor(vm:PumpViewModel,s:Settings,existing:Feeding?,permission:()->U
     fun snapshot()=EditorSnapshot(listOf(start.toString(),if(hasEnd && end!=null)end.toString() else "no-end",endDateDraft?.toString().orEmpty(),if(duration.isNotBlank() && (hasEnd || runCatching{durationSeconds(duration)}.isFailure))normalizedSeconds(duration) else "",if(source in listOf(FeedingSource.UNKNOWN,FeedingSource.MIXED) && !selection.nursingOnly)normalizedVolume(total,unit) else "",sourceName,nursing.toString(),if(nursing)normalizedVolume(nursingAmount,unit) else "",
         if(selection.milk)normalizedVolume(breast,unit) else "",if(selection.formula)normalizedVolume(formula,unit) else "",
         if(involvesFormula)profileId.orEmpty() else "",if(involvesFormula)recordedLabel else "",notes,
-        requests.joinToString("|"){"${it.id}:${it.bag}:${normalizedVolume(it.text,unit)}"},autoReminder.toString(),minutes.toIntOrNull()?.toString() ?: "draft:$minutes",referenceName,
-        if(manualReminder)reminderTime.toString() else "no-manual"))
+        requests.joinToString("|"){"${it.id}:${it.bag}:${normalizedVolume(it.text,unit)}"},autoReminder.toString(),minutes.toIntOrNull()?.toString() ?: "draft:$minutes",referenceName))
     fun convert(next:String) {
         val a=Volume.convertInput(total,unit,next);val b=Volume.convertInput(breast,unit,next);val c=Volume.convertInput(formula,unit,next)
         val nursingText=Volume.convertInput(nursingAmount,unit,next)
@@ -85,7 +83,6 @@ fun FeedingEditor(vm:PumpViewModel,s:Settings,existing:Feeding?,permission:()->U
             if(unit!=real.inputUnit)convert(real.inputUnit)
             if(existing==null){profileId=vm.repo.defaultFormula();hasEnd=real.feedingRecordEnd}
             autoReminder=real.feedingAutomatic;minutes=real.feedingMinutes.toString();referenceName=real.feedingReference.name
-            reminderTime=nextReminder(start,real.feedingMinutes)
             vm.repo.feeding.allWithdrawals() // Complete initial associated-data loading before baseline.
             initialized=true
             if(initial==null)initial=snapshot()
@@ -154,7 +151,6 @@ fun FeedingEditor(vm:PumpViewModel,s:Settings,existing:Feeding?,permission:()->U
             record=value().also(::validateFeeding);interval=minutes.toIntOrNull()?.takeIf{it in 1..10080} ?: error("Choose a feeding reminder interval of 1–10080 minutes")
             withdrawals=requests.map{FeedingWithdrawalRequest(it.id,it.bag,Volume.parse(it.text,unit).also{v->require(v>0){"Every withdrawal needs a positive quantity"}})}
             require(!selection.nursingOnly || withdrawals.isEmpty()){ "Remove planned Stash withdrawals or select a bottle source" }
-            if(manualReminder)require(reminderTime>System.currentTimeMillis()){ "Choose a future feeding reminder time" }
         } catch(e:Exception){error=e.message ?: "Check feeding values";return}
         busy=true
         vm.launch { try {
@@ -163,8 +159,7 @@ fun FeedingEditor(vm:PumpViewModel,s:Settings,existing:Feeding?,permission:()->U
             if(current.feedingMinutes!=interval || current.feedingReference.name!=referenceName || current.feedingAutomatic!=autoReminder)
                 vm.app.feedingReminders.options(vm.app,interval,PumpReference.valueOf(referenceName),autoReminder)
             else vm.app.feedingReminders.restore(vm.app)
-            if(manualReminder)vm.app.feedingReminders.manual(vm.app,reminderTime)
-            if(autoReminder || manualReminder)permission()
+            if(autoReminder)permission()
             close()
         }finally{busy=false} }
     }
@@ -176,7 +171,7 @@ fun FeedingEditor(vm:PumpViewModel,s:Settings,existing:Feeding?,permission:()->U
             if(existing?.formulaProfileId!=null || (existing?.formulaName?.isNotEmpty()==true) || (involvesFormula && (profileId!=null || recordedLabel.isNotEmpty())))add("formula")
             if(links.isNotEmpty() || requests.isNotEmpty())add("stash")
             if(notes.isNotEmpty() || existing?.notes?.isNotEmpty()==true)add("notes")
-            if(autoReminder || manualReminder)add("reminder")
+            if(autoReminder)add("reminder")
         }
         EditorSections(layout,force,forcedLabel="Contains feeding information",unavailable=buildSet {
             if(!involvesFormula && existing?.formulaName.isNullOrBlank() && existing?.formulaProfileId==null)add("formula")
@@ -253,13 +248,8 @@ fun FeedingEditor(vm:PumpViewModel,s:Settings,existing:Feeding?,permission:()->U
                 }
                 "notes" -> Field("Feeding notes",notes,{notes=it},lines=3)
                 "reminder" -> CardBlock {
-                    Text("Your next feeding reminder")
-                    Toggle("Automatic feeding reminders",autoReminder,{autoReminder=it})
-                    Field("Feeding interval (minutes)",minutes,{minutes=it},true)
-                    Choices(listOf("Start","End when recorded"),if(referenceName=="START")"Start" else "End when recorded"){referenceName=if(it=="Start")"START" else "END"}
-                    Text("Without a recorded end, End uses Start. Choose your own interval; this is not a feeding recommendation.",style=MaterialTheme.typography.bodySmall)
-                    Toggle("Set next feeding time",manualReminder,{manualReminder=it})
-                    if(manualReminder)SessionTimestamp("Next feeding",reminderTime,s,expanded=="reminder",!busy,{expanded=null},{expanded=if(expanded=="reminder")null else "reminder"},{expanded=null}){reminderTime=it}
+                    FeedingAutomaticControls(autoReminder,{autoReminder=it},minutes,{minutes=it},
+                        latestFeeding((reminderFeedings.filterNot{it.id==id}+Feeding(id=id,start=start,total=0)),System.currentTimeMillis())?.start,s)
                     if(!vm.app.reminders.canScheduleExact())Text("Approximate reminder timing: Android can delay delivery. Precise-alarm access is available in Feeding reminder settings.")
                 }
             }

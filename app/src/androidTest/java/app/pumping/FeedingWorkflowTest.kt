@@ -44,6 +44,7 @@ class FeedingWorkflowTest {
     }
     private fun tab(){compose.onNodeWithTag("tab-feeding").performClick()}
     private fun open(){tab();compose.onNodeWithTag("log-feeding").performClick();compose.waitUntil(10000){compose.onAllNodesWithTag("Total consumed (mL)").fetchSemanticsNodes().isNotEmpty()}}
+    private fun feedingStats(){compose.onNodeWithText("Stats",substring=false).performClick();compose.onNode(hasText("Feeding",substring=false) and hasAnyAncestor(hasTestTag("stats-list"))).performScrollTo().performClick();compose.onNodeWithTag("stats-list").performScrollToNode(hasTestTag("stats-feeding-summary"))}
     private fun field(label:String,value:String){compose.onNodeWithTag(label).performScrollTo().performTextReplacement(value)}
     private fun save(){compose.waitForIdle();compose.onNodeWithText("Save",substring=false).performClick();compose.waitForIdle();if(compose.onAllNodesWithText("Save anyway",substring=false).fetchSemanticsNodes().isNotEmpty())compose.onNodeWithText("Save anyway",substring=false).performClick();compose.waitUntil(15000){compose.onAllNodesWithText("Save",substring=false).fetchSemanticsNodes().isEmpty()}}
     private fun chooseSource(label:String){if(label=="Breast milk + Formula"){chooseSource("Breast milk");chooseSource("Formula");return};compose.onNode(hasText(label,substring=false) and hasAnyAncestor(hasTestTag("section-feeding-source"))).performScrollTo().performClick()}
@@ -52,8 +53,8 @@ class FeedingWorkflowTest {
     private fun cleanCancel(){compose.waitForIdle();compose.onNodeWithTag("editor-cancel").performClick();compose.onNodeWithText("Discard feeding changes?").assertDoesNotExist()}
     @Test fun fiveTabsAndEmptyStandaloneFeedingAreUsable(){
         for(label in listOf("Pump","Feeding","Stash","Stats","Profile"))compose.onNodeWithText(label,substring=false).assertExists()
-        tab();compose.onNodeWithTag("feeding-daily-volume").assertTextContains("0 mL",substring=true);compose.onNodeWithTag("feeding-daily-count").assertTextContains("0 feedings")
-        compose.onNodeWithTag("log-feeding").performClick();compose.onNodeWithTag("Total consumed (mL)").assertExists();cleanCancel()
+        tab();compose.onNodeWithText("Record your first feed").assertExists();feedingStats();compose.onNodeWithTag("feeding-daily-volume").assertTextContains("0 mL",substring=true);compose.onNodeWithTag("feeding-daily-count").assertTextContains("0 feedings")
+        tab();compose.onNodeWithTag("log-feeding").performClick();compose.onNodeWithTag("Total consumed (mL)").assertExists();cleanCancel()
     }
     @Test fun unknownAndKnownSingleSourcesSaveWithoutPumpBagOrProfile(){
         for(source in listOf(FeedingSource.UNKNOWN,FeedingSource.BREAST_MILK,FeedingSource.FORMULA)) {
@@ -63,7 +64,7 @@ class FeedingWorkflowTest {
         val rows=stored();assertEquals(3,rows.size);assertEquals(300000L,rows.sumOf{it.total})
         assertEquals(FeedingSource.entries.take(3).toSet(),rows.map{it.source}.toSet())
         runBlocking{assertTrue(app().repository.dao.allSessions().isEmpty());assertTrue(app().repository.dao.allBags().isEmpty())}
-        compose.onNodeWithTag("feeding-daily-volume").assertTextContains("300 mL",substring=true)
+        feedingStats();compose.onNodeWithTag("feeding-daily-volume").assertTextContains("300 mL",substring=true)
     }
     @Test fun mixedNeedsPositiveComponentsAndConservedTotal(){
         open();field("Total consumed (mL)","100");chooseSource("Breast milk + Formula")
@@ -86,7 +87,7 @@ class FeedingWorkflowTest {
         compose.waitUntil(10000){stored().isEmpty()};runBlocking{assertTrue(app().repository.dao.isDeleted("feeding",f.id))}
     }
     @Test fun formulaHistorySurvivesManagementRenameArchiveAndEditing(){
-        tab();compose.onNodeWithText("My Formulas",substring=false).performClick();compose.onNodeWithText("Add formula").performClick()
+        compose.onNodeWithText("Profile",substring=false).performClick();compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("My Formulas",substring=false));compose.onNodeWithText("My Formulas",substring=false).performClick();compose.onNodeWithText("Add formula").performClick()
         field("Formula name","Synthetic first formula");compose.onNodeWithText("Save",substring=false).performClick()
         compose.waitUntil(10000){runBlocking{app().repository.feeding.allFormulas().size==1} && compose.onAllNodesWithText("Add formula",substring=false).fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithText("Back",substring=false).performClick();open()
@@ -188,7 +189,7 @@ class FeedingWorkflowTest {
     @Test fun formulaRenameAndArchiveThroughUiKeepHistoricalLabel() {
         val p=FormulaProfile(name="Synthetic UI formula")
         runBlocking{app().repository.saveFormula(p);app().repository.saveFeeding(Feeding(start=System.currentTimeMillis()-60000,total=30000,source=FeedingSource.FORMULA,formulaProfileId=p.id))}
-        tab();compose.onNodeWithText("My Formulas",substring=false).performClick();compose.onNodeWithText("Edit",substring=false).performClick()
+        compose.onNodeWithText("Profile",substring=false).performClick();compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("My Formulas",substring=false));compose.onNodeWithText("My Formulas",substring=false).performClick();compose.onNodeWithText("Edit",substring=false).performClick()
         field("Formula name","Synthetic UI renamed");compose.onNodeWithText("Save",substring=false).performClick()
         compose.waitUntil(10000){compose.onAllNodesWithTag("formula-profile-${p.id}").fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithTag("formula-profile-${p.id}").assertTextContains("Synthetic UI renamed")
@@ -196,15 +197,15 @@ class FeedingWorkflowTest {
         compose.waitUntil(10000){runBlocking{app().repository.feeding.formula(p.id)!!.archived} && compose.onAllNodesWithText("Archived formulas").fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithText("Archived formulas").assertExists();assertEquals("Synthetic UI formula",stored().single().formulaName)
     }
-    @Test fun feedingReminderUiPersistsReferenceIntervalAndIsolatesPump() {
+    @Test fun feedingReminderUiPersistsStartIntervalAndIsolatesPump() {
         val f=runBlocking{app().repository.saveFeeding(Feeding(start=System.currentTimeMillis()-600000,end=System.currentTimeMillis()-300000,total=30000))}
         val pump=runBlocking{app().settings.pumpAlarm.first()}
-        tab();compose.onNodeWithText("Next Feeding",substring=false).performClick()
-        field("Feeding interval (minutes)","195");compose.onNodeWithText("End when recorded",substring=false).performClick()
+        compose.onNodeWithText("Profile",substring=false).performClick();compose.onNodeWithText("Feeding reminders",substring=false).performScrollTo().performClick()
+        field("Minutes after feeding starts","195")
         compose.onNodeWithTag("Automatic feeding reminders").performScrollTo().performClick();save()
-        runBlocking{val settings=app().settings.settings.first();assertEquals(195,settings.feedingMinutes);assertEquals(PumpReference.END,settings.feedingReference);assertTrue(settings.feedingAutomatic);assertEquals(f.end!!+195*60000,app().settings.feedingAlarm.first().due);assertEquals(pump,app().settings.pumpAlarm.first())}
-        compose.activityRule.scenario.recreate();compose.onNodeWithText("Next Feeding",substring=false).performClick()
-        compose.onNodeWithTag("Feeding interval (minutes)").assertTextContains("195");compose.onNodeWithTag("Automatic feeding reminders").assertIsOn();compose.onNodeWithText("Cancel",substring=false).performClick();compose.onNodeWithText("Discard feeding reminder changes?").assertDoesNotExist()
+        runBlocking{val settings=app().settings.settings.first();assertEquals(195,settings.feedingMinutes);assertTrue(settings.feedingAutomatic);assertEquals(f.start+195*60000,app().settings.feedingAlarm.first().due);assertEquals(pump,app().settings.pumpAlarm.first())}
+        compose.activityRule.scenario.recreate();compose.onNodeWithText("Feeding reminders",substring=false).performScrollTo().performClick()
+        compose.onNodeWithTag("Minutes after feeding starts").assertTextContains("195");compose.onNodeWithTag("Automatic feeding reminders").assertIsOn();compose.onNodeWithText("Cancel",substring=false).performClick();compose.onNodeWithText("Discard feeding reminder changes?").assertDoesNotExist()
     }
 
     @Test fun breastfeedingOnlySavesUnknownAmountWithoutEndFormulaOrStock() {
@@ -213,7 +214,7 @@ class FeedingWorkflowTest {
         compose.onNodeWithTag("Duration (minutes)").assertDoesNotExist();compose.onNodeWithTag("section-feeding-formula").assertDoesNotExist();compose.onNodeWithTag("section-feeding-stash").assertDoesNotExist()
         save();val f=stored().single();assertTrue(f.breastfeeding);assertNull(f.breastfeedingVolume);assertNull(f.end);assertEquals(0L,f.total)
         runBlocking{assertTrue(app().repository.dao.allMovements().isEmpty());assertTrue(app().repository.dao.allSessions().isEmpty())}
-        compose.onNodeWithText("Breastfeeding amount unknown: 1 feeding").assertExists()
+        feedingStats();compose.onNodeWithText("Breastfeeding amount unknown: 1 feeding").assertExists()
     }
     @Test fun allEightSourceCombinationsAreSaveableAndUnspecifiedExclusive() {
         for(mask in 0..7) {
@@ -229,7 +230,7 @@ class FeedingWorkflowTest {
     @Test fun measuredNursingZeroAndPositiveAreDistinctFromUnknown() {
         for(v in listOf("0","12.345")){open();chooseSource("Breastfeeding");field("Measured breastfeeding (mL, optional)",v);save()}
         assertEquals(setOf(0L,12345L),stored().map{it.breastfeedingVolume}.toSet());assertTrue(stored().all{it.total==0L})
-        compose.onNodeWithTag("feeding-daily-volume").assertTextContains("12.35 mL",substring=true)
+        feedingStats();compose.onNodeWithTag("feeding-daily-volume").assertTextContains("12.35 mL",substring=true)
     }
     @Test fun mixedArithmeticUpdatesImmediatelyUsingLastDistinctInputs() {
         open();field("Total consumed (mL)","30");chooseSource("Breast milk + Formula");field("Breast milk consumed (mL)","15")

@@ -136,7 +136,7 @@ fun PumpingRoot(vm: PumpViewModel) {
                                 stashedSessionIds = bags.mapNotNull { it.bag.sourceSession }.toSet(),
                                 detailedSessionIds = detailedSessionIds.toSet(),
                             )
-                        4 -> FeedingScreen(feedings,s,now,{editId=null;sheet="feeding"},{editId=it.id;sheet="feeding"},{sheet="feedingReminder"},{sheet="formulas"})
+                        4 -> FeedingScreen(feedings,s,now,{editId=null;sheet="feeding"},{editId=it.id;sheet="feeding"},{sheet="feedingManual"})
                         1 ->
                             StashScreen(
                                 bags,
@@ -153,7 +153,7 @@ fun PumpingRoot(vm: PumpViewModel) {
                                     sheet = "detail"
                                 },
                             )
-                        2 -> StatsScreen(sessions, bags, movements, s, now, { sheet = "goal" }, pumps, phases)
+                        2 -> StatsScreen(sessions, bags, movements, s, now, { sheet = "goal" }, pumps, phases, feedings)
                         3 -> ProfileScreen(vm, s, requestNotification, { sheet = it })
                     }
                 }
@@ -161,7 +161,7 @@ fun PumpingRoot(vm: PumpViewModel) {
         }
         if (sheet.isNotEmpty())
             Dialog(
-                onDismissRequest = { if (sheet !in listOf("session", "bag", "use", "feeding")) sheet = "" },
+                onDismissRequest = { if (sheet !in listOf("session", "bag", "use", "feeding", "feedingManual", "feedingReminder")) sheet = "" },
                 properties =
                     DialogProperties(
                         usePlatformDefaultWidth = false,
@@ -202,7 +202,8 @@ fun PumpingRoot(vm: PumpViewModel) {
                                 { sheet = "reminderSettings" },
                             )
                         "feeding" -> if(editId==null || feedings.any{it.id==editId}) FeedingEditor(vm,s,feedings.find{it.id==editId},requestNotification,{sheet=""}) else Text("Loading feeding…")
-                        "feedingReminder" -> FeedingReminderScreen(vm,s,requestNotification,{sheet=""})
+                        "feedingManual" -> FeedingReminderScreen(vm,s,requestNotification,{sheet=""})
+                        "feedingReminder" -> FeedingAutomaticSettingsScreen(vm,s,requestNotification,{sheet=""})
                         "formulas" -> FormulaManager(vm,{sheet=""})
                         "bag" -> BagEditor(vm, s, { sheet = "" })
                         "use" -> UsageEditor(vm, s, bags, bagId, { sheet = "" })

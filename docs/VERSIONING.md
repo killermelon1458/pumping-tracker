@@ -41,6 +41,7 @@ Version| Purpose
 1.5.0-dev| Independent Feeding tracker, formulas, optional stock integration, Room 7 and native backup v5
 1.5.1-dev| Feeding multiselect/nursing, editor consistency, Room 8 and native backup v6
 1.5.2-dev| Physical-acceptance Feeding Time tile/label corrections and reminder behavior audit
+1.5.3-dev| Feeding visual parity, Stats intake summaries and single-occurrence reminders
 
 The historical "1.4.0-beta.1" release is grandfathered into the convention.
 
@@ -72,6 +73,7 @@ Version| Version code
 1.5.0-dev| 18
 1.5.1-dev| 19
 1.5.2-dev| 20
+1.5.3-dev| 21
 
 Development and beta builds of the same revision may share a version code because their Android application IDs differ.
 
@@ -135,7 +137,7 @@ Stage development builds under:
 
 `dev-builds/VERSION/Pumping-VERSION.apk`
 
-For the current checkpoint: `dev-builds/1.5.2-dev/Pumping-1.5.2-dev.apk`.
+For the current checkpoint: `dev-builds/1.5.3-dev/Pumping-1.5.3-dev.apk`.
 
 Each development version directory retains its APK, checksum, automatic `.build.json` verification report, and `BUILD_INFO.md` with actual test results and limitations. `dev-builds/` is ignored by Git but remains available locally for Syncthing; ignoring a directory does not remove it or disable synchronization.
 
@@ -188,7 +190,7 @@ Promotion must:
 
 The development and production APKs are separate binaries. Matching revision numbers do not imply byte-identical APKs.
 
-GitHub publication, commits, tags, and pushes must occur only when explicitly authorized.
+Completed verified development builds require local commits under the owner amendment below. Tags, pushes and publication still require separate explicit authorization.
 
 Never modify previously published release tags or replace published APKs silently.
 
@@ -203,10 +205,10 @@ Development builds may contain disposable test data but must never affect produc
 Development Git milestones
 
 1. Each completed, tested development milestone should have a Git commit identifying its exact version. A new feature milestone advances REVISION and versionCode according to this document.
-2. Each **accepted** development milestone should receive an **annotated** Git tag identifying the same version, e.g. `v1.4.2-dev`. Acceptance and authorization are separate from successful automated checks.
+2. An accepted development milestone may receive an annotated version tag only with separate explicit authorization. The standing local-commit authorization does not authorize tags, pushes or publication.
 3. The first checkpoint is the complete tested **1.4.2-dev / code 9** state since the published 1.4.0-beta.1 baseline: Quick Log authority/future-time UX, breastfeeding context, schema 4/native backup v2, Dev identity, versioned staging and related tests/docs/tooling. Do not artificially split that checkpoint into earlier feature commits.
 4. Commit reproducible source, resources, schemas/migrations, tests/fixtures that are synthetic, Gradle wrapper/configuration, build tooling and public documentation. Never commit signing credentials/keys, personal records, real backups, private notes, APKs or other generated build artifacts. Do not assume previously tracked files are safe without review.
-5. Codex must not commit, tag, push or publish without **explicit authorization for that action**. Authorization to prepare or stage a checkpoint is not authorization to create its commit or tag. Stop for owner review when requested.
+5. Every completed and verified development build must be paired with a local Git commit containing its exact source, tests, documentation and version changes. These local commits are authorized without further approval or physical-device acceptance. Use a descriptive versioned message and record its hash beside the APK checksum in BUILD_INFO.md. Tags, pushes and publication require separate explicit authorization.
 6. Record the source commit or pre-commit working-tree state and exact APK SHA-256 in the local version directory's verification report. A pre-commit build must not falsely claim its changes belong to the current HEAD. After authorized commit, record the new commit/rebuild verification before tagging an accepted milestone.
 7. Preserve each versioned artifact: identical bytes may be restaged; do not overwrite an existing artifact with different bytes. Resolve a collision explicitly or advance the revision for changed distributable content. Keep historical APKs/reports where practical.
 
@@ -221,3 +223,7 @@ The owner physically accepted 1.4.9-dev/code 16. The cumulative uncommitted chec
 ## 1.4.10 beta promotion
 
 The owner physically accepted 1.4.10-dev/code 17 and explicitly authorized promotion to **1.4.10-beta/code 17** without a revision/code increment. Phase A audits and commits the cumulative accepted 33-file source checkpoint plus release documentation, verifies a clean tree, and stops for owner-local signing. No keystore/password access or production build is performed by the agent in Phase A. Phase B reuses the owner's signed artifact and requires independent permanent-certificate verification, an in-place signed upgrade from published 1.4.8-beta on a disposable emulator, and focused fresh-install smoke checks before annotated tag `v1.4.10-beta`, push and GitHub prerelease publication. Development results are reused; full-suite repetition requires a specific reason. Preserve previous releases. Stage 4B and 1.5.0 features remain deferred.
+
+## Current policy amendment —2026-11-28
+
+The local-development-commit requirement supersedes earlier historical no-commit instructions in these documents. Do not create tags automatically.1.5.2-dev/code20 was verified against its recorded staged patch and committed as cumulative baseline `25ec24d4c5129d53df7390d1777e59c3a19bf087`; exact earlier1.5.0/1.5.1 source/artifact correspondence has not been independently verified, so no fabricated rollback points were created.1.5.3-dev/code21 stabilizes Feeding visuals, moves intake summaries to Stats and uses one-occurrence Start-based Feeding reminders. Preserve Room8/nativev6, previous artifacts and production identity. Build from the final local commit and record provenance; do not push/tag/publish.

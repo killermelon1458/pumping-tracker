@@ -36,44 +36,20 @@ fun PumpScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item {
-            Text("Last Pump", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(
+            LastLog("Last Pump",
                 latestPump(sessions)?.let { last ->
                     pumpReferenceTime(last, s.pumpReference)?.let {
                         "${gap((now-it).coerceAtLeast(0))} ago · ${s.pumpReference.verb}"
                     } ?: "Last pump time unavailable"
                 } ?: "Your journey starts here",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
             )
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(
-                        Triple("Set Reminder", Icons.Outlined.Alarm, reminder),
-                        Triple(
-                            if (timer.id.isEmpty()) "Timer Start" else "Resume Timer",
-                            Icons.Outlined.Timer,
-                            start,
-                        ),
-                        Triple("Quick Log", Icons.Outlined.Add, log),
-                    )
-                    .forEach { (label, icon, action) ->
-                        Surface(
-                            Modifier.weight(1f).clickable(onClick = action),
-                            shape = RoundedCornerShape(24.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                        ) {
-                            Column(
-                                Modifier.padding(vertical = 20.dp, horizontal = 5.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Icon(icon, label, tint = MaterialTheme.colorScheme.primary)
-                                Text(label, style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
-                    }
-            }
+            LogActions(listOf(
+                LogAction("Set Reminder",Icons.Outlined.Alarm,reminder),
+                LogAction(if(timer.id.isEmpty())"Timer Start" else "Resume Timer",Icons.Outlined.Timer,start),
+                LogAction("Quick Log",Icons.Outlined.Add,log),
+            ))
         }
         if (sessions.isEmpty())
             item {

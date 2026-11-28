@@ -6,7 +6,7 @@ Pumping is an independently developed, native Android application for logging br
 
 The **1.4.10-beta** revision (code **17**) adds customizable editor sections, a global Clock face / Scroll wheels preference, Stash timestamp/discard improvements, and cleaner breastfeeding history. It retains the statistics filters/comparisons, Quick Log timing, pump profiles and power-pump features from 1.4.8-beta, Room schema 6 and native backup v4. Private builds use `dev.killermelon1458.pumping.debug` (**Pumping Dev**); public builds retain `dev.killermelon1458.pumping` (**Pumping**). Both install side by side with independent storage/settings/notifications. Kotlin namespace remains `app.pumping`. See [1.4.10 beta release notes](docs/releases/1.4.10-beta.md), [editor customization](docs/EDITOR_LAYOUTS.md) and [development versioning](DEVELOPMENT.md).
 
-The current **1.5.2-dev / code 20** development milestone adds an independent Feeding tab, optional formula profiles and auditable Stash withdrawals. It adds independent direct breastfeeding (unknown or measured quantity), multiselect bottle/nursing sources and shared timing controls. It uses additive Room schema 8 and native JSON backup v6; the published 1.4.10 beta remains unchanged. See [Feeding behavior and limitations](docs/FEEDING.md).
+The current **1.5.3-dev / code 21** development milestone adds an independent Feeding tab, optional formula profiles and auditable Stash withdrawals. It adds independent direct breastfeeding (unknown or measured quantity), multiselect bottle/nursing sources and shared timing controls. It uses additive Room schema 8 and native JSON backup v6; the published 1.4.10 beta remains unchanged. See [Feeding behavior and limitations](docs/FEEDING.md).
 
 ## Features
 
@@ -35,7 +35,7 @@ Exported backup files contain sensitive records and are not encrypted. Keep back
 
 In **Profile → Import backup (.pumping or JSON)**, select a backup using Android's system file picker. Import previews records and warnings before confirmation. Merge handles repeated source IDs without duplication; a confirmed replacement requires a safety backup. Select the source time zone for iOS files containing local wall-clock timestamps.
 
-The supported legacy format uses Base64/XOR obfuscation, not encryption. Pumping preserves original IDs, quantities and timestamps within the documented compatibility rules, including retained source precision. Some original fields and event types are retained without being interpreted. Compatible export refuses Android data it cannot safely represent, including explicit breastfeeding context, pump profiles, power-pump metadata/phases, unsupported withdrawals/transfers or multiple newly allocated bags. Stage 4B's optional lossy-export workflow is deferred. Native JSON v6 is the complete-fidelity saved-record backup option in 1.5.2-dev, with older native v1–v5 imports retained. Feeding/formula/withdrawal information also blocks incompatible legacy export.
+The supported legacy format uses Base64/XOR obfuscation, not encryption. Pumping preserves original IDs, quantities and timestamps within the documented compatibility rules, including retained source precision. Some original fields and event types are retained without being interpreted. Compatible export refuses Android data it cannot safely represent, including explicit breastfeeding context, pump profiles, power-pump metadata/phases, unsupported withdrawals/transfers or multiple newly allocated bags. Stage 4B's optional lossy-export workflow is deferred. Native JSON v6 is the complete-fidelity saved-record backup option in 1.5.3-dev, with older native v1–v5 imports retained. Feeding/formula/withdrawal information also blocks incompatible legacy export.
 
 Acceptance of exported `.pumping` files by the original iOS application remains unverified. See [compatibility details and limitations](LEGACY_COMPATIBILITY.md). Only clearly synthetic records are included in tests; no original personal backups or reference screenshots are needed to build the app.
 
@@ -55,7 +55,7 @@ From the repository root:
 ./gradlew :app:assembleDebug
 ```
 
-Gradle automatically verifies and stages `dev-builds/<variant-versionName>/Pumping-<variant-versionName>.apk` (currently `dev-builds/1.5.2-dev/Pumping-1.5.2-dev.apk`), plus its checksum and build metadata. This requires Python 3 (`python3` on PATH) and the configured Android SDK tools. Internal Gradle output names remain unchanged. On Windows, use `gradlew.bat`. See the authoritative [versioning/artifact policy](docs/VERSIONING.md).
+Gradle automatically verifies and stages `dev-builds/<variant-versionName>/Pumping-<variant-versionName>.apk` (currently `dev-builds/1.5.3-dev/Pumping-1.5.3-dev.apk`), plus its checksum and build metadata. This requires Python 3 (`python3` on PATH) and the configured Android SDK tools. Internal Gradle output names remain unchanged. On Windows, use `gradlew.bat`. See the authoritative [versioning/artifact policy](docs/VERSIONING.md).
 
 ## Install or upgrade the beta
 
@@ -68,7 +68,7 @@ Editor layouts and picker style are device-local and are not included in native 
 Use a disposable test device or emulator with USB debugging enabled:
 
 ```bash
-adb install -r dev-builds/1.5.2-dev/Pumping-1.5.2-dev.apk
+adb install -r dev-builds/1.5.3-dev/Pumping-1.5.3-dev.apk
 ```
 
 An update must use the same application ID and signing certificate to preserve the installation. Do not uninstall an installation containing real records without first exporting a backup. Debug APKs are for development; they are not signed beta/production releases. Generated APKs and local `dev-builds/` / `test-builds/` deliveries are intentionally not part of the source repository.
@@ -108,3 +108,5 @@ The test runner uses synthetic fixtures and isolated storage. Tests cover calcul
 Pumping is licensed under the Apache License, Version 2.0.
 
 See [LICENSE](LICENSE) for details.
+
+Feeding uses the established Pump log presentation. Intake summaries are available in Stats → Feeding. Set reminder schedules one chosen notification; automatic Feeding reminders schedule one notification after the latest feeding starts, without repeating until another qualifying event. See [Feeding reminder behavior](docs/FEEDING_REMINDER_BEHAVIOR.md).

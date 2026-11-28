@@ -26,6 +26,7 @@ fun StatsScreen(
     goal: () -> Unit,
     profiles: List<PumpProfile> = emptyList(),
     phases: List<SessionPhase> = emptyList(),
+    feedings: List<Feeding> = emptyList(),
 ) {
     var period by rememberSaveable { mutableStateOf("Week") }
     var mode by rememberSaveable { mutableStateOf("Pump") }
@@ -118,7 +119,7 @@ fun StatsScreen(
         }
         item {
             Text("Analytics", style = MaterialTheme.typography.headlineSmall)
-            Choices(listOf("Pump", "Stash"), mode) { mode = it }
+            Choices(listOf("Pump", "Feeding", "Stash"), mode) { mode = it }
             if (mode == "Stash") {
                 Choices(listOf("Week", "Month", "All"), period) { period = it; offset = 0 }
                 if (period != "All") Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -128,6 +129,9 @@ fun StatsScreen(
                 Text("$from – ${until.minusDays(1)}")
             }
         }
+        if(mode == "Feeding") {
+            item { FeedingAnalytics(feedings,s,today) }
+        } else {
         if (mode == "Pump") {
             item {
                 PumpFilters(range, profiles, pumpKeys, filter.breastfed, filter.power, if (range == StatsRange.CUSTOM) window?.from ?: LocalDate.parse(customFrom) else LocalDate.parse(customFrom),
@@ -262,6 +266,7 @@ fun StatsScreen(
                     "Unclassified output: ${quantity(current.filter{it.left==null}.sumOf{it.volume},s)}"
                 )
             }
+        }
         }
         item {
             CardBlock {

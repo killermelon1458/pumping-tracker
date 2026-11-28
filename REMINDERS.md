@@ -39,11 +39,6 @@ Use a Samsung One UI device to verify the status-bar silhouette, collapsed and e
 Android platform references: [alarm scheduling and restrictions](https://developer.android.com/develop/background-work/services/alarms), [exact access on Android 14+](https://developer.android.com/about/versions/14/changes/schedule-exact-alarms), [notification channels and user settings](https://developer.android.com/develop/ui/compose/notifications/channels).
 
 
-## Feeding reminders (1.5.0 development)
+## Feeding reminders —1.5.3 stabilization
 
-Feeding has its own optional interval/reference controls in Feeding → Next Feeding and Profile, with automatic reminders off initially. Start is the default; End uses Start when no end was recorded. A manual schedule needs no prior feeding. Notification title is “It's time to feed”, with actual elapsed context at delivery, Snooze 5 min and Dismiss. The dedicated channel, notification ID, alarm kinds and persistent generations are separate from pumping reminders; these actions never cancel or reschedule a pumping alarm.
-
-The existing AlarmManager exact-access/inexact fallback and reboot/time-change receiver are reused. The selected interval is caregiver-configured and is not an age-based recommendation. Backups may restore interval/reference only when requested; they do not enable automatic Feeding alerts or restore live alarm generations. Phone-specific notification/battery limits still require physical testing. See [Feeding limitations](docs/FEEDING.md).
-
-
-For the owner-requested full audit of Feeding controls and actual scheduling edge cases, see [Feeding reminder behavior](docs/FEEDING_REMINDER_BEHAVIOR.md). The 1.5.2 presentation correction deliberately does not modify reminder production code; the audit identifies unresolved recurrence/manual-override/cancellation terminology for owner review.
+Feeding uses one Start-based automatic occurrence per eligible saved feeding event, with no recurring cadence after delivery. Defaults remain off/180min. Set reminder is a standalone chosen time that explicitly replaces the one pending Feeding occurrence and does not disable Automatic for subsequent feeding events. Snooze postpones that occurrence. Pump behavior is unchanged. DataStore state version2 migrates old Feeding alarm state; Room8/nativev6 remain unchanged. See the authoritative [Feeding reminder behavior](docs/FEEDING_REMINDER_BEHAVIOR.md) for cancellation, replacement, overdue handling, restoration and migration. Earlier Feeding descriptions in historical development notes are superseded.
