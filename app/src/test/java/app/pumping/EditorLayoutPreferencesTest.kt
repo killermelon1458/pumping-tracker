@@ -42,7 +42,7 @@ class EditorLayoutPreferencesTest {
         store.string("inputUnit","mL");store.string("displayUnit","oz")
         preferences.edit{it[stringPreferencesKey("editor-layout-pump")]="invalid"}
         assertEquals(EditorArrangement.default(EditorKind.PUMP),store.editorLayout(EditorKind.PUMP).first())
-        assertEquals("mL",store.settings.first().inputUnit);assertEquals("oz",store.settings.first().displayUnit)
+        assertEquals("mL",store.settings.first().pumpingInputUnit);assertEquals("oz",store.settings.first().displayUnit)
     }
     @Test fun layoutSavingCannotAffectRecordsOrNativeBackupV4()=runBlocking {
         val repo=Repository(db);val session=Session(start=100000,end=160000,activeSeconds=60,volume=10000,notes="Synthetic")

@@ -41,6 +41,9 @@ internal fun validateLegacyPreferences(prefs: org.json.JSONObject) {
         when (k) {
             "unit",
             "inputUnit",
+            "pumpingInputUnit",
+            "feedingInputUnit",
+            "stashInputUnit",
             "displayUnit" -> require(prefs.get(k) in listOf("oz", "mL"))
             "dark",
             "deep" -> require(prefs.get(k) is Boolean)
@@ -68,7 +71,9 @@ internal fun mergeLegacyPreferences(
 ): org.json.JSONObject =
     org.json
         .JSONObject()
-        .put("inputUnit", current.inputUnit)
+        .put("pumpingInputUnit", current.pumpingInputUnit)
+        .put("feedingInputUnit", current.feedingInputUnit)
+        .put("stashInputUnit", current.stashInputUnit)
         .put("displayUnit", current.displayUnit)
         .put("dark", current.dark)
         .put("deep", current.deep)
@@ -107,6 +112,10 @@ internal fun normalizedUnitPreferences(incoming: org.json.JSONObject): org.json.
             if (!has("inputUnit")) put("inputUnit", get("unit"))
             if (!has("displayUnit")) put("displayUnit", get("unit"))
             remove("unit")
+        }
+        if (has("inputUnit")) {
+            INPUT_UNIT_KEYS.forEach { key -> if (!has(key)) put(key, get("inputUnit")) }
+            remove("inputUnit")
         }
     }
 

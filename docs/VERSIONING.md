@@ -144,7 +144,7 @@ Stage development builds under:
 
 `dev-builds/VERSION/Pumping-VERSION.apk`
 
-For the current checkpoint: `dev-builds/1.5.5-dev/Pumping-1.5.5-dev.apk`.
+For the current checkpoint: `dev-builds/1.5.6-dev/Pumping-1.5.6-dev.apk`.
 
 Each development version directory retains its APK, checksum, automatic `.build.json` verification report, and `BUILD_INFO.md` with actual test results and limitations. `dev-builds/` is ignored by Git but remains available locally for Syncthing; ignoring a directory does not remove it or disable synchronization.
 
@@ -250,3 +250,7 @@ A stable release requires complete suites, permanent signature verification, cle
 ## 1.5.5 signed production qualification outcome
 
 Owner-local permanent signing produced **1.5.5/code24**, APK SHA-256 `abedcb6f6400f1feb60ba88d20bbefde8c0033c73c2da4e08921bbb15f0efc0e`, from frozen clean source `cdeff87c2f45877e7ab0c3581b25306ad344e57c`. Certificate matches published1.4.10-beta. Actual signed production upgrade, separate fresh installation, native transfer, synthetic iOS merge and focused reminder/process/reboot verification pass. Later documentation-only commits must retain the actual build commit and prove unchanged distributable inputs; no rebuild solely to attach new documentation. Detailed [qualification](releases/1.5.5-qualification.md) and local reports distinguish the commits. No publication/tag/push is authorized by qualification. Prior historical blocked-status paragraphs describe preparation before signing, superseded by this result.
+
+## 1.5.6 development
+
+Published 1.5.5/code24 remains immutable. The next private milestone is **1.5.6-dev/code25**, independent workflow input units; see [unit preferences](INPUT_UNITS.md). Room8/nativev6, production identity and signing protections remain unchanged. Build verification and upgrade evidence are retained under ignored `dev-builds/1.5.6-dev/`. Record the exact local source commit and APK SHA-256 in BUILD_INFO.md. No push, tag or publication is authorized.

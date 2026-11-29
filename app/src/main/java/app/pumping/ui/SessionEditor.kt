@@ -32,7 +32,7 @@ fun SessionEditor(
             pumpInitialized = true
         }
     }
-    var inputUnit by rememberSaveable { mutableStateOf(s.inputUnit) }
+    var inputUnit by rememberSaveable { mutableStateOf(s.pumpingInputUnit) }
     val draftId = rememberSaveable {
         existing?.id ?: timer?.id?.takeIf { it.isNotEmpty() } ?: newId()
     }
@@ -213,6 +213,19 @@ fun SessionEditor(
         existing?.let { existingAllocation = vm.repo.dao.allocated(it.id) }
         allocationLoaded = true
     }
+    fun convertInputUnit(next: String) {
+        val converted = (listOf(total, left, right) + allocationValues).map {
+            Volume.convertInput(it, inputUnit, next)
+        }
+        total = converted[0]; left = converted[1]; right = converted[2]
+        allocationValues = converted.drop(3); inputUnit = next
+    }
+    LaunchedEffect(s.pumpingInputUnit) {
+        if (!busy && s.pumpingInputUnit != inputUnit)
+            runCatching { convertInputUnit(s.pumpingInputUnit) }.onFailure {
+                vm.error.value = "Finish or clear incomplete quantities before changing input units."
+            }
+    }
     fun measured(): Long =
         if (zero) 0
         else if (split)
@@ -333,19 +346,9 @@ fun SessionEditor(
             vm.launch {
                 try {
                     val next = if (inputUnit == "oz") "mL" else "oz"
-                    // Convert every draft first: invalid text leaves the draft and
-                    // preference
-                    // intact.
-                    val converted =
-                        (listOf(total, left, right) + allocationValues).map {
-                            Volume.convertInput(it, inputUnit, next)
-                        }
-                    vm.store.string("inputUnit", next)
-                    total = converted[0]
-                    left = converted[1]
-                    right = converted[2]
-                    allocationValues = converted.drop(3)
-                    inputUnit = next
+                    // Validate/convert all parent and allocation drafts before persisting this workflow only.
+                    convertInputUnit(next)
+                    vm.store.string("pumpingInputUnit", next)
                 } finally {
                     busy = false
                 }

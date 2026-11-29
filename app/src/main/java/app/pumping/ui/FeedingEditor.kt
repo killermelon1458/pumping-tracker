@@ -37,7 +37,7 @@ fun FeedingEditor(vm:PumpViewModel,s:Settings,existing:Feeding?,permission:()->U
     var duration by rememberSaveable{mutableStateOf(existing?.end?.let{durationMinutes((it-start)/1000)} ?: "")}
     var timeHistory by rememberSaveable{mutableStateOf(if(existing?.end==null)"START" else "END,DURATION")}
     var hasEnd by rememberSaveable{mutableStateOf(existing?.end!=null || (existing==null && s.feedingRecordEnd))}
-    var unit by rememberSaveable{mutableStateOf(s.inputUnit)}
+    var unit by rememberSaveable{mutableStateOf(s.feedingInputUnit)}
     var total by rememberSaveable{mutableStateOf(existing?.let{Volume.format(it.total,unit,5)} ?: "")}
     var breast by rememberSaveable{mutableStateOf(existing?.let{it.breastMilk ?: if(it.source==FeedingSource.BREAST_MILK)it.total else null}?.let{Volume.format(it,unit,5)} ?: "")}
     var formula by rememberSaveable{mutableStateOf(existing?.let{it.formula ?: if(it.source==FeedingSource.FORMULA)it.total else null}?.let{Volume.format(it,unit,5)} ?: "")}
@@ -80,7 +80,7 @@ fun FeedingEditor(vm:PumpViewModel,s:Settings,existing:Feeding?,permission:()->U
     LaunchedEffect(id) {
         if(!initialized) {
             val real=vm.store.settings.first()
-            if(unit!=real.inputUnit)convert(real.inputUnit)
+            if(unit!=real.feedingInputUnit)convert(real.feedingInputUnit)
             if(existing==null){profileId=vm.repo.defaultFormula();hasEnd=real.feedingRecordEnd}
             autoReminder=real.feedingAutomatic;minutes=real.feedingMinutes.toString();referenceName=real.feedingReference.name
             vm.repo.feeding.allWithdrawals() // Complete initial associated-data loading before baseline.
@@ -88,7 +88,7 @@ fun FeedingEditor(vm:PumpViewModel,s:Settings,existing:Feeding?,permission:()->U
             if(initial==null)initial=snapshot()
         }
     }
-    LaunchedEffect(s.inputUnit) {if(initialized && s.inputUnit!=unit)runCatching{convert(s.inputUnit)}.onFailure{error="Finish or clear incomplete quantities before changing input units."}}
+    LaunchedEffect(s.feedingInputUnit) {if(initialized && s.feedingInputUnit!=unit)runCatching{convert(s.feedingInputUnit)}.onFailure{error="Finish or clear incomplete quantities before changing input units."}}
     fun requestClose(){if(layout.editing)layout.cancel() else if(initial==null || initial==snapshot())close() else discard=true}
     BackHandler {if(expanded!=null)expanded=null else requestClose()}
     fun editTime(field:TimeField,value:Long,preserveText:Boolean=false) {
@@ -165,7 +165,7 @@ fun FeedingEditor(vm:PumpViewModel,s:Settings,existing:Feeding?,permission:()->U
     }
     fun requestSave(){error=null;if(start>System.currentTimeMillis() || (hasEnd && end!=null && end!!>System.currentTimeMillis()))future=true else save()}
     EditorLayout(if(existing==null)"Log Feeding" else "Edit Feeding",{requestClose()},{requestSave()},!busy && initialized && expanded==null,
-        inputUnit=unit,onUnitToggle={vm.launch{try{val next=if(unit=="oz")"mL" else "oz";convert(next);vm.store.string("inputUnit",next)}catch(_:IllegalArgumentException){error="Finish or clear incomplete quantities before switching units."}}},unitEnabled=initialized && !busy,layout=layout) {
+        inputUnit=unit,onUnitToggle={vm.launch{try{val next=if(unit=="oz")"mL" else "oz";convert(next);vm.store.string("feedingInputUnit",next)}catch(_:IllegalArgumentException){error="Finish or clear incomplete quantities before switching units."}}},unitEnabled=initialized && !busy,layout=layout) {
         if(!initialized){Text("Loading feeding…");return@EditorLayout}
         val force=buildSet {
             if(existing?.formulaProfileId!=null || (existing?.formulaName?.isNotEmpty()==true) || (involvesFormula && (profileId!=null || recordedLabel.isNotEmpty())))add("formula")

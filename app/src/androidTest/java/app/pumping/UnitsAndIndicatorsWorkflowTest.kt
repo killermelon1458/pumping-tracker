@@ -125,7 +125,7 @@ class UnitsAndIndicatorsWorkflowTest {
         }
         runBlocking {
             assertEquals(100000L, app().repository.dao.allBags().single().initial)
-            assertEquals("oz", app().settings.settings.first().inputUnit)
+            assertEquals("oz", app().settings.settings.first().stashInputUnit)
             assertEquals("oz", app().settings.settings.first().displayUnit)
         }
         compose.activityRule.scenario.recreate()
@@ -141,7 +141,7 @@ class UnitsAndIndicatorsWorkflowTest {
         compose.onNodeWithText("+").performClick()
         compose.onNodeWithTag("Volume (mL)").assertExists()
         runBlocking {
-            assertEquals("mL", app().settings.settings.first().inputUnit)
+            assertEquals("mL", app().settings.settings.first().stashInputUnit)
             assertEquals("oz", app().settings.settings.first().displayUnit)
             assertEquals(100000L, app().repository.dao.allBags().single().initial)
         }
@@ -169,7 +169,7 @@ class UnitsAndIndicatorsWorkflowTest {
                 compose.onAllNodesWithTag("editor-header").fetchSemanticsNodes().isEmpty()
         }
         runBlocking {
-            assertEquals("mL", app().settings.settings.first().inputUnit)
+            assertEquals("mL", app().settings.settings.first().pumpingInputUnit)
             assertEquals("oz", app().settings.settings.first().displayUnit)
             assertEquals(canonical, app().repository.dao.allBags().single().initial)
         }
@@ -178,14 +178,14 @@ class UnitsAndIndicatorsWorkflowTest {
         compose.onNodeWithTag("Volume (mL)").assertExists()
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithText("Profile").performClick()
-        scroll(hasText("Input Units"))
+        scroll(hasText("Pumping Input Units"))
         compose.onNode(hasText("mL") and hasAnyAncestor(hasTestTag("display-units"))).performClick()
         compose.waitForIdle()
-        runBlocking { assertEquals("mL", app().settings.settings.first().inputUnit) }
-        compose.onNode(hasText("oz") and hasAnyAncestor(hasTestTag("input-units"))).performClick()
+        runBlocking { assertEquals("mL", app().settings.settings.first().pumpingInputUnit) }
+        compose.onNode(hasText("oz") and hasAnyAncestor(hasTestTag("pumpingInputUnit"))).performClick()
         compose.waitForIdle()
         runBlocking {
-            assertEquals("oz", app().settings.settings.first().inputUnit)
+            assertEquals("oz", app().settings.settings.first().pumpingInputUnit)
             assertEquals("mL", app().settings.settings.first().displayUnit)
             assertEquals(canonical, app().repository.dao.allSessions().single().volume)
         }

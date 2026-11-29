@@ -2,7 +2,7 @@
 
 Pumping is an independently developed, native Android application for logging breast-milk pumping sessions and tracking stored milk. It uses Kotlin, Jetpack Compose, Room and DataStore.
 
-**Status: 1.5.5 production qualification passed; awaiting owner publication approval.** The owner physically accepted `1.5.5-dev`/code23. The verified signed stable artifact is **1.5.5/code24**, built from `cdeff87c2f45877e7ab0c3581b25306ad344e57c`. Actual signed upgrade from1.4.10-beta, separate clean installation, native-v6 transfer, synthetic iOS merge and focused notification/reboot checks passed on disposable emulators. This does not claim an owner-phone upgrade or physical acceptance of the signed artifact. The previous published release remains **1.4.10-beta/code17** until publication is separately authorized. See [release notes](docs/releases/1.5.5.md) and [qualification checklist](docs/releases/1.5.5-qualification.md).
+**Status: [1.5.5 Stable](https://github.com/killermelon1458/pumping-tracker/releases/tag/v1.5.5) is published.** Current private development is **1.5.6-dev/code25**, adding independently saved Pumping, Feeding and Stash input units while retaining global Display Units. See [unit preference compatibility](docs/INPUT_UNITS.md). The production release and its verified artifacts remain unchanged.
 
 The 1.5 cycle adds an independent Feeding tab, optional formula profiles, direct breastfeeding with nullable measured quantities, multiselect bottle/nursing sources, auditable Stash withdrawals, feeding statistics and independent single-occurrence feeding reminders. It uses additive Room schema8 and native JSON backupv6. Pumping functionality, statistics and reminders remain available. Both history tabs share [compact daily headers](docs/DAILY_HISTORY_HEADERS.md) with complete, partial, missing and explicit-zero totals.
 
@@ -52,10 +52,10 @@ sdk.dir=/absolute/path/to/Android/Sdk
 From the repository root:
 
 ```bash
-./gradlew :app:packageDebug
+./gradlew :app:assembleDebug
 ```
 
-The stable preparation uses code24; `packageDebug` builds its internal debug qualification binary without overwriting the accepted `dev-builds/1.5.5-dev/Pumping-1.5.5-dev.apk` (code23). Normal future development uses `assembleDebug` after advancing the revision/code; it automatically verifies and stages `dev-builds/<variant-versionName>/Pumping-<variant-versionName>.apk`, checksum and build metadata. Existing different bytes are never overwritten. Python3 and the configured SDK tools are required. Windows uses `gradlew.bat`. See [versioning/artifact policy](docs/VERSIONING.md).
+The debug build automatically verifies and stages `dev-builds/<variant-versionName>/Pumping-<variant-versionName>.apk`, checksum and build metadata. Current development is `1.5.6-dev`, code25. Existing different bytes are never overwritten. Python3 and configured SDK tools are required. Windows uses `gradlew.bat`. See [versioning/artifact policy](docs/VERSIONING.md).
 
 ## Install or upgrade production
 
@@ -68,7 +68,7 @@ Editor layouts and picker style are device-local and are not included in native 
 Use a disposable test device or emulator with USB debugging enabled:
 
 ```bash
-adb install -r dev-builds/1.5.5-dev/Pumping-1.5.5-dev.apk
+adb install -r dev-builds/1.5.6-dev/Pumping-1.5.6-dev.apk
 ```
 
 An update must use the same application ID and signing certificate to preserve the installation. Do not uninstall an installation containing real records without first exporting a backup. Debug APKs are for development; they are not signed beta/production releases. Generated APKs and local `dev-builds/` / `test-builds/` deliveries are intentionally not part of the source repository.

@@ -42,10 +42,16 @@ fun ProfileScreen(
         }
         item {
             CardBlock {
-                Text("Input Units")
-                Column(Modifier.testTag("input-units")) {
-                    Choices(listOf("oz", "mL"), s.inputUnit) {
-                        vm.launch { vm.store.string("inputUnit", it) }
+                listOf(
+                    Triple("Pumping Input Units", "pumpingInputUnit", s.pumpingInputUnit),
+                    Triple("Feeding Input Units", "feedingInputUnit", s.feedingInputUnit),
+                    Triple("Stash Input Units", "stashInputUnit", s.stashInputUnit),
+                ).forEach { (label, key, unit) ->
+                    Text(label)
+                    Column(Modifier.testTag(key)) {
+                        Choices(listOf("oz", "mL"), unit) {
+                            vm.launch { vm.store.string(key, it) }
+                        }
                     }
                 }
                 Text("Display Units")

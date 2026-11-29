@@ -2,7 +2,7 @@
 
 # Development builds and revision counters
 
-Current private milestone: **1.5.5-dev / code23**, Room8/nativev6. Older milestone sections below describe their historical state.
+Current private milestone: **1.5.6-dev / code25**, Room8/nativev6. Older milestone sections below describe their historical state.
 The authoritative policy is [docs/VERSIONING.md](docs/VERSIONING.md). Pumping uses **MAJOR.MINOR.REVISION** with a build-channel suffix. The third number is an intentional revision counter, not strict Semantic Versioning.
 
 The published `1.4.0-beta.1` (code 7) remains unchanged. Stages 1–3 added breastfeeding context, pump profiles, power-pump intervals, Room 6 and native backup v4. Accepted UX baseline `1.4.7-dev` (code 14), commit `40c8e04` / tag `v1.4.7-dev`, retains independent date/time wheels, semantic discard and immediate Duration synchronization. Accepted `1.4.8-dev` (code 15), commit `70e373f` / annotated tag `v1.4.8-dev`, adds Stage 4A combined statistics filters and comparisons and is promoted unchanged to `1.4.8-beta` (code 15). Legacy-export improvements (Stage 4B) remain deferred. See [the implementation/acceptance plan](docs/NEXT_BETA_PLAN.md).
@@ -43,7 +43,7 @@ Use a disposable emulator for `./gradlew :app:connectedDebugAndroidTest`; instru
 Identical builds may be restaged; a different APK under an existing versioned filename fails without replacing it. Explicitly resolve/archive a candidate collision or advance the revision for changed distributable content. Keep previous versioned APKs. Tests are not invented by staging: retain commands/results in each development version directory's `BUILD_INFO.md` (release verification reports remain under `test-builds/`).
 
 ```bash
-adb install -r dev-builds/1.5.5-dev/Pumping-1.5.5-dev.apk
+adb install -r dev-builds/1.5.6-dev/Pumping-1.5.6-dev.apk
 ```
 
 Profile displays the variant's generated `BuildConfig.VERSION_NAME`, e.g. `1.4.10-dev`. Production updates retain their permanent ID/certificate and preserve all user data through tested migrations. See [RELEASE_SIGNING.md](RELEASE_SIGNING.md) for owner-configured external credentials, signing guards, verification and manual publication. The verifier reads the shared revision and stages `Pumping-<revision>-beta.apk` only after verifying a genuine release. A version convention alone does not authorize a release, tag, upload or publication. Each action still requires explicit owner authorization.
@@ -106,3 +106,7 @@ Stable preparation uses version1.5.5/code24 and `pumpingReleaseChannel=stable`, 
 
 
 1.5.5 final production qualification is complete with the owner's permanent-signed APK fromcdeff87, without application changes/rebuild. The full accepted campaign is reused; focused actual signed upgrade/fresh/native/notification/reboot checks pass. Documentation-only finalization records a separate commit. See [final checklist](docs/releases/1.5.5-qualification.md); no tags/push/publication without new authorization.
+
+### 1.5.6 workflow units
+
+The three independent input preferences and native preference compatibility are documented in [INPUT_UNITS.md](docs/INPUT_UNITS.md). Use `./gradlew :app:assembleDebug` to stage `dev-builds/1.5.6-dev/Pumping-1.5.6-dev.apk`. Preserve all prior artifacts. Room8/nativev6 remain unchanged.

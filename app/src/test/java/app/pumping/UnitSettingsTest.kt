@@ -60,16 +60,16 @@ class UnitSettingsTest {
     @Test
     fun oldPreferenceInitializesBothAndIndependentChangesPersist() = runBlocking {
         preferences.edit { it[stringPreferencesKey("unit")] = "mL" }
-        assertEquals("mL", store.settings.first().inputUnit)
+        assertEquals("mL", store.settings.first().pumpingInputUnit)
         assertEquals("mL", store.settings.first().displayUnit)
         store.string("inputUnit", "oz")
         assertEquals("mL", store.settings.first().displayUnit)
         job.cancelAndJoin()
         open()
-        assertEquals("oz", store.settings.first().inputUnit)
+        assertEquals("oz", store.settings.first().pumpingInputUnit)
         assertEquals("mL", store.settings.first().displayUnit)
         store.string("displayUnit", "oz")
-        assertEquals("oz", store.settings.first().inputUnit)
+        assertEquals("oz", store.settings.first().pumpingInputUnit)
         store.string("inputUnit", "mL")
         assertEquals("oz", store.settings.first().displayUnit)
     }
@@ -81,7 +81,7 @@ class UnitSettingsTest {
             it[stringPreferencesKey("unit")] = "mL"
             it[stringPreferencesKey("legacy-ack-unit")] = "old"
         }
-        assertEquals("mL", store.settings.first().inputUnit)
+        assertEquals("mL", store.settings.first().pumpingInputUnit)
         assertEquals("mL", store.settings.first().displayUnit)
     }
 
@@ -89,13 +89,13 @@ class UnitSettingsTest {
     fun independentChoicesOverrideOnlyTheirImportedSetting() = runBlocking {
         db.dao().putLegacyPreferences(LegacyPreferences(token = "new", json = "{\"unit\":\"mL\"}"))
         store.string("inputUnit", "oz")
-        assertEquals("oz", store.settings.first().inputUnit)
+        assertEquals("oz", store.settings.first().pumpingInputUnit)
         assertEquals("mL", store.settings.first().displayUnit)
         store.string("displayUnit", "oz")
-        assertEquals("oz", store.settings.first().inputUnit)
+        assertEquals("oz", store.settings.first().pumpingInputUnit)
         job.cancelAndJoin()
         open()
-        assertEquals("oz", store.settings.first().inputUnit)
+        assertEquals("oz", store.settings.first().pumpingInputUnit)
         assertEquals("oz", store.settings.first().displayUnit)
     }
 
@@ -135,7 +135,7 @@ class UnitSettingsTest {
         store.string("inputUnit", "oz")
         store.string("displayUnit", "mL")
         Backup(repo, store).import(exported, applyLegacySettings = true)
-        assertEquals("mL", store.settings.first().inputUnit)
+        assertEquals("mL", store.settings.first().pumpingInputUnit)
         assertEquals("oz", store.settings.first().displayUnit)
         assertEquals(quantity, db.dao().allBags().single().initial)
         assertEquals(quantity, db.dao().session(session.id)!!.volume)
@@ -145,5 +145,106 @@ class UnitSettingsTest {
     fun enteringOuncesAndDisplayingMillilitersUsesUSConversion() {
         assertEquals("29.57", Volume.format(Volume.parse("1", "oz"), "mL"))
         assertEquals("1", Volume.format(Volume.parse("29.57353", "mL"), "oz"))
+    }
+
+    private suspend fun assertUnits(pump: String, feed: String, stash: String, display: String) {
+        val actual = store.settings.first()
+        assertEquals(pump, actual.pumpingInputUnit)
+        assertEquals(feed, actual.feedingInputUnit)
+        assertEquals(stash, actual.stashInputUnit)
+        assertEquals(display, actual.displayUnit)
+    }
+
+    @Test fun cleanDefaultsAndThreeIndependentChoicesSurviveRestart() = runBlocking {
+        assertUnits("oz", "oz", "oz", "oz")
+        store.string("pumpingInputUnit", "mL")
+        assertUnits("mL", "oz", "oz", "oz")
+        store.string("stashInputUnit", "mL")
+        assertUnits("mL", "oz", "mL", "oz")
+        store.string("displayUnit", "mL")
+        assertUnits("mL", "oz", "mL", "mL")
+        store.string("feedingInputUnit", "mL")
+        store.string("pumpingInputUnit", "oz")
+        job.cancelAndJoin(); open()
+        assertUnits("oz", "mL", "mL", "mL")
+    }
+
+    @Test fun migrationFillsOnlyMissingKeysAndNeverReseedsOnRestart() = runBlocking {
+        preferences.edit {
+            it[stringPreferencesKey("inputUnit")] = "mL"
+            it[stringPreferencesKey("feedingInputUnit")] = "oz"
+            it[stringPreferencesKey("displayUnit")] = "oz"
+        }
+        assertUnits("mL", "oz", "mL", "oz")
+        preferences.edit { it[stringPreferencesKey("inputUnit")] = "oz" }
+        job.cancelAndJoin(); open()
+        assertUnits("mL", "oz", "mL", "oz")
+        val readers = List(8) { async { store.settings.first() } }.awaitAll()
+        assertTrue(readers.all { it.pumpingInputUnit == "mL" && it.feedingInputUnit == "oz" })
+    }
+
+    @Test fun oldGlobalOverlayAcknowledgementCannotUndoWorkflowChanges() = runBlocking {
+        db.dao().putLegacyPreferences(LegacyPreferences(token="accepted", json="{\"inputUnit\":\"oz\",\"displayUnit\":\"oz\"}"))
+        preferences.edit {
+            it[stringPreferencesKey("inputUnit")] = "mL"
+            it[stringPreferencesKey("legacy-ack-inputUnit")] = "accepted"
+        }
+        assertUnits("mL", "mL", "mL", "oz")
+        store.string("feedingInputUnit", "oz")
+        job.cancelAndJoin(); open()
+        assertUnits("mL", "oz", "mL", "oz")
+    }
+
+    @Test fun unacknowledgedIOSOverlayMigratesThenIndependentChoicesWin() = runBlocking {
+        db.dao().putLegacyPreferences(LegacyPreferences(token="ios", json="{\"unit\":\"mL\"}"))
+        assertUnits("mL", "mL", "mL", "mL")
+        store.string("feedingInputUnit", "oz")
+        store.string("displayUnit", "oz")
+        job.cancelAndJoin(); open()
+        assertUnits("mL", "oz", "mL", "oz")
+    }
+
+    @Test fun nativeV6RoundTripRestoresIndependentPreferencesOnlyWhenRequested() = runBlocking {
+        val backup = Backup(Repository(db), store)
+        store.string("pumpingInputUnit", "mL"); store.string("stashInputUnit", "mL")
+        val text = backup.export()
+        val root = JSONObject(text)
+        assertEquals(6, root.getInt("version"))
+        assertEquals("oz", root.getJSONObject("preferences_snapshot").getString("feedingInputUnit"))
+        store.string("pumpingInputUnit", "oz"); store.string("feedingInputUnit", "mL")
+        backup.import(text)
+        assertUnits("oz", "mL", "mL", "oz")
+        backup.import(text, applyLegacySettings=true)
+        assertUnits("mL", "oz", "mL", "oz")
+        job.cancelAndJoin(); open()
+        assertUnits("mL", "oz", "mL", "oz")
+        assertEquals(8, db.openHelper.readableDatabase.version)
+    }
+
+    @Test fun olderBackupGlobalAndPartialPreferencesRestoreWithoutResettingOtherChoices() = runBlocking {
+        val backup = Backup(Repository(db), store)
+        val root = JSONObject(backup.export())
+        root.put("preferences_snapshot", JSONObject().put("inputUnit", "mL").put("displayUnit", "oz"))
+        backup.import(root.toString(), applyLegacySettings=true)
+        assertUnits("mL", "mL", "mL", "oz")
+        root.put("preferences_snapshot", JSONObject().put("feedingInputUnit", "oz"))
+        backup.import(root.toString(), applyLegacySettings=true)
+        assertUnits("mL", "oz", "mL", "oz")
+        root.put("preferences_snapshot", JSONObject().put("unit", "oz").put("stashInputUnit", "mL"))
+        backup.import(root.toString(), applyLegacySettings=true)
+        assertUnits("oz", "oz", "mL", "oz")
+    }
+
+    @Test fun invalidUnitImportAndWriteLeavePreferencesAndRecordsUntouched() = runBlocking {
+        val repo = Repository(db)
+        val record = Session(start=1000,end=61000,activeSeconds=60,volume=100000)
+        repo.saveSession(record, emptyList())
+        val backup = Backup(repo, store)
+        val root = JSONObject(backup.export())
+        root.getJSONObject("preferences_snapshot").put("feedingInputUnit", "liters")
+        assertTrue(runCatching { backup.import(root.toString(),applyLegacySettings=true) }.isFailure)
+        assertTrue(runCatching { store.string("stashInputUnit", "liters") }.isFailure)
+        assertUnits("oz", "oz", "oz", "oz")
+        assertEquals(record, repo.dao.session(record.id))
     }
 }

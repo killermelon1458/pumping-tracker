@@ -104,7 +104,7 @@ class StatisticsWorkflowTest {
         runBlocking{app().settings.string("displayUnit","oz")};compose.waitForIdle()
         contains("stats-summary","11.5 oz");contains("stats-group-spectra","Mean: 5.75 oz · Median: 5.75 oz")
         assertEquals(before,runBlocking{app().repository.dao.allSessions()})
-        assertEquals("mL",runBlocking{app().settings.settings.first()}.inputUnit)
+        assertEquals("mL",runBlocking{app().settings.settings.first()}.pumpingInputUnit)
     }
     @Test fun stashAnalyticsGoalsAndChartsRemainIndependentOfPumpFilters() {
         open();choose("stats-breastfed","Yes");pump("spectra");count(1)

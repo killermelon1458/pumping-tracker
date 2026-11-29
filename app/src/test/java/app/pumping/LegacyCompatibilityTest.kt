@@ -78,7 +78,7 @@ class LegacyCompatibilityTest {
         assertEquals(sessions, repo.dao.allSessions())
         assertEquals(bags, repo.dao.allBags())
         legacy.import(plan, applySettings = true)
-        assertEquals("oz", store.settings.first().inputUnit)
+        assertEquals("oz", store.settings.first().pumpingInputUnit)
         assertEquals("oz", store.settings.first().displayUnit)
     }
 

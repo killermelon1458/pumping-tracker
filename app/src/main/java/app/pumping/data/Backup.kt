@@ -11,7 +11,10 @@ class Backup(private val repo: Repository, private val settings: SettingsStore) 
         val current = settings.settings.first()
         val preferences =
             JSONObject()
-                .put("inputUnit", current.inputUnit)
+                .put("inputUnit", current.pumpingInputUnit) // Compatibility projection; explicit workflow values take precedence.
+                .put("pumpingInputUnit", current.pumpingInputUnit)
+                .put("feedingInputUnit", current.feedingInputUnit)
+                .put("stashInputUnit", current.stashInputUnit)
                 .put("displayUnit", current.displayUnit)
                 .put("dark", current.dark)
                 .put("deep", current.deep)

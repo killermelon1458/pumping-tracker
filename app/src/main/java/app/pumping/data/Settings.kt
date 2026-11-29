@@ -12,10 +12,14 @@ import app.pumping.domain.TimePickerStyle
 import kotlinx.coroutines.flow.*
 import org.json.JSONObject
 
+internal val INPUT_UNIT_KEYS = listOf("pumpingInputUnit", "feedingInputUnit", "stashInputUnit")
+
 private val Context.pumpStore by preferencesDataStore("pumping_settings")
 
 data class Settings(
-    val inputUnit: String = "oz",
+    val pumpingInputUnit: String = "oz",
+    val feedingInputUnit: String = "oz",
+    val stashInputUnit: String = "oz",
     val displayUnit: String = "oz",
     val clock24: Boolean = false,
     val dark: Boolean = true,
@@ -81,9 +85,10 @@ class SettingsStore(
                 values.keys().forEach { key ->
                     val ack =
                         stored[stringPreferencesKey("legacy-ack-$key")]
-                            ?: if (
-                                key in listOf("inputUnit", "displayUnit") &&
-                                    JSONObject(imported.json).has("unit")
+                            ?: if (key in INPUT_UNIT_KEYS && !JSONObject(imported.json).has(key))
+                                stored[stringPreferencesKey("legacy-ack-inputUnit")] ?: if (JSONObject(imported.json).has("unit")) stored[stringPreferencesKey("legacy-ack-unit")] else null
+                            else if (
+                                key == "displayUnit" && JSONObject(imported.json).has("unit")
                             )
                                 stored[stringPreferencesKey("legacy-ack-unit")]
                             else null
@@ -96,9 +101,23 @@ class SettingsStore(
                     }
                 }
             }
+            val previousInput = p[stringPreferencesKey("inputUnit")] ?: p[stringPreferencesKey("unit")] ?: "oz"
+            // One-time, atomic fill of missing workflow keys from the effective pre-upgrade preference.
+            // Imports still use the existing token overlay; migration never overwrites a retained choice.
+            if (INPUT_UNIT_KEYS.any { stored[stringPreferencesKey(it)] == null }) {
+                store.edit { target ->
+                    INPUT_UNIT_KEYS.forEach { key ->
+                        if (target[stringPreferencesKey(key)] == null) {
+                            target[stringPreferencesKey(key)] = p[stringPreferencesKey(key)] ?: previousInput
+                            if (imported != null) target[stringPreferencesKey("legacy-ack-$key")] = imported.token
+                        }
+                    }
+                }
+            }
             Settings(
-                inputUnit =
-                    p[stringPreferencesKey("inputUnit")] ?: p[stringPreferencesKey("unit")] ?: "oz",
+                pumpingInputUnit = p[stringPreferencesKey("pumpingInputUnit")] ?: previousInput,
+                feedingInputUnit = p[stringPreferencesKey("feedingInputUnit")] ?: previousInput,
+                stashInputUnit = p[stringPreferencesKey("stashInputUnit")] ?: previousInput,
                 displayUnit =
                     p[stringPreferencesKey("displayUnit")]
                         ?: p[stringPreferencesKey("unit")]
@@ -202,16 +221,19 @@ class SettingsStore(
         }
 
     suspend fun string(key: String, value: String) {
+        // Legacy setters are retained for explicit older callers/test fixtures, never used by editors.
+        val keys = when (key) {
+            "unit" -> INPUT_UNIT_KEYS + "displayUnit"
+            "inputUnit" -> INPUT_UNIT_KEYS
+            else -> listOf(key)
+        }
+        val units = keys.any { it in INPUT_UNIT_KEYS || it == "displayUnit" }
+        if (units) require(value in listOf("oz", "mL"))
+        val current = if (units) settings.first() else null // Finish migration before changing one key.
         val token = dao?.currentLegacyPreferences()?.token
-        val keys = if (key == "unit") listOf("inputUnit", "displayUnit") else listOf(key)
-        if (keys.any { it in listOf("inputUnit", "displayUnit") })
-            require(value in listOf("oz", "mL"))
         store.edit { p ->
-            // Persist the old single-unit default into both keys before either is changed.
-            val previous = p[stringPreferencesKey("unit")] ?: "oz"
-            for (k in listOf("inputUnit", "displayUnit")) {
-                if (p[stringPreferencesKey(k)] == null) p[stringPreferencesKey(k)] = previous
-            }
+            if (current != null && p[stringPreferencesKey("displayUnit")] == null)
+                p[stringPreferencesKey("displayUnit")] = current.displayUnit
             keys.forEach { k ->
                 p[stringPreferencesKey(k)] = value
                 if (token != null) p[stringPreferencesKey("legacy-ack-$k")] = token

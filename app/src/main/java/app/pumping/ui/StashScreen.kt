@@ -184,7 +184,7 @@ fun StashScreen(
 @Composable
 fun BagEditor(vm: PumpViewModel, s: Settings, close: () -> Unit) {
     val layout = rememberEditorLayout(EditorKind.BAG, vm.store)
-    var inputUnit by rememberSaveable { mutableStateOf(s.inputUnit) }
+    var inputUnit by rememberSaveable { mutableStateOf(s.stashInputUnit) }
     var amount by rememberSaveable { mutableStateOf("") }
     var location by rememberSaveable { mutableStateOf("Fridge") }
     var time by rememberSaveable { mutableLongStateOf(System.currentTimeMillis()) }
@@ -199,6 +199,12 @@ fun BagEditor(vm: PumpViewModel, s: Settings, close: () -> Unit) {
     LaunchedEffect(Unit) {
         if (!ready) { number = vm.repo.dao.nextNumber(); ready = true }
         if (initialSnapshot == null) initialSnapshot = snapshot()
+    }
+    LaunchedEffect(s.stashInputUnit) {
+        if (!busy && s.stashInputUnit != inputUnit) runCatching {
+            val converted = Volume.convertInput(amount, inputUnit, s.stashInputUnit)
+            amount = converted; inputUnit = s.stashInputUnit
+        }.onFailure { vm.error.value = "Finish or clear incomplete quantities before changing input units." }
     }
     fun requestClose() { if (layout.editing) layout.cancel() else if (initialSnapshot == null || initialSnapshot == snapshot()) close() else discard = true }
     BackHandler { if (expandedTime) expandedTime = false else requestClose() }
@@ -235,7 +241,7 @@ fun BagEditor(vm: PumpViewModel, s: Settings, close: () -> Unit) {
                 try {
                     val next = if (inputUnit == "oz") "mL" else "oz"
                     val converted = Volume.convertInput(amount, inputUnit, next)
-                    vm.store.string("inputUnit", next)
+                    vm.store.string("stashInputUnit", next)
                     amount = converted
                     inputUnit = next
                 } finally {
@@ -295,7 +301,7 @@ fun UsageEditor(
     close: () -> Unit,
 ) {
     val layout = rememberEditorLayout(EditorKind.USAGE, vm.store)
-    var inputUnit by rememberSaveable { mutableStateOf(s.inputUnit) }
+    var inputUnit by rememberSaveable { mutableStateOf(s.stashInputUnit) }
     var initialSnapshot by rememberSaveable { mutableStateOf<EditorSnapshot?>(null) }
     var quantityFor by rememberSaveable { mutableStateOf<String?>(null) }
     var defaultQuantity by rememberSaveable { mutableLongStateOf(0) }
@@ -322,9 +328,9 @@ fun UsageEditor(
         }
         if (initialSnapshot == null && quantityFor == selected) initialSnapshot = snapshot()
     }
-    LaunchedEffect(s.inputUnit) {
-        if (s.inputUnit != inputUnit) runCatching { Volume.convertInput(amount,inputUnit,s.inputUnit) }.onSuccess {
-            amount = it; inputUnit = s.inputUnit
+    LaunchedEffect(s.stashInputUnit) {
+        if (s.stashInputUnit != inputUnit) runCatching { Volume.convertInput(amount,inputUnit,s.stashInputUnit) }.onSuccess {
+            amount = it; inputUnit = s.stashInputUnit
         }
     }
     fun requestClose() { if (layout.editing) layout.cancel() else if (initialSnapshot == null || snapshot() == initialSnapshot) close() else discard = true }
@@ -347,6 +353,19 @@ fun UsageEditor(
         !busy && initialSnapshot != null && !expandedTime &&
             bag != null &&
             runCatching { Volume.parse(amount, inputUnit) }.getOrDefault(0) > 0,
+        inputUnit = inputUnit,
+        unitEnabled = !busy && initialSnapshot != null,
+        onUnitToggle = {
+            busy = true
+            vm.launch {
+                try {
+                    val next = if (inputUnit == "oz") "mL" else "oz"
+                    val converted = Volume.convertInput(amount, inputUnit, next)
+                    amount = converted; inputUnit = next
+                    vm.store.string("stashInputUnit", next)
+                } finally { busy = false }
+            }
+        },
         layout = layout,
     ) {
         if (initialSnapshot == null) { Text("Loading bag…"); return@EditorLayout }

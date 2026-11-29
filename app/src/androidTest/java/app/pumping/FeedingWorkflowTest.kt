@@ -122,7 +122,7 @@ class FeedingWorkflowTest {
     @Test fun inputUnitsToggleKeepsIntakeAndDisplayPreferenceIndependent(){
         open();field("Total consumed (mL)","100");compose.onNodeWithContentDescription("Input units").performClick()
         compose.onNodeWithTag("Total consumed (oz)").assertExists();save();assertEquals(100000L,stored().single().total)
-        runBlocking{assertEquals("oz",app().settings.settings.first().inputUnit);assertEquals("mL",app().settings.settings.first().displayUnit)}
+        runBlocking{assertEquals("oz",app().settings.settings.first().feedingInputUnit);assertEquals("mL",app().settings.settings.first().displayUnit)}
     }
     @Test fun feedingReminderActionsCannotReplacePumpingReminder()=runBlocking {
         val now=System.currentTimeMillis();app().reminders.setPumpReminder(app(),now+600000);val pump=app().settings.pumpAlarm.first()
@@ -363,14 +363,14 @@ class FeedingWorkflowTest {
                 var opening by remember{mutableStateOf(true)};var shown by remember{mutableStateOf(true)}
                 val real by vm.settings.collectAsState()
                 LaunchedEffect(Unit){delay(1000);opening=false}
-                MaterialTheme {if(shown)app.pumping.ui.FeedingEditor(vm,if(opening)real.copy(inputUnit="oz") else real,f,{},{shown=false})}
+                MaterialTheme {if(shown)app.pumping.ui.FeedingEditor(vm,if(opening)real.copy(feedingInputUnit="oz") else real,f,{},{shown=false})}
             }
         }
         compose.waitUntil(10000){compose.onAllNodesWithTag("Measured breastfeeding (mL, optional)").fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithTag("Measured breastfeeding (mL, optional)").performScrollTo().assertTextContains("12.345")
-        compose.waitUntil(10000){runBlocking{app().settings.settings.first().inputUnit=="mL"}}
+        compose.waitUntil(10000){runBlocking{app().settings.settings.first().feedingInputUnit=="mL"}}
         compose.onNodeWithContentDescription("Input units").performClick();compose.onNodeWithTag("Measured breastfeeding (oz, optional)").assertExists()
-        save();assertEquals(f,stored().single());runBlocking{assertEquals("oz",app().settings.settings.first().inputUnit);assertEquals("mL",app().settings.settings.first().displayUnit)}
+        save();assertEquals(f,stored().single());runBlocking{assertEquals("oz",app().settings.settings.first().feedingInputUnit);assertEquals("mL",app().settings.settings.first().displayUnit)}
     }
 
     @Test fun timeTileKeepsToggleAtBottomInBothModesAndPreservesDraftOnRecreation() {

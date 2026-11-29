@@ -76,3 +76,7 @@ Room7→8/nativev6 preserve optional direct breastfeeding independently from bot
 ## 1.5.5 stable preparation
 
 No codec, importer, exporter, database or backup format changes are made for this promotion. Room8/nativev6 remain authoritative; supported nativev1–v5 and iOS import regressions are part of the full qualification suite. Stable APK naming does not imply broader legacy representability. Stage4B remains deferred. See [release qualification](docs/releases/1.5.5-qualification.md) for actual signed-install/upgrade status.
+
+## 1.5.6 input preferences
+
+Nativev6 snapshots preserve three workflow input preferences plus independent Display Units. Explicit restoration of an older single-unit snapshot initializes all three inputs; an import without preference restoration leaves them unchanged. Original iOS format and its single Display Units export setting remain unchanged. See [INPUT_UNITS.md](docs/INPUT_UNITS.md) for older-reader restrictions and migration details. Room8/nativev6 record schemas and legacy export safety checks are unchanged.
