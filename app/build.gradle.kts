@@ -16,6 +16,8 @@ val releaseSigningEnvironment = listOf(
 ).associateWith { providers.environmentVariable(it).orNull }
 val releaseKeystore = releaseSigningEnvironment["PUMPING_KEYSTORE_FILE"]?.takeIf { it.isNotBlank() }?.let(::File)
 val repositoryDirectory = rootDir.canonicalFile.toPath()
+val releaseChannel = providers.gradleProperty("pumpingReleaseChannel").orElse("beta").get()
+require(releaseChannel in setOf("beta", "stable")) { "pumpingReleaseChannel must be beta or stable." }
 
 val validateReleaseCredentials = tasks.register("validateReleaseCredentials") {
     group = "verification"
@@ -78,7 +80,7 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
         getByName("release") {
-            versionNameSuffix = "-beta"
+            versionNameSuffix = if (releaseChannel == "beta") "-beta" else ""
             isDebuggable = false
             isJniDebuggable = false
             isMinifyEnabled = false

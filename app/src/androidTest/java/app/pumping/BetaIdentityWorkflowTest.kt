@@ -39,7 +39,7 @@ class BetaIdentityWorkflowTest {
         assertEquals("dev.killermelon1458.pumping.debug", app.packageName)
         assertEquals(app.packageName, BuildConfig.APPLICATION_ID)
         assertEquals("1.5.5-dev", BuildConfig.VERSION_NAME)
-        assertEquals(23, BuildConfig.VERSION_CODE)
+        assertEquals(24, BuildConfig.VERSION_CODE)
         assertEquals("Pumping Dev", app.getString(R.string.app_name))
         assertTrue(BuildConfig.DEBUG)
         assertEquals("app.pumping", MainActivity::class.java.`package`!!.name)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify an owner-signed release APK, then stage local beta files. Never signs or publishes."""
+"""Verify an owner-signed release APK, then stage local release files. Never signs or publishes."""
 import argparse
 import datetime
 import hashlib
@@ -14,9 +14,12 @@ import zipfile
 
 APP_ID = "dev.killermelon1458.pumping"
 # Read the same revision as Gradle, so promotion adds only the build-type suffix.
-VERSION_PROPERTIES = dict(re.findall(r"^(pumpingVersion(?:Code)?)=(.+)$",
+VERSION_PROPERTIES = dict(re.findall(r"^(pumpingVersion(?:Code)?|pumpingReleaseChannel)=(.+)$",
     (Path(__file__).resolve().parents[1] / "gradle.properties").read_text(), re.M))
-VERSION_NAME = VERSION_PROPERTIES["pumpingVersion"] + "-beta"
+RELEASE_CHANNEL = VERSION_PROPERTIES.get("pumpingReleaseChannel", "beta")
+if RELEASE_CHANNEL not in ("beta", "stable"):
+    raise ValueError("pumpingReleaseChannel must be beta or stable")
+VERSION_NAME = VERSION_PROPERTIES["pumpingVersion"] + ("-beta" if RELEASE_CHANNEL == "beta" else "")
 VERSION_CODE = int(VERSION_PROPERTIES["pumpingVersionCode"])
 COMPONENTS = (
     "app.pumping.PumpingApp", "app.pumping.MainActivity",
@@ -37,7 +40,7 @@ def fingerprint(value):
 
 def verify_certificate(output, expected):
     if re.search(r"CN\s*=\s*Android Debug", output, re.I):
-        raise VerificationError("Development/debug certificates cannot be published as beta releases.")
+        raise VerificationError("Development/debug certificates cannot be published as production releases.")
     values = re.findall(r"Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F:]+)", output)
     if len(values) != 1 or fingerprint(values[0]) != fingerprint(expected):
         raise VerificationError("APK signing certificate does not match the independently recorded permanent certificate.")
@@ -47,7 +50,9 @@ def verify_certificate(output, expected):
 def verify_identity(badging, manifest):
     package = re.search(r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'", badging, re.M)
     if not package or package.groups() != (APP_ID, str(VERSION_CODE), VERSION_NAME):
-        raise VerificationError("APK application ID or beta version does not match the intended release.")
+        raise VerificationError("APK application ID or release version does not match the intended release.")
+    if not re.search(r"^application-label:\x27Pumping\x27$", badging, re.M):
+        raise VerificationError("Production APK label must be Pumping.")
     def sdk(name):
         match = re.search(r"^" + name + r":'([0-9]+)'", badging, re.M)
         return int(match[1]) if match else None
@@ -57,7 +62,7 @@ def verify_identity(badging, manifest):
     if "compileSdkVersion='37'" not in badging or re.search(r"\bmaxSdkVersion", badging + manifest):
         raise VerificationError("APK must compile against API 37 without a maximum SDK restriction.")
     if "application-debuggable" in badging or "application-testOnly" in badging:
-        raise VerificationError("Debuggable/test-only APKs cannot be staged as beta releases.")
+        raise VerificationError("Debuggable/test-only APKs cannot be staged as production releases.")
     for attribute in ("debuggable", "testOnly"):
         if re.search(r"android:" + attribute + r"[^\n]*=(?:\(type 0x12\))?(?:0xffffffff|true)\b", manifest):
             raise VerificationError("APK manifest enables a development-only flag.")
@@ -132,7 +137,7 @@ def main():
         output = root / "test-builds"
         target = output / f"Pumping-{VERSION_NAME}.apk"
         if target.exists() and hashlib.sha256(target.read_bytes()).hexdigest() != sha:
-            raise VerificationError("A different beta asset already exists. Archive it before staging a replacement.")
+            raise VerificationError("A different release asset already exists. Archive it before staging a replacement.")
         output.mkdir(exist_ok=True)
         # Do not create/replace the named release asset until all verification passes.
         if args.apk.resolve() != target.resolve():
@@ -145,7 +150,7 @@ def main():
         (output / f"Pumping-{VERSION_NAME}.apk.sha256").write_text(f"{sha}  {target.name}\n")
         (output / f"Pumping-{VERSION_NAME}-verification.json").write_text(json.dumps(metadata, indent=2) + "\n")
         (output / f"Pumping-{VERSION_NAME}-verification.md").write_text(
-            f"# Verified beta artifact\n\n- APK: `{target.name}`\n- Application ID: `{APP_ID}`\n"
+            f"# Verified release artifact\n\n- APK: `{target.name}`\n- Application ID: `{APP_ID}`\n"
             f"- Version: {VERSION_NAME} ({VERSION_CODE}); min/target/compile SDK: 26/36/37\n"
             f"- APK SHA-256: `{sha}`\n- Certificate SHA-256: `{certificate}`\n"
             f"- Source HEAD: `{commit}`; working tree dirty: **{dirty}**\n"

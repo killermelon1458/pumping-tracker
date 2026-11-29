@@ -52,3 +52,8 @@ The same `details` and `source` IDs are now labelled Time and Consumed. They ret
 ### 1.5.2 Feeding Time tile presentation
 
 Record end time stays at the bottom: Start → toggle when off; Duration → Start → End → toggle when on. Duration and End remain nullable until actually supplied. This is presentation only; saved section IDs/order, editor snapshots, timing authority, picker behavior and device-local preferences are unchanged. Stash removal and Feeding notes omit redundant optional wording.
+
+
+## 1.5.5 compatibility
+
+Historical nativev4/v5 references above describe their original milestones. Current saved-record format is nativev6/Room8; layouts, picker style and Feeding Record end time remain device-local and outside that backup. Stable promotion does not alter layout IDs/encoding, reorder behavior, draft state or hidden-field safeguards. Owner physical acceptance applies to1.5.5-dev/code23; new signed artifact checks remain separately recorded in [release qualification](releases/1.5.5-qualification.md).

@@ -11,7 +11,7 @@ import prepare_beta_release as release
 class ReleaseVerificationTests(unittest.TestCase):
     def badging(self):
         return (f"package: name='{release.APP_ID}' versionCode='{release.VERSION_CODE}' versionName='{release.VERSION_NAME}' compileSdkVersion='37'\n"
-                "minSdkVersion:'26'\ntargetSdkVersion:'36'\n")
+                "minSdkVersion:'26'\ntargetSdkVersion:'36'\napplication-label:'Pumping'\n")
     def manifest(self):
         return '\n'.join(release.COMPONENTS)
     def test_expected_identity_and_components(self):
@@ -48,6 +48,16 @@ class ReleaseVerificationTests(unittest.TestCase):
                     archive.writestr(name, content)
                 with self.subTest(name=name), self.assertRaises(release.VerificationError):
                     release.verify_contents(apk)
+    def test_stable_and_beta_identities_are_both_supported_with_correct_label(self):
+        from unittest.mock import patch
+        for version in ('1.5.5', '1.5.5-beta'):
+            with self.subTest(version=version), patch.object(release, 'VERSION_NAME', version):
+                self.assertEqual(version,release.verify_identity(self.badging(),self.manifest())['version_name'])
+                with self.assertRaises(release.VerificationError):
+                    release.verify_identity(self.badging().replace("application-label:'Pumping'", "application-label:'Pumping Dev'"),self.manifest())
+                with self.assertRaises(release.VerificationError):
+                    release.verify_identity(self.badging().replace("application-label:'Pumping'", ""),self.manifest())
+
     def test_production_only_contents_allowed(self):
         with tempfile.TemporaryDirectory() as tmp:
             apk=pathlib.Path(tmp)/'synthetic-test.zip'

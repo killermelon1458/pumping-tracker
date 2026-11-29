@@ -8,12 +8,13 @@ Version naming
 
 Use the format:
 
-"MAJOR.MINOR.REVISION-CHANNEL"
+"MAJOR.MINOR.REVISION-CHANNEL" for dev/beta, or "MAJOR.MINOR.REVISION" for stable
 
 Supported channels:
 
 - "dev" — private development and testing builds.
 - "beta" — validated, release-signed public beta builds.
+- Stable production releases have no channel suffix (for example, `1.5.5`).
 
 The revision number increments for each new feature, functional change, or bug-fix revision.
 
@@ -44,6 +45,7 @@ Version| Purpose
 1.5.3-dev| Feeding visual parity, Stats intake summaries and single-occurrence reminders
 1.5.4-dev| Shared four-field daily history headers with partial/missing totals
 1.5.5-dev| Compact intrinsic-width daily history headers without separators
+1.5.5| Stable release preparation of the accepted development functionality
 
 The historical "1.4.0-beta.1" release is grandfathered into the convention.
 
@@ -78,6 +80,7 @@ Version| Version code
 1.5.3-dev| 21
 1.5.4-dev| 22
 1.5.5-dev| 23
+1.5.5| 24 (stable preparation)
 
 Development and beta builds of the same revision may share a version code because their Android application IDs differ.
 
@@ -113,7 +116,7 @@ APK filename convention
 
 All distributable APKs must use:
 
-"Pumping-MAJOR.MINOR.REVISION-CHANNEL.apk"
+"Pumping-MAJOR.MINOR.REVISION-CHANNEL.apk" for dev/beta, or "Pumping-MAJOR.MINOR.REVISION.apk" for stable.
 
 Examples:
 
@@ -231,3 +234,14 @@ The owner physically accepted 1.4.10-dev/code 17 and explicitly authorized promo
 ## Current policy amendment —2026-11-28
 
 The local-development-commit requirement supersedes earlier historical no-commit instructions in these documents. Do not create tags automatically.1.5.2-dev/code20 was verified against its recorded staged patch and committed as cumulative baseline `25ec24d4c5129d53df7390d1777e59c3a19bf087`; exact earlier1.5.0/1.5.1 source/artifact correspondence has not been independently verified, so no fabricated rollback points were created.1.5.3-dev/code21 stabilizes Feeding visuals, moves intake summaries to Stats and uses one-occurrence Start-based Feeding reminders. Preserve Room8/nativev6, previous artifacts and production identity. Build from the final local commit and record provenance; do not push/tag/publish.
+
+
+## 1.5.5 stable qualification
+
+The owner physically accepted `1.5.5-dev`/code23 at `62e93798ea940cc6b33928c88fdf44d24c6a181b`, APK SHA-256 `92fa18910b70bb10a75cb10e99ff0ead6a3f9f22ef4376a019477c95650e0cb0`. Stable preparation uses **1.5.5/code24**, above all previously allocated codes. The owner's explicit stable-release instruction authorizes this code increase without a revision change.
+
+`pumpingReleaseChannel=stable` selects no release suffix; `beta` selects `-beta` and remains the fallback for older configurations. Unknown channels fail configuration. Production ID, label, permanent certificate, non-debuggable release build and signing protections do not change. Debug still uses `-dev` and the separate debug ID/key. Artifact verification accepts stable names only for release, never debug. Release staging remains `test-builds/Pumping-1.5.5.apk`.
+
+Do not overwrite the accepted code23 development artifact. During stable qualification use `:app:packageDebug` for the internal code24 debug test APK, retained under ignored `test-builds/1.5.5-qualification/`; `assembleDebug` would correctly reject a different APK at the immutable existing1.5.5-dev path. This is a test binary, not a newly distributed development milestone. Future development advances the revision and versionCode before normal `assembleDebug` staging.
+
+A stable release requires complete suites, permanent signature verification, clean/fresh signed-install checks and supported production upgrade verification. Missing signing credentials are a release blocker, never grounds to substitute debug signing. Local preparation commits are authorized; no release tag, push or publication is authorized here. Room8/nativev6 and all approved application behavior remain frozen. See [release checklist](releases/1.5.5-qualification.md).

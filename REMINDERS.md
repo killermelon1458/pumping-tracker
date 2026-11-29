@@ -42,3 +42,8 @@ Android platform references: [alarm scheduling and restrictions](https://develop
 ## Feeding reminders —1.5.3 stabilization
 
 Feeding uses one Start-based automatic occurrence per eligible saved feeding event, with no recurring cadence after delivery. Defaults remain off/180min. Set reminder is a standalone chosen time that explicitly replaces the one pending Feeding occurrence and does not disable Automatic for subsequent feeding events. Snooze postpones that occurrence. Pump behavior is unchanged. DataStore state version2 migrates old Feeding alarm state; Room8/nativev6 remain unchanged. See the authoritative [Feeding reminder behavior](docs/FEEDING_REMINDER_BEHAVIOR.md) for cancellation, replacement, overdue handling, restoration and migration. Earlier Feeding descriptions in historical development notes are superseded.
+
+
+## 1.5.5 release qualification
+
+No reminder implementation changes are included in stable promotion. The Pump rules above remain separate from the [current single-occurrence Feeding rules](docs/FEEDING_REMINDER_BEHAVIOR.md). Complete automated scheduling/action/restore regressions run during qualification; actual new production-artifact signed-upgrade/fresh-install/reboot checks are recorded separately and must not be inferred from accepted development-device tests. Fixed schedules, multiple rules and generalized reminder/navigation work remain deferred.

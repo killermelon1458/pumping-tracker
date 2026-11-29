@@ -18,8 +18,8 @@ BASE_ID = "dev.killermelon1458.pumping"
 
 
 def artifact_name(version):
-    if not re.fullmatch(r"\d+\.\d+\.\d+-(dev|beta)", version):
-        raise VerificationError("Variant versionName must be MAJOR.MINOR.REVISION-dev or -beta.")
+    if not re.fullmatch(r"\d+\.\d+\.\d+(?:-(dev|beta))?", version):
+        raise VerificationError("Variant versionName must be MAJOR.MINOR.REVISION, optionally suffixed -dev or -beta.")
     return f"Pumping-{version}.apk"
 
 
@@ -31,8 +31,8 @@ def artifact_directory(base, version, channel):
 def verify_metadata(badging, application_id, version, code, channel):
     artifact_name(version)
     expected_id = BASE_ID + (".debug" if channel == "debug" else "")
-    suffix = "-dev" if channel == "debug" else "-beta"
-    if application_id != expected_id or not version.endswith(suffix) or code <= 0:
+    valid_channel = version.endswith("-dev") if channel == "debug" else bool(re.fullmatch(r"\d+\.\d+\.\d+(?:-beta)?", version))
+    if application_id != expected_id or not valid_channel or code <= 0:
         raise VerificationError("Configured variant identity/channel is inconsistent with VERSIONING.md.")
     match = re.search(r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'", badging, re.M)
     if not match or match.groups() != (application_id, str(code), version):

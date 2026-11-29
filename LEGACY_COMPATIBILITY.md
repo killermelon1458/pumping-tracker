@@ -71,3 +71,8 @@ As of Android 1.3.0, input and display units are independent. Original iOS `volu
 The additive Room6→7 migration introduces Feeding/formula/audit tables without changing prior records. Nativev5 Merge is transactional and idempotent, rejects changed conflicting IDs, and preserves deletion suppression. Explicit native Replace requires confirmation and a safety backup; replacing from v1–v4 or iOS warns that Feeding/formula data cannot be restored from that older file. Live reminders and editor layouts remain device-local. See [Feeding stock and backup semantics](docs/FEEDING.md).
 
 Room7→8/nativev6 preserve optional direct breastfeeding independently from bottle quantities. Existing iOS pump/stash import is unchanged; no direct nursing records are inferred from legacy notes or Pump context. Feeding/nursing cannot be faithfully exported to original iOS format and therefore blocks unsafe legacy export. Nativev6 is complete saved-record backup.
+
+
+## 1.5.5 stable preparation
+
+No codec, importer, exporter, database or backup format changes are made for this promotion. Room8/nativev6 remain authoritative; supported nativev1–v5 and iOS import regressions are part of the full qualification suite. Stable APK naming does not imply broader legacy representability. Stage4B remains deferred. See [release qualification](docs/releases/1.5.5-qualification.md) for actual signed-install/upgrade status.

@@ -2,11 +2,11 @@
 
 Pumping is an independently developed, native Android application for logging breast-milk pumping sessions and tracking stored milk. It uses Kotlin, Jetpack Compose, Room and DataStore.
 
-**Status: beta / pre-release.** Pumping is under active development. Samsung One UI notification/battery behavior and production-phone upgrades still require device-specific validation; automated emulator tests do not establish those results.
+**Status: 1.5.5 stable release qualification in progress; not yet published.** The owner physically accepted `1.5.5-dev`/code23. The intended stable release is **1.5.5/code24**, subject to signed-build and upgrade verification. The previous published release remains **1.4.10-beta/code17**. No new physical testing of the stable artifact is claimed. See [release notes](docs/releases/1.5.5.md) and [qualification checklist](docs/releases/1.5.5-qualification.md).
 
-The **1.4.10-beta** revision (code **17**) adds customizable editor sections, a global Clock face / Scroll wheels preference, Stash timestamp/discard improvements, and cleaner breastfeeding history. It retains the statistics filters/comparisons, Quick Log timing, pump profiles and power-pump features from 1.4.8-beta, Room schema 6 and native backup v4. Private builds use `dev.killermelon1458.pumping.debug` (**Pumping Dev**); public builds retain `dev.killermelon1458.pumping` (**Pumping**). Both install side by side with independent storage/settings/notifications. Kotlin namespace remains `app.pumping`. See [1.4.10 beta release notes](docs/releases/1.4.10-beta.md), [editor customization](docs/EDITOR_LAYOUTS.md) and [development versioning](DEVELOPMENT.md).
+The 1.5 cycle adds an independent Feeding tab, optional formula profiles, direct breastfeeding with nullable measured quantities, multiselect bottle/nursing sources, auditable Stash withdrawals, feeding statistics and independent single-occurrence feeding reminders. It uses additive Room schema8 and native JSON backupv6. Pumping functionality, statistics and reminders remain available. Both history tabs share [compact daily headers](docs/DAILY_HISTORY_HEADERS.md) with complete, partial, missing and explicit-zero totals.
 
-The current **1.5.5-dev / code 23** development milestone adds an independent Feeding tab, optional formula profiles and auditable Stash withdrawals. It adds independent direct breastfeeding (unknown or measured quantity), multiselect bottle/nursing sources and shared timing controls. It uses additive Room schema 8 and native JSON backup v6; the published 1.4.10 beta remains unchanged. See [Feeding behavior and limitations](docs/FEEDING.md). The latest change is [unified daily history headers](docs/DAILY_HISTORY_HEADERS.md), with complete, partial and unknown totals in both tabs.
+Private builds use `dev.killermelon1458.pumping.debug` (**Pumping Dev**); production uses `dev.killermelon1458.pumping` (**Pumping**), with independent storage/settings/notifications. Kotlin namespace remains `app.pumping`. See [Feeding semantics and limitations](docs/FEEDING.md), [editor customization](docs/EDITOR_LAYOUTS.md) and [versioning](docs/VERSIONING.md).
 
 ## Features
 
@@ -18,7 +18,7 @@ The current **1.5.5-dev / code 23** development milestone adds an independent Fe
 - Milk stash bags with storage locations, expiry estimates, partial withdrawals, transaction history and confirmed deletion of linked records.
 - Statistics calculated from saved sessions and inventory transactions, with combined date/pump/breastfeeding/mode filters, mean/median volumes, aggregate active/known-elapsed rates and comparisons. Stash analytics stays independent.
 - Reminders with Snooze and Dismiss, reboot recovery, optional precise alarms and an inexact fallback.
-- A saved Start/End reference for elapsed time, history intervals and automatic reminders; Start is the default.
+- Pump reminders/history use a saved Start/End reference; Feeding automatic reminders use the latest eligible Feeding Start and do not recur after delivery.
 - Independent oz/mL input and display units, with quantity-preserving editor toggles.
 - Local JSON backups, compatible iOS `.pumping` import/export, and session CSV export.
 
@@ -35,7 +35,7 @@ Exported backup files contain sensitive records and are not encrypted. Keep back
 
 In **Profile → Import backup (.pumping or JSON)**, select a backup using Android's system file picker. Import previews records and warnings before confirmation. Merge handles repeated source IDs without duplication; a confirmed replacement requires a safety backup. Select the source time zone for iOS files containing local wall-clock timestamps.
 
-The supported legacy format uses Base64/XOR obfuscation, not encryption. Pumping preserves original IDs, quantities and timestamps within the documented compatibility rules, including retained source precision. Some original fields and event types are retained without being interpreted. Compatible export refuses Android data it cannot safely represent, including explicit breastfeeding context, pump profiles, power-pump metadata/phases, unsupported withdrawals/transfers or multiple newly allocated bags. Stage 4B's optional lossy-export workflow is deferred. Native JSON v6 is the complete-fidelity saved-record backup option in 1.5.3-dev, with older native v1–v5 imports retained. Feeding/formula/withdrawal information also blocks incompatible legacy export.
+The supported legacy format uses Base64/XOR obfuscation, not encryption. Pumping preserves original IDs, quantities and timestamps within the documented compatibility rules, including retained source precision. Some original fields and event types are retained without being interpreted. Compatible export refuses Android data it cannot safely represent, including explicit breastfeeding context, pump profiles, power-pump metadata/phases, unsupported withdrawals/transfers or multiple newly allocated bags. Stage 4B's optional lossy-export workflow is deferred. Native JSON v6 is the complete-fidelity saved-record backup option in 1.5.5, with older native v1–v5 imports retained. Feeding/formula/withdrawal information also blocks incompatible legacy export.
 
 Acceptance of exported `.pumping` files by the original iOS application remains unverified. See [compatibility details and limitations](LEGACY_COMPATIBILITY.md). Only clearly synthetic records are included in tests; no original personal backups or reference screenshots are needed to build the app.
 
@@ -52,14 +52,14 @@ sdk.dir=/absolute/path/to/Android/Sdk
 From the repository root:
 
 ```bash
-./gradlew :app:assembleDebug
+./gradlew :app:packageDebug
 ```
 
-Gradle automatically verifies and stages `dev-builds/<variant-versionName>/Pumping-<variant-versionName>.apk` (currently `dev-builds/1.5.5-dev/Pumping-1.5.5-dev.apk`), plus its checksum and build metadata. This requires Python 3 (`python3` on PATH) and the configured Android SDK tools. Internal Gradle output names remain unchanged. On Windows, use `gradlew.bat`. See the authoritative [versioning/artifact policy](docs/VERSIONING.md).
+The stable preparation uses code24; `packageDebug` builds its internal debug qualification binary without overwriting the accepted `dev-builds/1.5.5-dev/Pumping-1.5.5-dev.apk` (code23). Normal future development uses `assembleDebug` after advancing the revision/code; it automatically verifies and stages `dev-builds/<variant-versionName>/Pumping-<variant-versionName>.apk`, checksum and build metadata. Existing different bytes are never overwritten. Python3 and the configured SDK tools are required. Windows uses `gradlew.bat`. See [versioning/artifact policy](docs/VERSIONING.md).
 
-## Install or upgrade the beta
+## Install or upgrade production
 
-Download a signed production APK and its checksum from the [GitHub prereleases](https://github.com/killermelon1458/pumping-tracker/releases). The 1.4.10 asset name is `Pumping-1.4.10-beta.apk`; release publication requires signature and signed-upgrade verification. Export a private JSON safety backup, then install over the production app **without uninstalling or clearing data**. Public updates retain the permanent production ID/certificate. Room remains schema 6 in 1.4.10; earlier 3→4→5→6 migrations remain available. Test reports distinguish disposable-emulator upgrades from actual production-phone testing.
+Download an available signed production APK and checksum from the [GitHub releases](https://github.com/killermelon1458/pumping-tracker/releases). The 1.4.10 asset name is `Pumping-1.4.10-beta.apk`; release publication requires signature and signed-upgrade verification. Export a private JSON safety backup, then install over the production app **without uninstalling or clearing data**. Public updates retain the permanent production ID/certificate. 1.4.10 uses Room6; 1.5.5 adds tested6→7→8 migrations while retaining earlier upgrade paths. Native JSONv1–v5 and original iOS imports remain supported. Test reports distinguish disposable-emulator upgrades from actual production-phone testing.
 
 Editor layouts and picker style are device-local and are not included in native JSON or iOS backups. Missing picker preferences default to Clock face. The development app is a separate installation. Native JSON v6 preserves saved records, feedings, formulas, withdrawal audits, profiles, phases, context, inventory and deletion history; supported preference restoration does not activate live reminders. Legacy export limitations are described above.
 
@@ -75,11 +75,11 @@ An update must use the same application ID and signing certificate to preserve t
 
 Notifications require permission on Android 13+. Precise reminders need optional special access on Android 12+; otherwise delivery may be delayed. Channel settings, Do Not Disturb and manufacturer battery restrictions apply. See [reminder behavior and device checks](REMINDERS.md).
 
-## Signed beta preparation
+## Signed production preparation
 
 Release signing is separate from debug builds. Follow [RELEASE_SIGNING.md](RELEASE_SIGNING.md) to configure the permanent external keystore, build the non-debuggable release APK and verify its identity, signature and checksum. Missing credentials intentionally block release packaging while debug builds and unit tests remain available. No signing key is generated by the project.
 
-Future beta assets use `Pumping-MAJOR.MINOR.REVISION-beta.apk`, built from the validated revision without increasing its revision or code solely for promotion. They must be verified signed **release** builds; a debug APK is never a substitute. Existing `v1.4.0-beta.1` assets remain unchanged. Generated artifacts and release notes stay local under ignored `test-builds/` until explicitly published.
+Beta assets use `Pumping-MAJOR.MINOR.REVISION-beta.apk`; stable assets use `Pumping-MAJOR.MINOR.REVISION.apk`. The owner-selected stable target is `Pumping-1.5.5.apk`, code24. They must be verified signed **release** builds; a debug APK is never a substitute. Existing `v1.4.0-beta.1` assets remain unchanged. Generated artifacts and release notes stay local under ignored `test-builds/` until explicitly published.
 
 ## Tests and project layout
 

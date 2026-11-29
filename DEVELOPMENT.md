@@ -98,3 +98,8 @@ Pump and Feeding use one four-column daily header: date, parent-record count, du
 ## 1.5.5 compact daily history headers
 
 Presentation only: intrinsic-width fields, distributed spare space, no middle dots, shared14sp bodyMedium with bold volume. Normal widths/scales use one20dp line with the original8dp tile gap. A FlowRow fallback retains the chosen font scale and full values; date stays atomic and can scroll only if exceptionally wider than the viewport.1.5.4 totals/uncertainty/zero/unit/date semantics remain untouched. See [current header behavior](docs/DAILY_HISTORY_HEADERS.md). Preserve previous APKs; local verified commit required, no tags/push/publication.
+
+
+## 1.5.5 stable qualification (owner-approved code23 baseline)
+
+Stable preparation uses version1.5.5/code24 and `pumpingReleaseChannel=stable`, no `-beta` suffix. No application functionality changes are authorized. Preserve accepted development APK/code23 unchanged. Use `:app:packageDebug` for the internal code24 qualification APK rather than attempting immutable dev1.5.5 staging. Full host/emulator/tooling/lint qualification is required; signed production packaging and actual signed upgrades remain mandatory gates. Current GitHub distribution requires an APK, not a new AAB/Play workflow. Local preparation commit only; no tags/push/publication. See [qualification](docs/releases/1.5.5-qualification.md) and [signing](RELEASE_SIGNING.md).

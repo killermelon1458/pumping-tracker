@@ -1,6 +1,6 @@
-# Feeding tracker — 1.5.1 development
+# Feeding tracker — 1.5.5 release candidate
 
-An offline Feeding tab, independent of Pump and Stash. The 1.5.0 APK/reports remain immutable; 1.5.1 refines its editor and adds direct breastfeeding. No synchronization, nursing timer, age-based schedule, medical inference or Stage4B export is implemented.
+An offline Feeding tab, independent of Pump and Stash. The owner accepted1.5.5-dev/code23; stable1.5.5/code24 is undergoing release qualification. Previous APKs/reports remain immutable. No synchronization, nursing timer, age-based schedule, medical inference or Stage4B export is implemented.
 
 ## Sources and quantities
 
@@ -26,7 +26,7 @@ The existing footer, both picker styles, 12/24-hour handling, units, semantic Ca
 
 Formula profiles have UUID/name/optional brand/variant/notes/archive and creation/update/revision metadata. Archive preserves associations. Deletion clears the live FK but keeps historical name snapshots. Renaming never rewrites recorded names. Duplicate names require a distinguishing label. Last active selection is a convenience; old records are not auto-assigned. Manage Formulas remains in the editor. Pump now has equivalent Manage Pumps access using its existing manager, without leaving the pumping draft.
 
-## Stock operations
+## Stash operations
 
 Consumed and removed quantities remain independent: remove3oz/consume2.5oz reduces stock3oz and records2.5oz intake. Existing Use Milk/Feeding transactions never create intake records. Nursing-only records cannot create new stock withdrawals; existing links remain historical when a source is edited.
 
@@ -44,14 +44,14 @@ Editor layouts, picker style, Record end time preference and live reminder sched
 
 ## Reminders and future relationships
 
-Feeding reminders retain separate state/generations/channel/PendingIntents/actions from Pump. Automatic feeding reminders start disabled; intervals are user-configured, not recommendations. Start is default; End falls back to Start when unrecorded. The existing exact/inexact AlarmManager behavior and reboot/time-change recovery remain. Snooze/Dismiss do not alter Pump reminders. Samsung background/battery/channel restrictions require owner device testing.
+Feeding reminders retain separate state/generations/channel/PendingIntents/actions from Pump. Automatic reminders default off with a180-minute user-configurable interval, not a recommendation. One occurrence uses the latest eligible Feeding Start plus interval; End is not a selectable scheduling reference. Delivery/Dismiss do not recur; Snooze postpones only that occurrence. A standalone manual time explicitly replaces the single pending occurrence without disabling Automatic for subsequent feeding events. Existing exact/inexact AlarmManager and reboot/time-change recovery remain. See [authoritative reminder behavior](FEEDING_REMINDER_BEHAVIOR.md) for eligibility, consumed events, overdue handling and manual/automatic replacement. Samsung background/battery/channel restrictions require device testing.
 
 Pump's Yes/No/Not specified “Breastfed before pumping” remains independent. Neither flag creates or changes the other record, and no proximity inference is made. A future explicit Pump↔Breastfeeding relationship may be designed separately. UUIDs, revisions, tombstones and operation IDs are groundwork only; no network, device pairing or conflict protocol is implemented here.
 
 Actual verification and APK identity/checksum are in the local versioned BUILD_INFO.md. Emulator results do not imply physical-device acceptance.
 
 
-## 1.5.2 physical-acceptance follow-up
+## Historical1.5.2 physical-acceptance follow-up
 
 Time tile order is Start → Record end time when off, and Duration → Start → End → Record end time when on. Duration, Stash removal and Feeding notes use concise labels without changing validation. Room8/nativev6, nullable timing and quantities are unchanged. [The Feeding reminder audit](FEEDING_REMINDER_BEHAVIOR.md) explains actual existing scheduling and pending design questions; no reminder redesign is included.
 
@@ -59,3 +59,8 @@ Time tile order is Start → Record end time when off, and Duration → Start �
 ## 1.5.3 stabilization
 
 The main Feeding log now follows Pump's established typography/action cards/date grouping/history cards, in both themes. Its only primary actions are Set reminder and Log feed. Formula management remains in Profile and the editor. Daily intake analytics moved to Stats → Feeding without changing known/unknown quantities or arithmetic. Editor timing/quantity/customization, formula identity and Stash semantics are unchanged. [Feeding reminders](FEEDING_REMINDER_BEHAVIOR.md) now use a Start-based single occurrence, not the prior repeating cadence or End reference. Older reminder paragraphs above are historical and superseded by that document. Room8/nativev6 and supported older imports remain unchanged.
+
+
+## Current release qualification
+
+1.5.5 preserves these semantics, Room8/nativev6, reminders and editor state without application changes. [Stable release qualification](releases/1.5.5-qualification.md) separates accepted development-device results from mandatory signed production install/upgrade checks. The shared compact daily headers preserve all [known/partial/missing/zero totals](DAILY_HISTORY_HEADERS.md).

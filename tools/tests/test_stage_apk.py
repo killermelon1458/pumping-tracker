@@ -9,9 +9,9 @@ class StagingTests(unittest.TestCase):
     def badging(self, version='1.4.1-dev', code=8, app=BASE_ID+'.debug', debug=True):
         return f"package: name='{app}' versionCode='{code}' versionName='{version}'\n" + ('application-debuggable' if debug else '')
     def test_name_uses_supplied_variant_version(self):
-        for version in ['1.4.1-dev','1.4.2-dev','1.4.3-beta']:
+        for version in ['1.4.1-dev','1.4.2-dev','1.4.3-beta','1.5.5']:
             self.assertEqual('Pumping-'+version+'.apk',artifact_name(version))
-        for version in ['../bad','1.4.1','1.4.1-dev.1','1.4.1-beta.1']:
+        for version in ['../bad','1.4.1-stable','1.4.1-dev.1','1.4.1-beta.1']:
             with self.assertRaises(VerificationError): artifact_name(version)
     def test_development_directory_uses_version_and_release_path_is_unchanged(self):
         root=pathlib.Path('/synthetic/project')
@@ -36,3 +36,11 @@ class StagingTests(unittest.TestCase):
             with self.assertRaises(VerificationError): stage_file(source,root/'out','1.4.1-dev')
             self.assertEqual(b'synthetic apk bytes',target.read_bytes())
             self.assertEqual([],list((root/'out').glob('.staging-*')))
+
+    def test_stable_release_identity_and_path(self):
+        verify_metadata(self.badging('1.5.5',24,BASE_ID,False),BASE_ID,'1.5.5',24,'release')
+        self.assertEqual('Pumping-1.5.5.apk',artifact_name('1.5.5'))
+        self.assertEqual(pathlib.Path('/synthetic/test-builds'),artifact_directory(pathlib.Path('/synthetic/test-builds'),'1.5.5','release'))
+        for version,channel,app,debug in [('1.5.5','debug',BASE_ID+'.debug',True),('1.5.5-dev','release',BASE_ID,False),('1.5.5-beta','debug',BASE_ID+'.debug',True)]:
+            with self.subTest(version=version,channel=channel),self.assertRaises(VerificationError):
+                verify_metadata(self.badging(version,24,app,debug),app,version,24,channel)

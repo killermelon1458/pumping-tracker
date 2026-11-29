@@ -1,8 +1,8 @@
-# Building and verifying signed beta releases
+# Building and verifying signed production releases
 
-The permanent production application ID is `dev.killermelon1458.pumping`. **1.4.10-beta (17)** promotes the owner-accepted development milestone; published **1.4.8-beta (15)** and historical **1.4.0-beta.1 (7)** remain unchanged. Current source revision **1.4.10**, code **17**, builds as **1.4.10-dev** for debug or **1.4.10-beta** for release. Promotion retains the revision/code. Namespace/Kotlin packages remain `app.pumping`. See [DEVELOPMENT.md](DEVELOPMENT.md) for the revision-counter convention.
+The permanent production application ID is `dev.killermelon1458.pumping`; namespace/Kotlin packages remain `app.pumping`. Current preparation is **1.5.5/code24**, stable (no suffix), from owner-accepted **1.5.5-dev/code23**. Previous published **1.4.10-beta/code17** and older releases remain immutable. Debug and production use separate IDs/keys. The permanent production certificate must remain unchanged; no key generation or rotation is authorized.
 
-From this beta onward, distributed updates must use this permanent ID, the same permanent signing key/certificate and an increased version code. Preserve Room migrations, DataStore state and compatibility with previous native/iOS backups. Never clear or uninstall a real-data installation to make an update work.
+Every production update must preserve records, preferences, Room migrations and supported backups, and use an increasing version code. Never clear/uninstall a real-data installation to make an update work. **Current authorization is local preparation/commits only: no tags, push, GitHub release or Play upload.** See [qualification](docs/releases/1.5.5-qualification.md) and [versioning](docs/VERSIONING.md).
 
 ## 1. Retain the existing permanent release key
 
@@ -65,7 +65,7 @@ Connected debug test tooling may install/uninstall the Dev app ID. Never run it 
 ./gradlew --no-daemon --no-configuration-cache :app:assembleRelease
 ```
 
-The internal signed APK is at `app/build/outputs/apk/release/app-release.apk`. `assembleRelease` automatically runs `stageReleaseApk` to verify/stage `test-builds/Pumping-<variant versionName>.apk` with checksum and build metadata. The filename comes from AGP's configured variant output, not a duplicated version constant. Python 3 (`python3` on PATH) is required. Existing different artifacts cause a clear version-collision failure; they are never silently replaced. See [docs/VERSIONING.md](docs/VERSIONING.md). Release mode is explicitly non-debuggable; R8/code shrinking and resource shrinking are disabled for this beta. Test fixtures, instrumentation providers/runners and the debug Compose host activity are not production dependencies.
+The internal signed APK is at `app/build/outputs/apk/release/app-release.apk`. `assembleRelease` automatically runs `stageReleaseApk` to verify/stage `test-builds/Pumping-<variant versionName>.apk` with checksum and build metadata. The filename comes from AGP's configured variant output, not a duplicated version constant. Python 3 (`python3` on PATH) is required. Existing different artifacts cause a clear version-collision failure; they are never silently replaced. See [docs/VERSIONING.md](docs/VERSIONING.md). Release mode is explicitly non-debuggable; R8/code shrinking and resource shrinking remain disabled. Test fixtures, instrumentation providers/runners and the debug Compose host activity are not production dependencies.
 
 If signing credentials are unavailable, this command must fail with the missing variable names. This is expected. Do not rename a debug or unsigned APK to the release asset name.
 
@@ -83,12 +83,12 @@ The script runs SDK Build Tools 36.1.0 `apksigner verify --verbose --print-certs
 
 After automatic Gradle staging, independently verify the permanent fingerprint with the command above. Only after this verification succeeds does the helper retain/stage the same APK and write its release-verification files:
 
-- `test-builds/Pumping-1.4.10-beta.apk`
-- `test-builds/Pumping-1.4.10-beta.apk.sha256`
-- `test-builds/Pumping-1.4.10-beta-verification.json`
-- `test-builds/Pumping-1.4.10-beta-verification.md`
+- `test-builds/Pumping-1.5.5.apk`
+- `test-builds/Pumping-1.5.5.apk.sha256`
+- `test-builds/Pumping-1.5.5-verification.json`
+- `test-builds/Pumping-1.5.5-verification.md`
 
-The helper derives the beta filename/version from `gradle.properties`; the filenames above illustrate the current revision only. Promotion keeps its revision and versionCode unchanged. The metadata records the actual signing fingerprint, checksum, current source HEAD and dirty-worktree state. A dirty build is a local candidate, not proof that HEAD contains those changes; commit/rebuild before tagging. The script refuses to overwrite a different existing beta asset: archive that local candidate first if replacing it intentionally. Record automated and device test results separately in `test-builds/BUILD_INFO.md`; the verifier does not invent test results or certify the freshness of old reports.
+The helper derives the configured stable/beta filename and code from `gradle.properties`. This owner-approved stable preparation uses code24, above development code23. Ordinary same-channel updates must always increase code. The metadata records the actual signing fingerprint, checksum, current source HEAD and dirty-worktree state. A dirty build is a local candidate, not proof that HEAD contains those changes; commit/rebuild before tagging. The script refuses to overwrite a different existing beta asset: archive that local candidate first if replacing it intentionally. Record automated and device test results separately in `test-builds/BUILD_INFO.md`; the verifier does not invent test results or certify the freshness of old reports.
 
 Unset passwords after the build:
 
@@ -101,19 +101,35 @@ unset PUMPING_KEYSTORE_PASSWORD PUMPING_KEY_PASSWORD
 On an empty disposable emulator first, verify clean installation, session editing/deletion, linked stash creation/usage/deletion, bag-number reuse, both unit settings, Start/End reference, reminders/actions, native JSON export/reimport, and synthetic iOS import/reimport. Restart the app and verify persisted records/settings. Check actual release file-picker and alarm behavior. Do not include private backups in any test artifact.
 
 ```bash
-adb install test-builds/Pumping-1.4.10-beta.apk
+adb install test-builds/Pumping-1.5.5.apk
 ```
 
 For subsequent public releases, test `adb install -r` over the previously distributed release using the same permanent certificate and a higher version code. Verify quantities, notes, relationships, reminder state and backups remain intact. Keep the first beta APK/certificate metadata for future upgrade tests. No migration from development installations is attempted; imports between variants require an explicit user-selected backup.
 
-## 7. Publish only after explicit authorization and verification
+## 7. Stop at local release readiness
 
-1. Reuse owner-accepted development verification. Complete mandatory production signature, signed 1.4.8→1.4.10 upgrade and focused fresh-install checks on a disposable emulator; update local build information/release notes with actual results, final commit and fingerprint. Do not claim a production-phone upgrade.
-2. Verify the final reviewed changes are committed and pushed by you. Rebuild/verify if the source commit changes.
-3. Create annotated tag **`v1.4.10-beta`** at the final verified release commit. If release preparation changes documentation only, record the original APK build commit and verify identical application/build inputs; do not claim a rebuild. Push the reviewed main branch and authorized tags.
-4. In <https://github.com/killermelon1458/pumping-tracker/releases/new>, select that tag, set title **Pumping 1.4.10 Beta**, and mark **Prerelease**.
-5. Paste the reviewed local `test-builds/RELEASE_NOTES-1.4.10-beta.md`. Attach only the verified `Pumping-1.4.10-beta.apk` and its checksum (and public verification metadata if desired), then publish yourself.
+The current task authorizes builds, verification, documentation and local commits only. Retain the final source commit, APK/certificate SHA-256, complete test/upgrade evidence, known limits and readiness status under ignored `test-builds/`. Missing signature or mandatory upgrade checks mean **not ready**. Do not tag, push, upload or publish.
 
-These build/verification commands never publish automatically. An owner or explicitly authorized agent may commit, tag, push and publish only after every mandatory gate passes. The 1.4.10 promotion is explicitly authorized in two phases: Phase A commits preparation and stops for owner-local signing. Phase B uses that signed artifact, independently verifies its permanent certificate and tests an in-place update from the published 1.4.8-beta on a disposable emulator plus a focused fresh-install smoke test before tagging/pushing/publication. Reuse accepted development results; do not repeat the full development campaign without a specific failure. Stage 4B and 1.5.0 work remain out of scope. Credentials never belong in release assets.
+After separate owner approval, publication can use the final verified source commit, an annotated version tag, the verified signed APK/checksum and reviewed release notes. Do not rebuild from a dirty tree or claim old APK bytes were built from a newer application commit. Never modify previously published releases. The helper verifies/stages locally and never signs or publishes.
 
 Android references: [release signing](https://developer.android.com/studio/publish/app-signing), [Gradle signing configuration](https://developer.android.com/build/gradle-tips), [build variants](https://developer.android.com/build/build-variants).
+
+
+## Current stable preparation —1.5.5/code24
+
+This section supersedes historical1.4.10 promotion instructions for the current task. The owner approved1.5.5-dev/code23 and authorized local preparation of stable **1.5.5/code24**, without changing the production ID/key. `pumpingReleaseChannel=stable` omits `-beta`; beta remains supported. No publication/tag/push is authorized. Source is frozen except release metadata/tooling/docs and narrowly justified qualification fixes.
+
+Use the same four external environment variables and permanent key described above. Never paste signing secrets into chat. If they are absent, complete unsigned compilation, host/Compose/tooling/lint checks and dev-channel synthetic upgrades, then mark signed artifacts and production upgrades **BLOCKED**. Do not bypass `validateReleaseCredentials`. No temporary key or debug-signed production APK is acceptable.
+
+After the final reviewed source commit, the owner can run:
+
+```bash
+./gradlew --no-daemon --no-configuration-cache :app:assembleRelease
+python3 tools/prepare_beta_release.py --apk app/build/outputs/apk/release/app-release.apk --certificate-sha256 017ec08d4f6be27763340de84449be449f3dcd3b1082d4c52498935fc3ae77a4
+```
+
+The historically named verification helper now supports stable and beta channels. Intended asset: `test-builds/Pumping-1.5.5.apk`, checksum, build receipt and verification JSON/Markdown. No AAB is required by the existing GitHub APK distribution workflow; no Play upload is configured. Do not add a distribution/signing workflow to produce one unnecessarily.
+
+Before readiness: verify actual permanent-certificate equality with published1.4.10-beta, production ID/label, version1.5.5/code24, non-debuggable/non-test-only flags, SDK26/36/37, absence of test code/fixtures, actual signed `adb install -r` from published1.4.10-beta and a separate clean signed installation. Debug1.5.5-dev has a different ID/certificate and cannot directly upgrade to production; use explicit native JSON transfer, tested separately. Dev1.5.0→qualification tests exercise Room7→8, but are not substitutes for a signed production upgrade. Keep all record/backup/pref/restart/reboot evidence and source commit in versioned qualification reports. Do not overwrite older reports/assets.
+
+Physical acceptance applies to the approved code23 development artifact only; do not claim owner-phone testing of the signed stable candidate. See [qualification checklist](docs/releases/1.5.5-qualification.md).
