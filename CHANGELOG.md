@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.5.5 — release candidate (not published)
+## 1.5.5 — qualified stable release (not yet published)
 
 Feeding records and optional measured direct breastfeeding; formula profiles; mixed-bottle input authority; optional timing; auditable Stash withdrawals; Feeding statistics; independent one-occurrence Feeding reminders; consistent logs and compact shared daily summaries. Room8/native JSONv6 with supported older imports. See [release notes](docs/releases/1.5.5.md) and [qualification](docs/releases/1.5.5-qualification.md) for exact readiness and limits.
 

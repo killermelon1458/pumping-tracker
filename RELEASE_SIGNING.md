@@ -133,3 +133,21 @@ The historically named verification helper now supports stable and beta channels
 Before readiness: verify actual permanent-certificate equality with published1.4.10-beta, production ID/label, version1.5.5/code24, non-debuggable/non-test-only flags, SDK26/36/37, absence of test code/fixtures, actual signed `adb install -r` from published1.4.10-beta and a separate clean signed installation. Debug1.5.5-dev has a different ID/certificate and cannot directly upgrade to production; use explicit native JSON transfer, tested separately. Dev1.5.0→qualification tests exercise Room7→8, but are not substitutes for a signed production upgrade. Keep all record/backup/pref/restart/reboot evidence and source commit in versioned qualification reports. Do not overwrite older reports/assets.
 
 Physical acceptance applies to the approved code23 development artifact only; do not claim owner-phone testing of the signed stable candidate. See [qualification checklist](docs/releases/1.5.5-qualification.md).
+
+
+## CDPATH-safe owner-local helper scripts
+
+The ignored1.5.5 owner helper originally captured both Bash's CDPATH-induced `cd` output and `pwd` output, producing a duplicated repository path. `env -u CDPATH bash test-builds/1.5.5-qualification/OWNER_SIGN_1.5.5.sh` allowed the owner build to complete. The helper now scopes CDPATH to empty during path resolution:
+
+```bash
+repo_root="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+```
+
+The `../..` is appropriate for a helper inside `test-builds/1.5.5-qualification/`; adjust depth for another script location. Prefer this pattern when generating future owner-local helpers; do not modify the owner's global CDPATH. A focused regression checked empty, repository-only and multi-entry CDPATH values, and `bash -n` passed. No credentials, signing identity, application source or build settings changed. The already signed1.5.5 APK was not rebuilt.
+
+## Existing build warnings during1.5.5 signing
+
+- `android.disallowKotlinSourceSets=false` is the existing opt-out required by this project's AGP9.1.1/KSP2.2.10 source-set integration. Gradle marks the option experimental; it does not enable an experimental application feature. Compilation, generated Room code, accepted full tests and signed production startup/migration are the relevant validation. Retain the frozen setting; re-evaluate compatibility when deliberately upgrading build tools.
+- The local SDK contains both `platforms/android-37.0` and `platforms/android-37.0-2`, while both package manifests declare `platforms;android-37.0`. This causes the inconsistent-directory warning. Both report API37.0/revision2 and have identical `android.jar` SHA-256 `bf1b4387cc7ca94fc6ef684f040d9d16fbf16248e181819f020736ea2053f177`. The APK declares compile37/target36/min26. No evidence of a different compile platform or release blocker was found; defer SDK directory cleanup to a separate build-environment maintenance task. Do not rename/delete SDK installations during final qualification.
+
+Neither warning calls for rebuilding these verified signed bytes or changing application behavior. Actual production qualification evidence belongs in the local release report; emulator results do not establish Samsung-specific behavior.

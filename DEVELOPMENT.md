@@ -103,3 +103,6 @@ Presentation only: intrinsic-width fields, distributed spare space, no middle do
 ## 1.5.5 stable qualification (owner-approved code23 baseline)
 
 Stable preparation uses version1.5.5/code24 and `pumpingReleaseChannel=stable`, no `-beta` suffix. No application functionality changes are authorized. Preserve accepted development APK/code23 unchanged. Use `:app:packageDebug` for the internal code24 qualification APK rather than attempting immutable dev1.5.5 staging. Full host/emulator/tooling/lint qualification is required; signed production packaging and actual signed upgrades remain mandatory gates. Current GitHub distribution requires an APK, not a new AAB/Play workflow. Local preparation commit only; no tags/push/publication. See [qualification](docs/releases/1.5.5-qualification.md) and [signing](RELEASE_SIGNING.md).
+
+
+1.5.5 final production qualification is complete with the owner's permanent-signed APK fromcdeff87, without application changes/rebuild. The full accepted campaign is reused; focused actual signed upgrade/fresh/native/notification/reboot checks pass. Documentation-only finalization records a separate commit. See [final checklist](docs/releases/1.5.5-qualification.md); no tags/push/publication without new authorization.
