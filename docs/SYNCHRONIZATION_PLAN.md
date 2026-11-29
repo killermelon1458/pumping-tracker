@@ -1,8 +1,11 @@
 # Pumping Tracker — Synchronization Architecture and Implementation Plan
 
-**Status:** Architecture agreed in principle; Stage A audit/design prepared, owner review pending  
-**Baseline:** Published 1.5.5 Stable (code 24); Stage A audits completed 1.5.6-dev (code 25), source `3d48cd634cbfb8a2e9316511d039ba5e7ec7b423`, including independent input-unit preferences.  
-**Date:** November 29, 2026  
+**Status:** Architecture agreed in principle; Stage A audit/design prepared, owner review pending
+
+**Baseline:** Published 1.5.5 Stable (code 24); Stage A audits completed 1.5.6-dev (code 25), source `3d48cd634cbfb8a2e9316511d039ba5e7ec7b423`, including independent input-unit preferences.
+
+**Date:** November 29, 2026
+
 **Audience:** Project owner and development agent
 
 **Stage A review package:** [Source-backed audit, threat model, decisions and ordering](sync/STAGE_A_AUDIT.md), [draft protocol](sync/PROTOCOL_V1_DRAFT.md) and synthetic fixtures. These are proposals awaiting review, not authorization to begin invasive implementation. This plan remains authoritative.
