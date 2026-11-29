@@ -6,7 +6,7 @@ Pumping is an independently developed, native Android application for logging br
 
 The **1.4.10-beta** revision (code **17**) adds customizable editor sections, a global Clock face / Scroll wheels preference, Stash timestamp/discard improvements, and cleaner breastfeeding history. It retains the statistics filters/comparisons, Quick Log timing, pump profiles and power-pump features from 1.4.8-beta, Room schema 6 and native backup v4. Private builds use `dev.killermelon1458.pumping.debug` (**Pumping Dev**); public builds retain `dev.killermelon1458.pumping` (**Pumping**). Both install side by side with independent storage/settings/notifications. Kotlin namespace remains `app.pumping`. See [1.4.10 beta release notes](docs/releases/1.4.10-beta.md), [editor customization](docs/EDITOR_LAYOUTS.md) and [development versioning](DEVELOPMENT.md).
 
-The current **1.5.4-dev / code 22** development milestone adds an independent Feeding tab, optional formula profiles and auditable Stash withdrawals. It adds independent direct breastfeeding (unknown or measured quantity), multiselect bottle/nursing sources and shared timing controls. It uses additive Room schema 8 and native JSON backup v6; the published 1.4.10 beta remains unchanged. See [Feeding behavior and limitations](docs/FEEDING.md). The latest change is [unified daily history headers](docs/DAILY_HISTORY_HEADERS.md), with complete, partial and unknown totals in both tabs.
+The current **1.5.5-dev / code 23** development milestone adds an independent Feeding tab, optional formula profiles and auditable Stash withdrawals. It adds independent direct breastfeeding (unknown or measured quantity), multiselect bottle/nursing sources and shared timing controls. It uses additive Room schema 8 and native JSON backup v6; the published 1.4.10 beta remains unchanged. See [Feeding behavior and limitations](docs/FEEDING.md). The latest change is [unified daily history headers](docs/DAILY_HISTORY_HEADERS.md), with complete, partial and unknown totals in both tabs.
 
 ## Features
 
@@ -55,7 +55,7 @@ From the repository root:
 ./gradlew :app:assembleDebug
 ```
 
-Gradle automatically verifies and stages `dev-builds/<variant-versionName>/Pumping-<variant-versionName>.apk` (currently `dev-builds/1.5.4-dev/Pumping-1.5.4-dev.apk`), plus its checksum and build metadata. This requires Python 3 (`python3` on PATH) and the configured Android SDK tools. Internal Gradle output names remain unchanged. On Windows, use `gradlew.bat`. See the authoritative [versioning/artifact policy](docs/VERSIONING.md).
+Gradle automatically verifies and stages `dev-builds/<variant-versionName>/Pumping-<variant-versionName>.apk` (currently `dev-builds/1.5.5-dev/Pumping-1.5.5-dev.apk`), plus its checksum and build metadata. This requires Python 3 (`python3` on PATH) and the configured Android SDK tools. Internal Gradle output names remain unchanged. On Windows, use `gradlew.bat`. See the authoritative [versioning/artifact policy](docs/VERSIONING.md).
 
 ## Install or upgrade the beta
 
@@ -68,7 +68,7 @@ Editor layouts and picker style are device-local and are not included in native 
 Use a disposable test device or emulator with USB debugging enabled:
 
 ```bash
-adb install -r dev-builds/1.5.4-dev/Pumping-1.5.4-dev.apk
+adb install -r dev-builds/1.5.5-dev/Pumping-1.5.5-dev.apk
 ```
 
 An update must use the same application ID and signing certificate to preserve the installation. Do not uninstall an installation containing real records without first exporting a backup. Debug APKs are for development; they are not signed beta/production releases. Generated APKs and local `dev-builds/` / `test-builds/` deliveries are intentionally not part of the source repository.

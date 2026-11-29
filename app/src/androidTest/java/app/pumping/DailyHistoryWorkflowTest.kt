@@ -25,7 +25,7 @@ class DailyHistoryWorkflowTest {
     }
     private fun capture(name:String) {
         compose.waitForIdle();Thread.sleep(250)
-        InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("screencap -p /sdcard/Download/pumping154-$name.png").use{android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes()}
+        InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("screencap -p /sdcard/Download/pumping155-$name.png").use{android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes()}
     }
     @Test fun integratedHeadersUseDayGroupsUnitsAndSavedTotalsInBothThemes() {
         val day=dayOf(System.currentTimeMillis())

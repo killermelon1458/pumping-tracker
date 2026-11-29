@@ -1,6 +1,8 @@
-# Daily history headers —1.5.4-dev
+# Daily history headers —1.5.5-dev
 
-Both Pump and Feeding use the same four equal-width slots: **Date · count · duration · volume**. Middle dots remain visible; volume retains its bold emphasis. Date uses the existing `EEE d MMM` format; singular/plural labels are pump/pumps and feed/feeds. Quantities use the existing Display Units preference and Volume formatter, including the application's existing `mL` casing. No tap-to-switch behavior.
+Both Pump and Feeding use the same four fields, in order: **Date, count, duration, volume**.1.5.5 removes the middle-dot separators and equal-width columns from the functionally approved1.5.4 implementation. Fields use intrinsic text widths and evenly distributed spare space, with a minimum8dp gap. At normal phone widths/scales they occupy one compact line.
+
+All fields use the same existing Material bodyMedium typography (14sp, two points below the previous16sp), with bold volume. The date keeps its existing `EEE d MMM` format and never wraps. Quantities, singular/plural labels and Display Units formatting remain unchanged, including `mL` casing. There is no tap-to-switch mode.
 
 ## Totals and uncertainty
 
@@ -28,12 +30,14 @@ Feeding has nullable End and nullable measured breastfeeding quantity, so those 
 
 ## Layout and scope
 
-`DailyHistoryHeader` is used by both tabs. Four weighted text slots keep identical horizontal positions regardless of missing data. Text wraps without ellipsis, line limits, shrinking fonts or hiding fields; unusually large totals/accessibility fonts may make the header taller. Separators have their own slots, and volume remains bold. Accessibility state descriptions identify complete, partially known and unrecorded totals.
+`DailyHistoryHeader` is used by both tabs. There is no outer padding or fixed/equal column width. Normal single-line height is20dp at default font scale, followed by the unchanged original8dp gap to the record tile. No decorative elements are added.
+
+If the fields cannot fit, a standard FlowRow moves whole fields to another line with2dp vertical spacing, retaining their order and the accessibility font scale. Very long numeric fields may wrap within the available width, without ellipsis or line limits. Date is always one line; at exceptionally narrow widths/extreme text scales, its standard horizontal scrolling retains the full date instead of clipping or shrinking it. Accessibility descriptions still identify complete, partial and unrecorded totals.
 
 Room8, native JSONv6, backup/import logic, reminders, navigation, editors, Stash and record data are unchanged. This revision adds only presentation helpers/tests and version/docs updates.
 
 ## Physical checks
 
-Compare Pump/Feeding in both themes and Display Units, including singular/plural counts, missing timing, unknown/zero nursing and mixed feedings. Check narrow/landscape screens and larger fonts: all four fields and three dots must remain visible, with wrapped full values and no overlap. Confirm unit changes do not modify records. Verify a development upgrade preserves history, preferences and backups. Automated results/screenshots and the exact committed APK are retained in `dev-builds/1.5.4-dev/BUILD_INFO.md` and its verification folder.
+Compare Pump/Feeding in both themes and Display Units, including singular/plural counts, missing timing, unknown/zero nursing and mixed feedings. Check narrow/landscape screens and larger fonts: all four fields must remain visible with no dots. Normal-size headers should be single-line; the date must stay unbroken. Larger-font fallback must retain full values without overlap or reducing the chosen font scale. Confirm unit changes do not modify records. Verify a development upgrade preserves history, preferences and backups. Automated results/screenshots and the exact committed APK are retained in `dev-builds/1.5.5-dev/BUILD_INFO.md` and its verification folder.
 
-Automated verification:474 host tests pass per variant,169 emulator/Compose cases pass,13 tooling tests pass; debug/release lint0 errors/20 existing warnings. New header tests include complete/partial/unknown/zero values, mixed/nursing combinations, integer-first conversion, DST/midnight timing, active-time semantics and equal-width wrapping at248dp with1×/1.6×/2× fonts. A real development APK upgrade preserves all synthetic rows/relationships/preferences and identical nativev6 exports; restart passes. Physical acceptance is not claimed.
+1.5.4 calculations/semantics are unchanged. Current1.5.5 verification results and screenshots are recorded in its versioned BUILD_INFO report; physical acceptance remains pending.
