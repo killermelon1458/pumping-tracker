@@ -1,6 +1,6 @@
 # Synchronization Stage A — Source audit and design review
 
-Date: 2026-11-29. **Design proposal; no production synchronization implemented.**
+Date: 2026-11-29. **Approved audit; original proposals below are superseded where noted by the owner decisions in Section14 of the authoritative plan. No production transport/security implemented.**
 
 The authoritative requirements are [SYNCHRONIZATION_PLAN.md](../SYNCHRONIZATION_PLAN.md), read in full for this audit. This report refines implementation choices without superseding that contract. Approval of this report is a design gate, not approval to publish, change signing, deploy infrastructure, or rebuild reminders/navigation.
 
@@ -124,7 +124,7 @@ Deletion privacy is part of compaction. Current permanent deletion removes conte
 | Causally later edit | Apply against matching heads after domain validation; remote replay does not increment a fresh local revision endlessly. |
 | Same-field concurrent edits | Retain a conflict; resolution names all competing heads and becomes a new causally later operation. Whole-correlated-group choice for milk quantities/source/timing. No clock LWW. |
 | Disjoint valid edits | Merge independent field groups only, with validator and provenance. If the combination violates a relationship, conflict instead. |
-| Delete vs edit | Delete wins visibility for the same ID, with explicit recovery/new identity. Keep minimum recoverable evidence consistent with the approved deletion-privacy policy. Never drop an unrelated feeding or refund stock because a bag was deleted. |
+| Delete vs edit | **Superseded:** concurrent delete/edit remains unresolved with both intentions; user confirms deletion or retains/corrects the edited record. Causally valid deletion still propagates. Keep minimum recoverable evidence consistent with the approved deletion-privacy policy. Never drop an unrelated feeding or refund stock because a bag was deleted. |
 | Concurrent resolutions | Preserve both if incompatible; a later explicit resolution includes both. No second "last timestamp wins" layer. |
 | Profile rename/archive | Stable references persist. Name collisions need disambiguation, not implicit merging of physically different pumps/formulas. Preserve formula snapshots. |
 | Phase edits | Atomic ordered parent routine. Never union two lists by position or double-count phases as sessions. |
@@ -195,7 +195,7 @@ Persist encrypted envelope bytes before sending; resend them unchanged across tr
 
 **ARQS code finding:** server [generate_link_code](https://github.com/killermelon1458/arqs/blob/6b10e4355fa5eedca667f8e36e1fd07839a1a5f3/arqs-server/app/services.py#L29) chooses six characters from uppercase letters+digits:36^6 possibilities, approximately31.02bits. It stores the code in a server row; [request/redeem](https://github.com/killermelon1458/arqs/blob/6b10e4355fa5eedca667f8e36e1fd07839a1a5f3/arqs-server/app/main.py#L517) has a configured lifetime and atomic single-use claim that immediately creates route(s), not application trust. No separate presenter confirmation or cryptographic identity binding is present in that handler.
 
-Keep Generate/Enter code for route setup, then require a separately authenticated application step: a high-entropy invitation transferred by an independent channel, an established SAS verification protocol with both users comparing through an independent channel, or a reviewed PAKE using an additional secret **unknown to the relay**. Using the same server-visible code as the PAKE password does not solve the malicious-server threat. Do not invent a six-digit comparison hash protocol here. Preferred initial remote UX is routing code followed by verification; the specific established library and confirmation presentation remain D3. Already QR-paired devices can sign/encrypt ARQS enrollment using pinned keys, without a new identity/pairing ceremony. Do not register/contact any relay until the user enables Remote.
+Keep Generate/Enter code for route setup, then require a separately authenticated application step: a high-entropy invitation transferred by an independent channel, an established SAS verification protocol with both users comparing through an independent channel, or a reviewed PAKE using an additional secret **unknown to the relay**. Using the same server-visible code as the PAKE password does not solve the malicious-server threat. **Owner refinement:** remote-only initial pairing is not approved at all; physical QR trust must pre-exist ARQS route enrollment. Do not invent a six-digit comparison hash protocol here. Preferred initial remote UX is routing code followed by verification; the specific established library and confirmation presentation remain D3. Already QR-paired devices can sign/encrypt ARQS enrollment using pinned keys, without a new identity/pairing ceremony. Do not register/contact any relay until the user enables Remote.
 
 ## 6. Versioned protocol and ARQS integration
 
@@ -301,3 +301,7 @@ The audit checks reproduce current unique-label constraints, nullable audit-refe
 Validation actually run: `python3 -m unittest discover -s tools/tests` — **25 tests pass**, zero failures/skips, including10 new Stage A exported-schema/logical-vector probes and15 existing tooling tests. The installed JSON Schema Draft2020-12 validator also validates the draft schema, accepts2 synthetic logical message examples and rejects6 invalid shape/version/status variants. This optional one-time schema check does not add a dependency to Pumping or its tooling tests. No Gradle, Android instrumentation, physical-radio, ARQS live/server or cryptographic interoperability suite was run for Stage A.
 
 **Review status:** Stage A source audit/design package prepared. Inventory/numbering/security/restore decisions remain open; no approval to proceed with invasive B/C implementation is inferred. Confirm the choices above before freezing the wire/security profile and enabling shared Stash. Read-only ARQS policy and existing uncommitted ARQS work are preserved. No pushes, tags, publication or uploads.
+
+## Approved Stage B refinement
+
+Owner decisions D1–D6 in the authoritative plan are binding. Inventory holds, duplicate origin-qualified bag labels, unified structural/semantic review, durable Keep Both, concurrent delete/edit review, shared approved import events and coherent scope are approved. Exact production cryptography remains gated. Refer to [STAGE_B_REQUIREMENTS.md](STAGE_B_REQUIREMENTS.md) for the revised implementation contract; old decision-pending/exclusion/deletion-wins/remote-pairing proposals above are historical audit alternatives, not current instructions.

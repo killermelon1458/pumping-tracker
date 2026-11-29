@@ -77,7 +77,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:pumping:sync:stage-a:draft-v1",
   "title": "Stage A logical message draft; not an approved encrypted wire protocol",
-  "$comment": "Core shape only. Full domain value mappings, authenticated envelope and non-changes/receipt bodies remain design gates. Counter Long bounds require semantic validation.",
+  "$comment": "Core shape only. Full domain value mappings, authenticated envelope and non-changes/receipt bodies remain design gates. Counter Long bounds require semantic validation. Owner-approved Stage B adds decision/import provenance and concurrent delete/edit alternatives; not a secure wire specification.",
   "$defs": {
     "context": {
       "type": "object",
@@ -174,7 +174,9 @@
             "movement",
             "withdrawal",
             "tombstone",
-            "journey"
+            "journey",
+            "decision",
+            "import-event"
           ]
         },
         "entityId": {

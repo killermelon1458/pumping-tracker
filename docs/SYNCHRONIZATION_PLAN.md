@@ -1,6 +1,6 @@
 # Pumping Tracker — Synchronization Architecture and Implementation Plan
 
-**Status:** Architecture agreed in principle; Stage A audit/design prepared, owner review pending
+**Status:** Architecture agreed in principle; Stage A approved with owner refinements; Stage B authorized
 
 **Baseline:** Published 1.5.5 Stable (code 24); Stage A audits completed 1.5.6-dev (code 25), source `3d48cd634cbfb8a2e9316511d039ba5e7ec7b423`, including independent input-unit preferences.
 
@@ -8,7 +8,7 @@
 
 **Audience:** Project owner and development agent
 
-**Stage A review package:** [Source-backed audit, threat model, decisions and ordering](sync/STAGE_A_AUDIT.md), [draft protocol](sync/PROTOCOL_V1_DRAFT.md) and synthetic fixtures. These are proposals awaiting review, not authorization to begin invasive implementation. This plan remains authoritative.
+**Stage A review package:** [Source-backed audit, threat model, decisions and ordering](sync/STAGE_A_AUDIT.md), [draft protocol](sync/PROTOCOL_V1_DRAFT.md) and synthetic fixtures. Stage A is approved subject to the binding decisions below. Stage B data/engine implementation is authorized; production cryptography and transports retain their separate gates. This plan remains authoritative.
 
 ## 1. Objective and scope
 
@@ -27,7 +27,7 @@ This plan is a development contract and design roadmap, not a claim that synchro
 - **Transport-independent end-to-end encryption (E2EE):** Encrypt and authenticate synchronization messages at the application protocol boundary before handing them to any transport. A compromised relay, network, or transport endpoint must not gain plaintext or authority to create valid changes merely by controlling delivery.
 - **User choice:** Allow any supported transport individually or any combination. Never fall back to an explicitly disabled method. Remote infrastructure must be opt-in; local-only use must not contact ARQS.
 - **Durability and recovery:** Persist changes, reconciliation progress and peer acknowledgements across interruptions, application termination and reboots. Resume through a different transport without repeating data effects or discarding outstanding changes.
-- **Simple normal-user experience:** Pair through a QR code or a remote link code, confirm the intended device and sharing scope, and let the coordinator handle routine transport choices. Do not expose cryptographic or infrastructure details unless needed for advanced configuration or troubleshooting.
+- **Simple normal-user experience:** Establish initial trust physically through QR and mutual cryptographic verification; subsequently enroll authorized routes, confirm the intended device and sharing scope, and let the coordinator handle routine transport choices. Do not expose cryptographic or infrastructure details unless needed for advanced configuration or troubleshooting.
 - **Safety and compatibility:** Preserve existing data semantics, offline usage, backup/import compatibility, and release upgrade paths. No silent record loss, inventory corruption, or false claims of synchronization completion.
 
 ## 3. Component boundaries
@@ -84,7 +84,7 @@ Pair once at the application level; enable individual connection methods as need
 
 A QR containing one public key authenticates that key to the scanner if scanned from the intended device; it does not automatically authenticate the scanner to the presenter. A correctly implemented mutual exchange prevents network-only key substitution under the assumed trust model, but does not make all MITM scenarios impossible (e.g., replaced QR, compromised device, leaked invitation, or maliciously approved peer). Treat the QR as security-sensitive and expire or consume it after use.
 
-**ARQS remote pairing:** Preserve the simple Generate link code / Enter link code workflow wherever safely possible. Audit ARQS code entropy, visibility to the server, lifetime, endpoint linking, authentication and confirmation semantics. An ARQS routing link alone does not establish application trust. If a server can see or replace the link code or exchanged keys, it cannot be the sole root of E2EE trust against a malicious server. Use a separately authenticated application handshake: a high-entropy out-of-band invitation, a reviewed PAKE with a secret unknown to the relay, or a verified short authentication string compared through an independent channel. Do not invent a cryptographic scheme. If a second confirmation is necessary, explain it simply to users rather than weakening trust to preserve a one-code UI. Previously QR-paired devices may authenticate ARQS enrollment using their pinned keys.
+**ARQS enrollment:** Initial application trust requires physical out-of-band QR pairing with mutual cryptographic authentication. One scan plus reviewed secure mutual verification is preferred; two scans are acceptable. Remote-only initial pairing is out of scope. ARQS Generate/Enter link codes establish routing only. Enrollment of that route must authenticate using the already pinned durable application identity. Exact maintained library, security profile, key lifecycle and cryptographic validation remain gates before production security implementation. Prefer a reviewed forward-secret/ratcheting implementation; an explicitly reviewed non-ratcheting profile may be used initially with retrospective-compromise limitations and an authenticated upgrade path. No custom primitives or improvised ratchet.
 
 ### 4.3 Secure message contract
 
@@ -144,17 +144,17 @@ The engine should converge when all authorized replicas receive equivalent chang
 | Duplicate operation | Apply once; return a consistent receipt. |
 | Concurrent disjoint edits | Merge only where independent fields and domain rules allow. |
 | Concurrent edits to same field | Deterministic policy or explicit conflict; retain recoverable information and do not silently overwrite significant quantities. |
-| Edit versus deletion | Define deterministic deletion/tombstone policy and explicit recovery; prevent accidental resurrection. |
+| Concurrent edit versus deletion | Preserve both intentions as unresolved candidates; user confirms deletion, retains edited record or corrects manually. Causally valid deletion still propagates; stale imports do not silently resurrect records. |
 | Linked delete or linked record creation | Keep the operation atomic or safely dependency-staged. |
 | Invalid or incompatible operation | Do not corrupt the database; report a meaningful durable outcome. |
 | Stale backup or stale peer | Reconcile against current revisions/deletion evidence; do not reset history or duplicate transactions. |
 | Conflicting profile edits | Preserve valid references; resolve edits and profile deletions explicitly. |
 
-### Stash inventory is a separate design gate
+### Approved inventory and conflict policy
 
 If two offline devices each see a 6 oz bag and independently withdraw 4 oz, both actions are locally possible but the combined withdrawals exceed inventory. Offline availability and strict global prevention of overdraft cannot both be guaranteed without coordination or previously allocated withdrawal rights.
 
-Preferred direction: retain offline logging and explicit inventory reconciliation. Preserve feeding records and the user's recorded consumption even when their inventory allocation conflicts. Keep conflicting inventory operations and show an unresolved discrepancy; do not silently discard milk withdrawals, duplicate bags, create fictitious milk, or hide negative inventory by clamping the balance. Define a stable authoritative balance, pending/unallocated quantities or another explicit representation consistent with the existing model before implementation. Resolution must itself synchronize and converge on all peers. Consider how bag-number reuse, linked pump deletion, transfer, thawing, expiration and editing interact. The owner must approve the policy before enabling Stash replication; until then, do not silently sync dependent records in a way that corrupts inventory.
+Preferred direction: retain offline logging and explicit inventory reconciliation. Preserve feeding records and the user's recorded consumption even when their inventory allocation conflicts. Keep conflicting inventory operations and show an unresolved discrepancy; do not silently discard milk withdrawals, duplicate bags, create fictitious milk, or hide negative inventory by clamping the balance. Define a stable authoritative balance, pending/unallocated quantities or another explicit representation consistent with the existing model before implementation. Resolution must itself synchronize and converge on all peers. Consider how bag-number reuse, linked pump deletion, transfer, thawing, expiration and editing interact. The owner approves explicit inventory holds and coherent all-tracking-data replication. Invalid competing claims must block further withdrawals while preserving legitimate feeding intake and reviewable allocation evidence.
 
 ## 7. Shared data and local preferences
 
@@ -163,7 +163,7 @@ Start with one logical shared tracking dataset and two-way caregiver editing. Ke
 | Category | Initial synchronization policy |
 |---|---|
 | Pumping and Feeding records | Shared; preserve full timing, method, nullable quantity, notes and relationships. |
-| Stash bags and inventory changes | Shared after domain conflict policy is approved and verified. |
+| Stash bags and inventory changes | Shared with approved explicit holds and reviewable allocation conflicts. |
 | Pump/Formula profiles | Shared as needed for records and profile management. |
 | Pump parts, child/profile, Journey | Shared where domain semantics require; derived stats/Journey metrics should be recomputed, not replicated as redundant totals. Audit actual stored fields. |
 | Input Units (per workflow), Display Units, theme, layout | Device-local. |
@@ -289,7 +289,7 @@ The following are unresolved implementation choices, not permission to weaken th
 6. ARQS client compatibility, queue limits/expiry, hosted versus custom server provisioning and privacy disclosures.
 7. Multi-peer expansion, authority to share onward, and eventually reminder-sync semantics; keep these out of initial implementation unless required for the two-device case.
 
-**Immediate next action for Codex:** Perform Stage A. Produce a source-backed audit, architecture decision record(s), protocol proposal, migration plan and recommended implementation ordering. Identify which choices need owner approval, especially inventory conflict policy and security tradeoffs. Do not begin invasive schema changes, production networking, reminder refactors or remote publication solely on the basis of this plan. Once the design gate is approved, proceed in the logical implementation increments above.
+**Historical Stage A action (completed):** Perform Stage A. Produce a source-backed audit, architecture decision record(s), protocol proposal, migration plan and recommended implementation ordering. Identify which choices need owner approval, especially inventory conflict policy and security tradeoffs. Do not begin invasive schema changes, production networking, reminder refactors or remote publication solely on the basis of this plan. Once the design gate is approved, proceed in the logical implementation increments above.
 
 ## Reference material for the design audit
 
@@ -299,3 +299,19 @@ These public references establish candidate platform/protocol capabilities, not 
 - Android Developers — [Local network permission](https://developer.android.com/privacy-and-security/local-network-permission), [Android Keystore](https://developer.android.com/privacy-and-security/keystore), [PeriodicWorkRequest](https://developer.android.com/reference/androidx/work/PeriodicWorkRequest).
 - Tailscale — [IP and DNS addresses](https://tailscale.com/docs/concepts/ip-and-dns-addresses), [MagicDNS](https://tailscale.com/docs/features/magicdns).
 - IETF — [RFC 9180: Hybrid Public Key Encryption](https://www.rfc-editor.org/rfc/rfc9180.html), [RFC 9382: SPAKE2 Password-Authenticated Key Exchange](https://www.rfc-editor.org/rfc/rfc9382.html). Candidates for security evaluation, not mandated algorithms or turnkey messaging protocols.
+
+
+## 14. Binding owner decisions and Stage B requirements
+
+These decisions supersede conflicting proposals in the Stage A audit/draft.
+
+- **D1:** Offline writes with explicit inventory holds; preserve intake independently. Unified structural and semantic conflict review detects same-type possible duplicate Pump/Feeding records, timed overlaps, duplicate withdrawals, colliding bag labels and possible duplicate bags. Heuristics only nominate; never merge/sum silently. Document/test thresholds. A compact unresolved-count banner opens centralized Profile → Synchronization review. Offer appropriate suggestions and manual correction. Duplicate merges default to earliest event, allow alternatives and preserve nonconflicting notes. Keep Both is durable, shared and keyed to unchanged record content. Inventory Keep Both completes only with a valid resulting ledger. Linked changes/resolutions are atomic; concurrent resolutions are conflicts too.
+- **D2:** Duplicate numeric physical bag labels are allowed, with stable origin-qualified disambiguation. No silent renumbering. Merge same physical bag, keep distinct bags or correct details explicitly; reconcile all dependent movements/withdrawal snapshots by stable IDs.
+- **D3:** Physical QR establishes initial application trust. ARQS codes only enroll routing for an already trusted identity; no remote-only initial trust. Authenticated transport-independent E2EE, replay protection and durable identity verification are mandatory. Exact library/profile remains gated; reviewed non-ratcheting initial security is permitted only with explicit review and limitations. Draft logical JSON is not a secure wire protocol.
+- **D4:** No automatic deletion-wins for concurrent delete/edit. Ordinary causal deletes propagate and deletion suppression persists. Accepted imports enter shared history with durable import-event identity/provenance. Preview new/duplicate/conflicting/deletion-restoration records and shared effects; require explicit linked-dataset import approval. Do not create permanently unsynchronized records inside shared history. Replace requires explicit dataset separation or an approved restore/rejoin path.
+- **D5:** Initial scope is coherent all tracking data: Pumping, Feeding, Stash, dependent profiles and applicable child/Journey data. Units, layouts, device preferences, credentials, drafts/timers and execution state remain local. Reminder synchronization remains a future extension after its refactor.
+- **D6:** Native infrastructure-free Nearby and IP/LAN/Tailscale are approved; no ARQS or Play Services requirement for local sync. The official ARQS checkout remains read-only. Its response hardening is a separate task; production integration waits for a reviewed bounded client artifact, without blocking engine/local work. No duplicate HTTP client or ineffective post-response workaround.
+
+**Current implementation authority:** Proceed with Stage B after revising the detailed conflict/import/deletion/migration requirements. Validate independent persisted databases, duplicate/reordered/interrupted delivery, causal and semantic conflicts, concurrent resolutions, stock conservation, backup restoration and restart. Contained crypto/network feasibility is permitted, but no production crypto is inferred approved. Commit completed checkpoints locally; build only meaningful integrated milestones and retain exact source provenance. No push, tag, publication or upload. Reminder/navigation redesign remains deferred.
+
+Detailed persistence and validation requirements: [Stage B implementation contract](sync/STAGE_B_REQUIREMENTS.md).
