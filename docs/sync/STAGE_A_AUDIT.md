@@ -156,6 +156,8 @@ Alternative: preallocate disjoint numerical ranges/slots after pairing, with exp
 
 ## 5. Threat model and security design
 
+The later [reusable E2EE amendment](STAGE_C_REUSABLE_E2EE_ADDENDUM.md) governs production security. Stage C delivers the reusable JVM library and independent specification alongside direct application integration. Earlier remote-first pairing alternatives are historical.
+
 ### Assets, attackers and trust boundaries
 
 Assets: tracking notes/quantities/times and retained legacy source data; integrity of intake/inventory; deletion intent; peer trust/private keys and relay tokens; synchronization availability and truthful progress. Protect drafts/preferences locally and do not log tracking data.

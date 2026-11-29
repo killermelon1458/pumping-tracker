@@ -14,6 +14,8 @@
 
 ## Logical message contract
 
+This draft defines logical payloads. The [reusable E2EE amendment](STAGE_C_REUSABLE_E2EE_ADDENDUM.md) requires a separate language-neutral secure wire specification and reusable Kotlin/JVM implementation consumed directly by Pumping.
+
 Every authenticated logical message has:
 
 ```json

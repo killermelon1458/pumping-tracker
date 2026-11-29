@@ -43,6 +43,8 @@ Applicable child/Journey values are a shared Room aggregate; initialize existing
 
 ## Verification and milestones
 
+The [reusable E2EE amendment](STAGE_C_REUSABLE_E2EE_ADDENDUM.md) adds mandatory Stage C deliverables. Stage B continues with trusted logical inputs and durable business receipts. Stage C must recover replay handling across authentication and Room commit without claiming atomicity across separate stores.
+
 Use independent on-disk Room databases, reopen them between exchanges, and inject transaction failures. Test permutations, missing ranges, lost receipts, duplicate/different-content IDs, causal edits/deletes, concurrent resolutions, semantic threshold boundaries, Keep Both convergence, profile/bag identity, linked merges, inventory holds/corrections, native restoration and migration from8 plus supported earlier chains. Preserve old artifacts. Allocate a new development version only for the integrated migration/conflict-review build, then commit exact verified source and record its checksum. No production transport, ARQS dependency, public publication or signed-release key access.
 
 Exact crypto library/profile/key lifecycle and validation remain Stage C gates. Initial trust is physical QR only; ARQS routing enrollment requires that trust. The separately hardened ARQS client artifact is a Stage E dependency, not an engine/local-work blocker.

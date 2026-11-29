@@ -20,6 +20,8 @@ This plan is a development contract and design roadmap, not a claim that synchro
 
 ## 2. Agreed architectural requirements
 
+- **Reusable E2EE:** Stage C delivers a transport-independent Kotlin/JVM library and a distinct language-neutral wire specification. Pumping is the first production consumer and uses that implementation directly.
+
 - **Local-first:** Every installation owns a usable local database. Logging, editing, statistics, backup, and ordinary use cannot depend on network connectivity or synchronization enrollment.
 - **Infrastructure-independent:** Provide a working device-to-device Nearby method without an existing Wi-Fi network, router, internet connection, ARQS, or compulsory cloud account. Also support IP-network synchronization and optional ARQS remote transport.
 - **Transport-neutral synchronization:** The engine owns data reconciliation and never depends on transport addresses, APIs, delivery semantics, or link state. The coordinator manages connectivity and transport selection; transports move opaque messages.
@@ -31,6 +33,8 @@ This plan is a development contract and design roadmap, not a claim that synchro
 - **Safety and compatibility:** Preserve existing data semantics, offline usage, backup/import compatibility, and release upgrade paths. No silent record loss, inventory corruption, or false claims of synchronization completion.
 
 ## 3. Component boundaries
+
+The reusable JVM core operates on opaque bytes and authenticated context, with no Android, Pumping, synchronization or ARQS dependency. An Android adapter supplies platform key handling where needed. Pumping owns dataset authorization and consent.
 
 ```text
              UI / logging / stats / future reminders
@@ -67,6 +71,8 @@ These are logical boundaries, not a requirement to create a separate Gradle modu
 A reusable Kotlin ARQS client is a separate protocol client, not a Pumping Tracker synchronization engine. The app-specific transport adapter integrates that client. No ARQS dependency is needed in the core engine.
 
 ## 4. Identity, pairing, encryption and trust
+
+The [Stage C reusable E2EE addendum](sync/STAGE_C_REUSABLE_E2EE_ADDENDUM.md) governs this boundary. Physical QR trust and mutual authentication are mandatory. The reviewed storage seam must recover both replay state and durable application receipts after interruption.
 
 ### 4.1 Identity lifecycle
 
@@ -227,6 +233,8 @@ Stages are technical validation boundaries, not forced separate releases. Combin
 
 ### Stage C — Secure pairing and first usable local vertical slice
 
+**Mandatory deliverables:** reusable JVM core, any required Android adapter, language-neutral security specification, standalone consumer and interoperability fixtures, and direct Pumping integration. Review the exact profile, pairing and persistence design before production implementation.
+
 **Work:** Implement durable identities, authenticated message protection, QR pairing, scoped peer authorization, minimal coordinator and a real local transport. Choose Nearby or IP first based on feasibility, but the no-network Nearby requirement is mandatory before calling local sync complete. Implement the minimum usable synchronization screen, pairing, status and manual/foreground sync. Integrate with the tested engine rather than creating a second data path.
 
 **Exit gate:** Two real phones securely pair, bootstrap and exchange new records; untrusted peers, altered envelopes, wrong recipient, replay and expired invitations are rejected. No ARQS dependency. Verify independent input/display preferences stay local, offline tracking continues, data persists after restart, and the peer can reconnect without re-pairing. Test permission denial and network/radio loss. Demonstrate actual offline/no-router operation as soon as Nearby is integrated.
@@ -239,7 +247,9 @@ Stages are technical validation boundaries, not forced separate releases. Combin
 
 ### Stage E — ARQS transport and remote linking
 
-**Work:** Build or integrate the reusable Kotlin ARQS client, adapter and optional remote configuration. Implement secure remote link-code pairing with the application trust model and enroll existing peers without new identity. Extend coordinator to store-and-forward delivery and handle queue expiry/reconciliation. The reusable client may be developed earlier or in parallel if useful; do not couple its release or architecture to app-domain sync.
+ARQS enrolls routes for previously physically paired peers. Reuse the same security implementation and require the reviewed hardened ARQS client.
+
+**Work:** Build or integrate the reusable Kotlin ARQS client, adapter and optional remote configuration. Authenticate ARQS route enrollment against already pinned keys. Initial trust requires physical pairing. Extend coordinator to store-and-forward delivery and handle queue expiry/reconciliation. The reusable client may be developed earlier or in parallel if useful; do not couple its release or architecture to app-domain sync.
 
 **Exit gate:** Two phones exchange encrypted changes while not online simultaneously. Verify at-least-once duplicates, expired messages, server outages, token/permission failures, delayed ACKs, ARQS-to-local and local-to-ARQS failover, and malicious relay/key-substitution scenarios. Inspect test server/network traffic to confirm no tracking plaintext or private key material is sent. User can disable ARQS and continue local sync. Preserve code-based UX without relying solely on relay-controlled identity.
 
@@ -254,6 +264,8 @@ Stages are technical validation boundaries, not forced separate releases. Combin
 After synchronization is usable, rebuild reminders around shared record changes and the previously agreed event-based, fixed-schedule and one-time concepts. Then define whether rule configuration, manual reminders, snoozes and dismissals synchronize; distinguish shared intent from per-device Android alarm execution and notification preferences. Avoid duplicate/conflicting notifications when a feeding arrives from another device. The present synchronization engine must expose committed domain changes without knowing their origin transport. Verify that existing interim reminders do not enter loops or schedule repeatedly on remote duplicate events. Do not implement reminder configuration replication or the new Reminders/Settings/Stats navigation in the synchronization stages unless separately approved.
 
 ## 11. Cross-stage verification matrix
+
+Stage C additionally requires standalone offline JVM tests, exact-byte and known-answer fixtures, adversarial tests, Android key and recovery tests, and dependency isolation. Report independent interoperability only when exercised.
 
 | Area | Minimum acceptance scenarios |
 |---|---|
@@ -278,6 +290,8 @@ Use synthetic or explicitly approved non-private test data. Prefer deterministic
 - No pushes, tags, GitHub releases, Google Play uploads, or public infrastructure deployment without explicit owner approval. Keep signing credentials owner-local. Full release qualification is a separate task after development acceptance.
 
 ## 13. Required decisions before implementation is finalized
+
+The Stage C review must select a maintained profile and library, specify exact authenticated bytes and pairing, and define versioned persistence, key lifecycle and the recoverable replay-to-application-commit seam.
 
 The following are unresolved implementation choices, not permission to weaken the agreed requirements:
 
