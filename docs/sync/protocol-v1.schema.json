@@ -1,0 +1,341 @@
+{
+  "type": "object",
+  "properties": {
+    "protocol": {
+      "const": "pumping-sync"
+    },
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "messageId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "datasetId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "senderReplica": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "recipientReplica": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "scopeId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "scopeEpoch": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,18}$"
+    },
+    "type": {
+      "enum": [
+        "hello",
+        "capabilities",
+        "scope-confirm",
+        "summary",
+        "snapshot-manifest",
+        "snapshot-chunk",
+        "group-chunk",
+        "changes",
+        "need",
+        "receipt",
+        "checkpoint",
+        "repair",
+        "resolve",
+        "key-update",
+        "unlink",
+        "error"
+      ]
+    },
+    "body": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "protocol",
+    "version",
+    "messageId",
+    "datasetId",
+    "senderReplica",
+    "recipientReplica",
+    "scopeId",
+    "scopeEpoch",
+    "type",
+    "body"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:pumping:sync:stage-a:draft-v1",
+  "title": "Stage A logical message draft; not an approved encrypted wire protocol",
+  "$comment": "Core shape only. Full domain value mappings, authenticated envelope and non-changes/receipt bodies remain design gates. Counter Long bounds require semantic validation.",
+  "$defs": {
+    "context": {
+      "type": "object",
+      "properties": {
+        "originReplica": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "writerEpoch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "through": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$"
+        }
+      },
+      "required": [
+        "originReplica",
+        "writerEpoch",
+        "through"
+      ],
+      "additionalProperties": false
+    },
+    "group": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "originReplica": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "writerEpoch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "sequence": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        },
+        "kind": {
+          "enum": [
+            "baseline",
+            "mutation",
+            "resolution",
+            "import"
+          ]
+        },
+        "causalContext": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/context"
+          },
+          "maxItems": 128
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/member"
+          },
+          "minItems": 1,
+          "maxItems": 100000
+        }
+      },
+      "required": [
+        "id",
+        "originReplica",
+        "writerEpoch",
+        "sequence",
+        "kind",
+        "causalContext",
+        "members"
+      ],
+      "additionalProperties": false
+    },
+    "member": {
+      "type": "object",
+      "properties": {
+        "entityType": {
+          "enum": [
+            "session",
+            "feeding",
+            "pump",
+            "formula",
+            "bag",
+            "movement",
+            "withdrawal",
+            "tombstone",
+            "journey"
+          ]
+        },
+        "entityId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "schema": {
+          "type": "integer",
+          "const": 1
+        },
+        "operation": {
+          "enum": [
+            "put",
+            "delete"
+          ]
+        },
+        "baseHeads": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "uniqueItems": true,
+          "maxItems": 128
+        },
+        "value": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "entityType",
+        "entityId",
+        "schema",
+        "operation",
+        "baseHeads",
+        "value"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "operation": {
+                "const": "delete"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "type": "null"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "value": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "outcome": {
+      "type": "object",
+      "properties": {
+        "groupId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "status": {
+          "enum": [
+            "applied",
+            "already-processed",
+            "durable-pending-dependency",
+            "durable-pending-conflict",
+            "rejected-unsupported",
+            "rejected-invalid",
+            "retryable"
+          ]
+        }
+      },
+      "required": [
+        "groupId",
+        "digest",
+        "status"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "changes"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "groups": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/group"
+                },
+                "minItems": 1,
+                "maxItems": 64
+              }
+            },
+            "required": [
+              "groups"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "receipt"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "outcomes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/outcome"
+                },
+                "minItems": 1,
+                "maxItems": 256
+              }
+            },
+            "required": [
+              "outcomes"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    }
+  ]
+}

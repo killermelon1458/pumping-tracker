@@ -110,3 +110,7 @@ Stable preparation uses version1.5.5/code24 and `pumpingReleaseChannel=stable`, 
 ### 1.5.6 workflow units
 
 The three independent input preferences and native preference compatibility are documented in [INPUT_UNITS.md](docs/INPUT_UNITS.md). Use `./gradlew :app:assembleDebug` to stage `dev-builds/1.5.6-dev/Pumping-1.5.6-dev.apk`. Preserve all prior artifacts. Room8/nativev6 remain unchanged.
+
+### Synchronization planning
+
+[docs/SYNCHRONIZATION_PLAN.md](docs/SYNCHRONIZATION_PLAN.md) is the authoritative synchronization architecture, requirements and staged validation plan. [Stage A](docs/sync/STAGE_A_AUDIT.md) audits 1.5.6-dev and the read-only ARQS contract/client. Protocol/security proposals and inventory/numbering/restore decisions require owner review before invasive implementation. This documentation checkpoint creates no APK or version allocation. Reminder and navigation refactors remain deferred; reminder synchronization is a future extension.

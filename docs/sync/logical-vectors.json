@@ -1,0 +1,148 @@
+{
+  "status": "Stage A logical examples only; no production crypto or engine",
+  "version": 1,
+  "opaque_ids": [
+    "legacy:bag:original-source-id",
+    "original-pump-id",
+    "00000000-0000-4000-8000-000000000001"
+  ],
+  "feeding_quantities": [
+    {
+      "case": "nursing amount unknown",
+      "bottleTotal": "0",
+      "breastfeeding": true,
+      "breastfeedingVolume": null,
+      "knownIntake": null
+    },
+    {
+      "case": "nursing explicitly measured zero",
+      "bottleTotal": "0",
+      "breastfeeding": true,
+      "breastfeedingVolume": "0",
+      "knownIntake": "0"
+    },
+    {
+      "case": "mixed bottle plus unknown nursing",
+      "bottleTotal": "90000",
+      "breastMilk": "30000",
+      "formula": "60000",
+      "breastfeeding": true,
+      "breastfeedingVolume": null,
+      "knownIntake": "90000",
+      "additionalIntakeUnknown": true
+    }
+  ],
+  "progress": {
+    "received": [
+      "101",
+      "103"
+    ],
+    "startingContiguous": "100",
+    "expectedContiguous": "101",
+    "expectedMissing": [
+      "102"
+    ]
+  },
+  "duplicate": {
+    "operationId": "00000000-0000-4000-8000-000000000002",
+    "sameDigestOutcome": "recorded receipt; no second write",
+    "differentDigestOutcome": "integrity error"
+  },
+  "inventory": {
+    "initialMicroliters": "177441",
+    "withdrawalAMicroliters": "118294",
+    "withdrawalBMicroliters": "118294",
+    "eachLocalBalance": "59147",
+    "combinedProposedBalance": "-59147",
+    "expected": "unresolved hold; both feeding intakes retained"
+  },
+  "bag_number_collision": {
+    "a": {
+      "id": "synthetic-bag-a",
+      "number": "1"
+    },
+    "b": {
+      "id": "synthetic-bag-b",
+      "number": "1"
+    },
+    "expected": "distinct identities; current schema rejects duplicate number; owner policy required"
+  },
+  "messages": [
+    {
+      "protocol": "pumping-sync",
+      "version": 1,
+      "messageId": "00000000-0000-4000-8000-000000000010",
+      "datasetId": "synthetic-dataset",
+      "senderReplica": "synthetic-a",
+      "recipientReplica": "synthetic-b",
+      "scopeId": "all-tracking-v1",
+      "scopeEpoch": "1",
+      "type": "changes",
+      "body": {
+        "groups": [
+          {
+            "id": "00000000-0000-4000-8000-000000000011",
+            "originReplica": "synthetic-a",
+            "writerEpoch": "synthetic-epoch-a",
+            "sequence": "101",
+            "kind": "mutation",
+            "causalContext": [
+              {
+                "originReplica": "synthetic-a",
+                "writerEpoch": "synthetic-epoch-a",
+                "through": "100"
+              }
+            ],
+            "members": [
+              {
+                "entityType": "feeding",
+                "entityId": "synthetic-nursing-feed",
+                "schema": 1,
+                "operation": "put",
+                "baseHeads": [],
+                "value": {
+                  "id": "synthetic-nursing-feed",
+                  "start": "1690000000000",
+                  "end": null,
+                  "total": "0",
+                  "source": "UNKNOWN",
+                  "breastMilk": null,
+                  "formula": null,
+                  "formulaProfileId": null,
+                  "formulaName": "",
+                  "notes": "",
+                  "created": "1690000000000",
+                  "updated": "1690000000000",
+                  "revision": "1",
+                  "breastfeeding": true,
+                  "breastfeedingVolume": null
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "protocol": "pumping-sync",
+      "version": 1,
+      "messageId": "00000000-0000-4000-8000-000000000012",
+      "datasetId": "synthetic-dataset",
+      "senderReplica": "synthetic-b",
+      "recipientReplica": "synthetic-a",
+      "scopeId": "all-tracking-v1",
+      "scopeEpoch": "1",
+      "type": "receipt",
+      "body": {
+        "outcomes": [
+          {
+            "groupId": "00000000-0000-4000-8000-000000000011",
+            "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+            "status": "applied"
+          }
+        ]
+      }
+    }
+  ],
+  "receipt_digest_note": "All-zero digest is a logical placeholder, not a cryptographic KAT."
+}
