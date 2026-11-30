@@ -10,6 +10,8 @@
 
 **Stage A review package:** [Source-backed audit, threat model, decisions and ordering](sync/STAGE_A_AUDIT.md), [draft protocol](sync/PROTOCOL_V1_DRAFT.md) and synthetic fixtures. Stage A is approved subject to the binding decisions below. Stage B data and engine verification is complete and owner-accepted. Stage C integration and production qualification retain separate gates. This plan remains authoritative.
 
+**Approved 1.6 observability and connectivity amendment:** [Owner requirements and acceptance evidence](sync/SYNC_OBSERVABILITY_AND_CONNECTIVITY_PLAN.md). This addendum sets product and privacy gates for diagnostics, engineering analytics, optional Google Nearby Connections and automatic/background connectivity. The stage mapping below is dependency-driven. The accepted Stage B baseline and independent E2EE contract continue to govern their respective boundaries.
+
 ## 1. Objective and scope
 
 Enable caregivers to maintain a common, accurate tracking history on multiple Android devices without requiring an account, internet access, or project-operated infrastructure. The immediate household use case is two caregivers independently logging feedings and seeing each other's records. Pumping, Stash, and related data must also be designed for synchronization, not treated as unrelated future systems.
@@ -185,7 +187,7 @@ Normal native/iOS backups remain usable offline. Audit native backup schema evol
 
 ### Nearby — mandatory infrastructure-free mode
 
-Evaluate native Wi-Fi Direct, Bluetooth (including BLE if appropriate), and Wi-Fi Aware; select the smallest reliable implementation based on physical-device testing. The requirement is a working direct path, not implementing every radio API. Wi-Fi Direct can discover nearby services without an existing network; Wi-Fi Aware support is device-dependent. Google Nearby Connections is an optional candidate only after reviewing Google Play Services dependency, analytics and the owner's infrastructure/privacy constraints; do not silently make it compulsory. No internet, server, router or cloud registration may be required for the accepted baseline. Do not rely on Bluetooth MAC addresses as identity. Handle permissions, disabled radios, discovery timeouts and connection cleanup without disrupting ordinary logging.
+Evaluate native Wi-Fi Direct, Bluetooth (including BLE if appropriate), and Wi-Fi Aware; select the smallest reliable implementation based on physical-device testing. The requirement is a working direct path, not implementing every radio API. Wi-Fi Direct can discover nearby services without an existing network; Wi-Fi Aware support is device-dependent. Google Nearby Connections is an optional alternative planned for the initial synchronization cycle. Native infrastructure-free operation remains mandatory and independent of Play Services. No internet, server, router or cloud registration may be required for the accepted baseline. Do not rely on Bluetooth MAC addresses as identity. Handle permissions, disabled radios, discovery timeouts and connection cleanup without disrupting ordinary logging.
 
 ### IP network — LAN, Tailscale and routed networks
 
@@ -210,7 +212,7 @@ Proposed primary screen:
 - Overall status: not linked, up to date, syncing, waiting for device, queued, permission needed, conflict requires attention, or paused. Report peer-specific state if it differs. "Up to date" means known changes are reconciled as of a successful exchange, not a guarantee that a currently offline peer has no new data.
 - Last successful synchronization time and last used connection method; show pending/conflict counts where useful. Sync now action and clear feedback.
 - Linked devices: friendly labels, sharing scope, connection/last-seen state, management, and unlink confirmation.
-- Connection methods: independent Nearby, Local network and Remote synchronization switches. Advanced network address and custom ARQS configuration hidden from ordinary workflows. Explain permissions only when needed.
+- Connection methods: independent native Nearby, Local network, Remote synchronization and optional Google Nearby Connections switches. Advanced network address and custom ARQS configuration hidden from ordinary workflows. Explain permissions only when needed.
 - Link device: choose method; Show/Scan QR for Nearby/IP or Generate/Enter link code for ARQS, then authenticate, confirm intended device and sharing scope, and perform initial synchronization. Already linked devices can enable additional methods without repeating full pairing; transport-specific setup may still be needed.
 
 Use the existing Pumping Tracker Material/Compose styling and accessibility patterns. Conflicts should be actionable and understandable, especially inventory conflicts. Never expose raw keys, operation IDs or protocol errors in normal screens. Provide privacy-safe troubleshooting details with explicit redaction. A disabled or unavailable method must not prevent another authorized method from working. Do not conflate transport link success with completed data synchronization.
@@ -260,6 +262,20 @@ ARQS enrolls routes for previously physically paired peers. Reuse the same secur
 **Work:** Complete supported scope UI, conflict resolution, backup/rejoin/unlink workflows and privacy-safe diagnostics. Resolve observed Android lifecycle/battery limitations or document them accurately. Run full regression, stress, migration, accessibility and physical tests. Review threat model and protocol fixtures against implementation. Keep release preparation separate from development acceptance.
 
 **Exit gate:** All mandatory transports and selected supported tracking domains pass end-to-end validation; real two-caregiver usage is accepted by owner; no material unexplained divergence or data-loss risk; limitations and recovery instructions documented. Produce an accepted dev APK, local commit, build report and user checklist. Publication remains separately authorized.
+
+### Observability, optional Google Nearby and automatic connectivity
+
+The [approved addendum](sync/SYNC_OBSERVABILITY_AND_CONNECTIVITY_PLAN.md) defines the detailed requirements. The following are implementation opportunities and acceptance gates.
+
+| Work | Dependency and acceptance boundary |
+|---|---|
+| Permanent application diagnostics | Can start independently during C/D. Establish typed, allowlisted events and bounded app-private storage first. Provide default-off verbose mode, bounded critical errors, and explicit export and clear in Profile. Connect migration, import, reminder, sync and worker events as their paths become available. Verify privacy, restart, storage-pressure behavior and manual export before sustained household testing. The Transport Lab remains debug-only. |
+| Temporary connection analytics | Instrument actual C/D/E attempts, coordinator selection, durable security acceptance and business outcomes as those paths become available. Keep local collection, controls and exports separate from debug mode. Use an explicit engineering build configuration that also covers signed release-mode household builds. Verify disable, reset, bounded retention, truthful denominators, and suppression on transition to ordinary distribution. Diagnostics and analytics both gate the first signed synchronization-capable engineering beta intended for sustained household testing. |
+| Optional Google Nearby Connections | Plan early in the initial cycle alongside D or E when feasible. Keep an isolated, replaceable adapter and dependency boundary for a future Google-free distribution. Ship one normal APK per version during initial development and beta testing. From first inclusion, normal app use must default off and require a separate informed confirmation. Before consent the adapter stays inert, including availability probes. On disable, cancel work and fence late callbacks. Qualify disabled-state privacy through dependency/manifest review, lifecycle and call-count tests, and controlled physical network observation with evidence limits disclosed. If evidence is insufficient, keep it experimental or excluded from qualified normal builds and bring the evidence to the owner. Secure native/ARQS integration can proceed independently. |
+| Automatic sync and background feasibility | Add coalesced, bounded triggers after durable local commits, on launch/resume, and on eligible connectivity changes once secure coordinator paths exist in C/D/E. Use platform-supported background retries and measure scheduling delay, time to durable reconciliation, and relay load. Investigate native wake hints independently when practical. Advanced infrastructure-free background wake-up is a feasibility question rather than a first-beta gate. A wake hint never grants trust. |
+| F qualification and distribution | Keep the signed household trial gate separate from broad public distribution. Verify real two-phone outcomes, no silent data loss and informed consent. Disable or exclude experimental analytics for broad distribution, including after upgrades from engineering builds. Publication and any additional distribution artifact still require approval. |
+
+Diagnostics and analytics remain device-local and excluded from synchronization and ordinary backups. Exports require deliberate user action. No automatic uploads, compulsory Google services, replacement cryptography, or new hosted infrastructure. Foreground and background performance claims require measurements.
 
 ### Follow-on — Reminder refactor and navigation
 
@@ -337,3 +353,5 @@ Detailed persistence and validation requirements: [Stage B implementation contra
 The owner authorized local and optional hardened ARQS transport work in parallel with the independent E2EE project. Only synthetic payloads may be used before integration. See [transport verification and physical test procedure](sync/TRANSPORT_VERIFICATION.md). The Stage C/D/E exit gates remain in force, including authenticated checkpoint coordination and physical infrastructure-free tests. There is no production synchronization entry point in this checkpoint.
 
 The debug-only Transport Lab is the consolidated device qualification fixture. It exercises fixed synthetic probes and foreground teardown. Real-device results are still required before closing the transport gates. See [the physical test procedure](sync/TRANSPORT_VERIFICATION.md#transport-lab-apk).
+
+The verified 1.6.2-dev physical retest on the Samsung pair remains outstanding. These planning gates do not reopen Stage B, interrupt the retest, or pause independent E2EE qualification.
