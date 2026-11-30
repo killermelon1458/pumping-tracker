@@ -331,3 +331,7 @@ These decisions supersede conflicting proposals in the Stage A audit/draft.
 **Current implementation authority:** Preserve the accepted Stage B artifact. Stage C may integrate a pinned, versioned experimental artifact from the independent E2EE project for development testing. Production security acceptance remains mandatory. Verify authenticated checkpoint coordination in integration and keep cryptographic replay retention separate from application journal retention. Commit completed checkpoints locally. Build only meaningful milestones. Pushes, tags, publication and uploads require explicit approval. Reminder and navigation redesign remain deferred.
 
 Detailed persistence and validation requirements: [Stage B implementation contract](sync/STAGE_B_REQUIREMENTS.md).
+
+### Independent transport implementation
+
+The owner authorized local and optional hardened ARQS transport work in parallel with the independent E2EE project. Only synthetic payloads may be used before integration. See [transport verification and physical test procedure](sync/TRANSPORT_VERIFICATION.md). The Stage C/D/E exit gates remain in force, including authenticated checkpoint coordination and physical infrastructure-free tests. There is no production synchronization entry point in this checkpoint.

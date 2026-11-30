@@ -1,0 +1,227 @@
+package app.pumping.sync.transport
+
+import java.io.Closeable
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.EOFException
+import java.io.IOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit.MILLISECONDS
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.concurrent.thread
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+internal enum class RouteKind { IP, WIFI_DIRECT, ARQS }
+internal enum class TransportFailure { UNAVAILABLE, PERMISSION, BUSY, TIMEOUT, DISCONNECTED, INVALID_FRAME }
+
+internal class TransportException(val reason: TransportFailure, cause: Throwable? = null) :
+    IOException(reason.name, cause)
+
+internal interface OpaqueRoute {
+    val kind: RouteKind
+    suspend fun exchange(message: ByteArray): ByteArray
+}
+
+/** Local TCP framing. The body belongs to the caller and carries no transport identity or approval. */
+internal object OpaqueFrame {
+    const val MAX_BYTES = 1_048_576 + 1_024
+    private const val MAGIC = 0x50544B01 // PTK, transport framing version 1
+
+    fun write(output: DataOutputStream, bytes: ByteArray) {
+        validateLength(bytes.size)
+        output.writeInt(MAGIC)
+        output.writeInt(bytes.size)
+        output.write(bytes)
+        output.flush()
+    }
+
+    fun read(input: DataInputStream): ByteArray {
+        if (input.readInt() != MAGIC) throw TransportException(TransportFailure.INVALID_FRAME)
+        val size = input.readInt()
+        validateLength(size)
+        return ByteArray(size).also(input::readFully)
+    }
+
+    fun validateLength(size: Int) {
+        if (size !in 1..MAX_BYTES) throw TransportException(TransportFailure.INVALID_FRAME)
+    }
+}
+
+internal class OpaqueSocketTransport(private val deadlineMillis: Int = 5_000) : Closeable {
+    init { require(deadlineMillis > 0) }
+    private val sockets = mutableSetOf<Socket>()
+    private val listeners = mutableSetOf<ServerSocket>()
+    private val deadlines = ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
+    private val transfers = ThreadPoolExecutor(4, 4, 0, MILLISECONDS, ArrayBlockingQueue(4))
+    private var closed = false
+
+    fun route(kind: RouteKind, host: String, port: Int): OpaqueRoute {
+        require(kind != RouteKind.ARQS && host.isNotBlank() && port in 1..65535)
+        return object : OpaqueRoute {
+            override val kind = kind
+            override suspend fun exchange(message: ByteArray) =
+                this@OpaqueSocketTransport.exchange(host, port, message)
+        }
+    }
+
+    private suspend fun exchange(host: String, port: Int, message: ByteArray): ByteArray {
+        OpaqueFrame.validateLength(message.size)
+        return suspendCancellableCoroutine { continuation ->
+            val socket = Socket()
+            try {
+                track(socket)
+                continuation.invokeOnCancellation { closeSocket(socket) }
+                val finished = AtomicBoolean()
+                val deadline = deadlines.schedule({
+                    if (finished.compareAndSet(false, true)) {
+                        closeSocket(socket)
+                        continuation.resumeWithException(TransportException(TransportFailure.TIMEOUT))
+                    }
+                }, deadlineMillis.toLong(), MILLISECONDS)
+                val execute = Runnable {
+                    try {
+                        if (!continuation.isActive) return@Runnable
+                        socket.connect(InetSocketAddress(host, port), deadlineMillis)
+                        OpaqueFrame.write(DataOutputStream(socket.getOutputStream()), message)
+                        val response = OpaqueFrame.read(DataInputStream(socket.getInputStream()))
+                        if (finished.compareAndSet(false, true)) continuation.resume(response)
+                    } catch (failure: Exception) {
+                        if (finished.compareAndSet(false, true)) continuation.resumeWithException(classify(failure))
+                    } finally {
+                        deadline.cancel(false)
+                        closeSocket(socket)
+                    }
+                }
+                try {
+                    transfers.execute(execute)
+                } catch (failure: RejectedExecutionException) {
+                    deadline.cancel(false)
+                    if (finished.compareAndSet(false, true)) continuation.resumeWithException(classify(failure))
+                    closeSocket(socket)
+                }
+            } catch (failure: Exception) {
+                closeSocket(socket)
+                continuation.resumeWithException(classify(failure))
+            }
+        }
+    }
+
+    /** The caller must keep the callback bounded. Each connection exchanges exactly one frame per side. */
+    fun listen(address: InetAddress?, port: Int, reply: (ByteArray) -> ByteArray): Listener {
+        val server = ServerSocket()
+        try {
+            server.bind(InetSocketAddress(address, port), 4)
+            synchronized(this) {
+                if (closed || listeners.size >= 2) throw TransportException(TransportFailure.UNAVAILABLE)
+                listeners.add(server)
+            }
+        } catch (failure: Exception) {
+            server.close()
+            throw classify(failure)
+        }
+        val listener = Listener(server)
+        thread(name = "pumping-transport-accept", isDaemon = true) {
+            try {
+                while (!server.isClosed) accept(server.accept(), listener, reply)
+            } catch (_: IOException) {
+                // Closing the listener unblocks accept.
+            } finally {
+                listener.close()
+            }
+        }
+        return listener
+    }
+
+    private fun accept(socket: Socket, listener: Listener, reply: (ByteArray) -> ByteArray) {
+        try {
+            track(socket)
+            listener.track(socket)
+            val deadline = deadlines.schedule({ closeSocket(socket) }, deadlineMillis.toLong(), MILLISECONDS)
+            try {
+                transfers.execute {
+                    try {
+                        val request = OpaqueFrame.read(DataInputStream(socket.getInputStream()))
+                        OpaqueFrame.write(DataOutputStream(socket.getOutputStream()), reply(request))
+                    } catch (_: Exception) {
+                        // No response for invalid, timed out, or rejected requests.
+                    } finally {
+                        deadline.cancel(false)
+                        listener.release(socket)
+                    }
+                }
+            } catch (failure: RejectedExecutionException) {
+                deadline.cancel(false)
+                throw failure
+            }
+        } catch (_: Exception) {
+            listener.release(socket)
+        }
+    }
+
+    @Synchronized
+    private fun track(socket: Socket) {
+        if (closed) throw TransportException(TransportFailure.UNAVAILABLE)
+        if (sockets.size >= 8) throw TransportException(TransportFailure.BUSY)
+        sockets.add(socket)
+    }
+
+    private fun closeSocket(socket: Socket) {
+        runCatching { socket.close() }
+        synchronized(this) { sockets.remove(socket) }
+    }
+
+    override fun close() {
+        val active = synchronized(this) {
+            closed = true
+            listeners.toList() to sockets.toList()
+        }
+        active.first.forEach { runCatching { it.close() } }
+        active.second.forEach(::closeSocket)
+        // Let pending exchanges report failure after their sockets close.
+        transfers.shutdown()
+        deadlines.shutdown()
+    }
+
+    internal inner class Listener(private val server: ServerSocket) : Closeable {
+        private val accepted = mutableSetOf<Socket>()
+        val port: Int get() = server.localPort
+
+        @Synchronized
+        fun track(socket: Socket) {
+            if (server.isClosed) throw TransportException(TransportFailure.UNAVAILABLE)
+            accepted.add(socket)
+        }
+
+        fun release(socket: Socket) {
+            synchronized(this) { accepted.remove(socket) }
+            closeSocket(socket)
+        }
+
+        override fun close() {
+            runCatching { server.close() }
+            synchronized(this) { accepted.toList() }.forEach(::release)
+            synchronized(this@OpaqueSocketTransport) { listeners.remove(server) }
+        }
+    }
+
+    private fun classify(failure: Exception): Exception = when (failure) {
+        is TransportException -> failure
+        is SecurityException -> TransportException(TransportFailure.PERMISSION, failure)
+        is UnknownHostException -> TransportException(TransportFailure.UNAVAILABLE, failure)
+        is SocketTimeoutException -> TransportException(TransportFailure.TIMEOUT, failure)
+        is RejectedExecutionException -> TransportException(TransportFailure.BUSY, failure)
+        is EOFException, is IOException -> TransportException(TransportFailure.DISCONNECTED, failure)
+        else -> failure
+    }
+}

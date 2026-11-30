@@ -1,5 +1,6 @@
 import com.android.build.api.artifact.SingleArtifact
 import java.security.KeyStore
+import java.security.MessageDigest
 import java.security.PrivateKey
 import java.security.cert.X509Certificate
 
@@ -52,6 +53,23 @@ val validateReleaseCredentials = tasks.register("validateReleaseCredentials") {
     }
 }
 
+val arqsRepository = providers.gradleProperty("pumpingArqsRepository").orNull
+if (arqsRepository != null) {
+    val artifact = file(arqsRepository).resolve("us/voidpoint/arqs/arqs-kotlin/0.1.1")
+    val expected = mapOf(
+        "jar" to "ecdc8244542e8f57d36e408fe38718f7632a8173b0e08041614dc8fb1a5928a0",
+        "pom" to "f95d2b7f137e680338e3b9fd1a0cf1bcb2a15a309d67114cd9816811e04df6f0",
+        "module" to "5d4419a25fc3c50cef26b13bc505377059a7194aa4a753a08606889fc952754a",
+    )
+    for ((extension, digest) in expected) {
+        val input = artifact.resolve("arqs-kotlin-0.1.1.$extension")
+        require(input.isFile && MessageDigest.getInstance("SHA-256").digest(input.readBytes())
+            .joinToString("") { "%02x".format(it) } == digest) {
+            "The optional ARQS repository does not contain the pinned hardened 0.1.1 artifact."
+        }
+    }
+}
+
 android {
     namespace = "app.pumping"
     compileSdk = 37
@@ -94,6 +112,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     testOptions { unitTests.isIncludeAndroidResources = true }
+    if (arqsRepository != null) {
+        sourceSets.getByName("debug").kotlin.directories += "src/arqsTransport/java"
+        sourceSets.getByName("testDebug").kotlin.directories += "src/arqsTransportTest/java"
+    }
 }
 
 // AGP enables host tests for debug by default; exercise the same suite against release code too.
@@ -126,6 +148,11 @@ dependencies {
     androidTestImplementation(platform("androidx.compose:compose-bom:2025.08.01"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+    if (arqsRepository != null) {
+        debugImplementation("us.voidpoint.arqs:arqs-kotlin:0.1.1")
+        add("testDebugImplementation", "com.squareup.okhttp3:mockwebserver:4.12.0")
+        add("testDebugImplementation", "com.squareup.okhttp3:okhttp-tls:4.12.0")
+    }
 }
 
 // Keep unsigned compilation/lint/unit tests available, but gate every release packaging path.

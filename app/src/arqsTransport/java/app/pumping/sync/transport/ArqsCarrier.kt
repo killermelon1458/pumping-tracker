@@ -1,0 +1,82 @@
+package app.pumping.sync.transport
+
+import java.io.Closeable
+import java.util.Base64
+import java.util.UUID
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import us.voidpoint.arqs.ARQSClient
+import us.voidpoint.arqs.AckStatus
+import us.voidpoint.arqs.Delivery
+import us.voidpoint.arqs.TransportPolicy
+
+/** Optional, debug-only asynchronous carrier. Calling send does not establish delivery or trust. */
+internal class ArqsCarrier(
+    httpsEndpoint: String,
+    apiKey: String,
+    private val packetBodyBudget: Int = DEFAULT_BYTES,
+) : Closeable {
+    init {
+        require(httpsEndpoint.startsWith("https://", ignoreCase = true))
+        require(apiKey.isNotBlank() && packetBodyBudget in 1..DEFAULT_BYTES)
+    }
+
+    private val client = ARQSClient(httpsEndpoint, apiKey, timeout = 10.0,
+        transportPolicy = TransportPolicy.REQUIRE_HTTPS, allowLocalHttpAuth = false).apply {
+        maxResponseBytes = RESPONSE_BYTES
+        maxWireResponseBytes = RESPONSE_BYTES
+    }
+
+    suspend fun send(from: UUID, to: UUID, attemptId: UUID, wireBytes: ByteArray) =
+        client.sendPacket(from, to, body = encode(wireBytes, packetBodyBudget), headers = headers,
+            packetId = attemptId)
+
+    suspend fun poll(): List<Delivery> = client.pollInbox(wait = 0, limit = 2)
+
+    fun envelope(delivery: Delivery): ByteArray {
+        val packet = delivery.packet
+        if (packet.version != 1 || packet.toEndpointId != delivery.destinationEndpointId ||
+            packet.data.isNotEmpty() || packet.meta.isNotEmpty() ||
+            headers.any { (key, value) -> packet.headers[key] != value }) {
+            throw TransportException(TransportFailure.INVALID_FRAME)
+        }
+        return decode(packet.body, packetBodyBudget)
+    }
+
+    /** The caller may acknowledge only after the normative acceptance or custody condition. */
+    suspend fun acknowledge(deliveryId: UUID, disposition: AckStatus) =
+        client.ackDelivery(deliveryId, disposition)
+
+    override fun close() = client.close()
+
+    companion object {
+        const val DEFAULT_BYTES = 180 * 1024
+        private const val RESPONSE_BYTES = 640L * 1024
+        val headers = JsonObject(mapOf(
+            "arqs_envelope" to JsonPrimitive("v1"),
+            "arqs_type" to JsonPrimitive("encrypted.v1"),
+            "content_type" to JsonPrimitive("application/octet-stream"),
+            "content_transfer_encoding" to JsonPrimitive("base64"),
+            "content_encoding" to JsonPrimitive("identity"),
+            "encryption" to JsonPrimitive("hpke-ed25519.v1"),
+        ))
+
+        fun encode(bytes: ByteArray, budget: Int): String {
+            if (bytes.size !in 1..budget) throw TransportException(TransportFailure.INVALID_FRAME)
+            return Base64.getEncoder().encodeToString(bytes)
+        }
+
+        fun decode(body: String?, budget: Int): ByteArray {
+            if (body.isNullOrEmpty() || body.length > 4 * ((budget + 2) / 3)) {
+                throw TransportException(TransportFailure.INVALID_FRAME)
+            }
+            val decoded = try {
+                Base64.getDecoder().decode(body)
+            } catch (failure: IllegalArgumentException) {
+                throw TransportException(TransportFailure.INVALID_FRAME, failure)
+            }
+            if (encode(decoded, budget) != body) throw TransportException(TransportFailure.INVALID_FRAME)
+            return decoded
+        }
+    }
+}

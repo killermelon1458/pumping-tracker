@@ -1,0 +1,51 @@
+# Independent Stage C/D transport checkpoint
+
+The Stage B engine stays separate from this transport work. Socket, discovery and carrier code has no repository, backup, credential persistence or tracking-record entry point. Android discovery, optional relay code and network permissions are on development source sets. The instrumentation runner exercises four fixed synthetic bytes with no application identity or pairing.
+
+## Local transport
+
+The TCP adapter exchanges a bounded request and reply. Each frame starts with the big-endian 32-bit transport marker `0x50544B01`, followed by a 32-bit byte length and exactly that many opaque bytes. It rejects empty or oversized frames before allocation. The maximum is 1 MiB plus 1,024 bytes, matching the default Revision 2 envelope budget. One request and reply per connection keeps cancellation and timeouts independent of message framing. Sockets use ordinary system routing, with IPv4, IPv6 or hostname inputs. On a multi-address NSD result the caller can try the returned addresses. An IP address, hostname, advertised service name or Wi-Fi Direct MAC establishes no identity or authorization.
+
+IP uses DNS-SD service discovery and route hints or a manual port and hostname/address. Direct mode uses native Wi-Fi P2P peer discovery and group negotiation, then binds the same TCP listener to the group-owner interface. The sender uses the owner address returned by Android. Android callbacks and radio work are scoped to a foreground experiment. The fixture holds no long-running service and schedules no background work. Wi-Fi Direct requires Wi-Fi and the relevant runtime permission. Android 12 and earlier may require Location enabled for discovery. Android 17 target-network permission changes remain an integration gate for a future target SDK increase. See the Android [Wi-Fi P2P and permissions guide](https://developer.android.com/develop/connectivity/wifi/wifi-direct) and [NSD reference](https://developer.android.com/reference/android/net/nsd/NsdManager).
+
+An exchange has an overall deadline that covers queueing, connection and both read and write. Socket closure unblocks cancellation and listener shutdown. Counts of listeners, sockets, workers and the work queue are bounded. DNS work is isolated to bounded workers, since Android or JVM name resolution can outlive a cancelled call. The route selector tries enabled, available IP and Wi-Fi Direct routes in that order, with a finite retry count and delay. The caller can cancel an active exchange when disabling a route. A failed attempt sends the same opaque bytes on the next eligible route. A reply is transport data only. Durable outbox scheduling and the criteria for authenticated acknowledgements remain integration work.
+
+## Optional ARQS transport
+
+Configure `-PpumpingArqsRepository=/path/to/local/maven/repository` to include the independently built hardened Kotlin artifact `us.voidpoint.arqs:arqs-kotlin:0.1.1` from upstream commit `4128f68`. The build checks immutable JAR, POM and module hashes and limits the repository to that coordinate. The default build has no ARQS dependency. The client requires authenticated HTTPS, bounds both wire and decoded HTTP responses, uses the Revision 2 carrier headers and canonical padded Base64 with a conservative 180 KiB envelope budget. There is explicit send, poll and ACK. Server queue acceptance does not satisfy a request/reply exchange or represent a durable application receipt. Relay retries and acknowledgement policy belong to the authenticated coordinator. The ARQS checkout is read-only.
+
+## Two-device synthetic verification
+
+Use two disposable development devices with ADB enabled and no personal development data. Build only the internal debug and instrumentation packages. The normal versioned Stage B artifact remains immutable.
+
+```sh
+./gradlew :app:packageDebug :app:packageDebugAndroidTest
+adb -s DEVICE install -r app/build/outputs/apk/debug/app-debug.apk
+adb -s DEVICE install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+```
+
+Repeat installation on both devices. Invoke the fixture in separate terminals using the corresponding serial and arguments.
+
+```sh
+adb -s DEVICE shell am instrument -w \
+  -e class app.pumping.TransportPlatformTest \
+  -e transport-mode MODE \
+  dev.killermelon1458.pumping.debug.test/app.pumping.SyntheticTestRunner
+```
+
+- Start `ip-server` on one device and `nsd-client` on the other on the same LAN. Repeat with `ip-client` and `-e transport-host HOST`. Try an IPv4 address, IPv6 address, routed address and a Tailscale IP or MagicDNS name as available. Both modes use port 38491 or the same explicitly supplied `-e transport-port PORT`.
+- For router-free testing, disconnect both devices from infrastructure while leaving their Wi-Fi radios on. Grant the test app Nearby Wi-Fi Devices on API 33+ or precise location on API 26–32 (and enable Location if required by the platform). Start `direct-server` on one phone, then `direct-client` with `-e transport-peer-name 'VISIBLE DEVICE NAME'` on the other. Accept Android's connection prompt if shown. Record results on both phones and confirm group and listener cleanup after cancellation.
+- Repeat relevant interruption, screen lock, radio loss, permission denial and fallback cases. Report platform limits and distinguish them from application errors. Repeat cross-route interruption with authenticated envelopes once the independent library is integrated.
+
+These experiments must never send tracking records. Real-device LAN/IPv6/Tailscale and router-free Wi-Fi Direct remain separate from loopback evidence. The production trust, replay, storage and transport acceptance gates are in [the Revision 2 consumer contract](STAGE_C_E2EE_INTEGRATION.md).
+
+## Verified evidence
+
+| Configuration | Result |
+|---|---|
+| Default build | 553 debug and 553 release unit tests passed. Debug/release lint passed with 22/12 warnings and no errors. The release merged manifest excludes the experimental network permissions. |
+| Opt-in hardened ARQS | Five socket and failover cases plus two ARQS cases passed. The local HTTPS fixture verified the carrier request, polling and explicit acknowledgement. Debug lint passed with 22 warnings and no errors. |
+| Android API 36.1 | Socket loopback and NSD registration passed in both build configurations. An independent host fixture also passed a routed IPv4 exchange from the emulator via its host gateway. |
+| Tooling | 25 tests passed. |
+
+The socket suite exercises IPv4 and IPv6 loopback, malformed/truncated frames, timeout and cancellation, and loss of a reply followed by retransmission of unchanged bytes on a second socket route. The second route in that test models selection, not an Android radio transition. No peer-to-peer discovery or connection over physical Wi-Fi Direct, real LAN/IPv6, Tailscale, locked Android or Doze has been verified. The static two-device fixture above isolates those remaining experiments from actual pumping data.
