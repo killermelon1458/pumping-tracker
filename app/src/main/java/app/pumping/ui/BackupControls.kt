@@ -37,6 +37,7 @@ fun BackupControls(vm: PumpViewModel) {
     var preview by remember { mutableStateOf<LegacyPreview?>(null) }
     var nativeCounts by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var sharedPreview by remember { mutableStateOf<SharedImportPreview?>(null) }
+    var reviewDeleted by remember { mutableStateOf(false) }
     var approveShared by remember { mutableStateOf(false) }
     var mode by remember { mutableStateOf("Merge") }
     var applySettings by remember { mutableStateOf(false) }
@@ -119,6 +120,7 @@ fun BackupControls(vm: PumpViewModel) {
                             withContext(Dispatchers.IO) { BackupFiles.read(resolver, uri) }
                         sharedPreview = null
                         approveShared = false
+                        reviewDeleted = false
                         mode = "Merge"
                         applySettings = false
                         zone = ZoneId.systemDefault().id
@@ -339,6 +341,9 @@ fun BackupControls(vm: PumpViewModel) {
                         "${counts.first} sessions · ${counts.second} bags · $nativeFeedingCount feedings. Identical records are skipped. Conflicts reject the complete import."
                     )
                     SharedImportNotice(sharedPreview, approveShared) { approveShared = it }
+                    if ((sharedPreview?.deleted ?: 0) > 0) {
+                        Toggle("Review restoring previously deleted records", reviewDeleted, { reviewDeleted = it })
+                    }
                     if (sharedPreview == null) Choices(listOf("Merge","Replace"),mode) {mode=it}
                     if(mode=="Replace") Text("Replace removes all current records, including ${currentFeedings.size} feedings, formulas and withdrawal audits. Older files may contain no Feeding data. Save a native v7 safety backup before confirming.")
                     Toggle(
@@ -362,12 +367,14 @@ fun BackupControls(vm: PumpViewModel) {
                         vm.launch {
                             try {
                                 withContext(Dispatchers.IO) {
-                                    backup.import(selected, applyLegacySettings = applySettings, sharedConfirmed = sharedPreview?.linked == true && approveShared, reviewStamp = sharedPreview?.reviewStamp)
+                                    backup.import(selected, applyLegacySettings = applySettings, sharedConfirmed = sharedPreview?.linked == true && approveShared, restoreDeleted = reviewDeleted, reviewStamp = sharedPreview?.reviewStamp)
                                 }
                                 vm.app.reminders.restore(vm.app)
                                 text = null
                                 nativeCounts = null
                                 status = "Native backup imported successfully."
+                            } catch (failure: IllegalArgumentException) {
+                                status = failure.message ?: "Native backup import failed."
                             } finally {
                                 busy = false
                             }

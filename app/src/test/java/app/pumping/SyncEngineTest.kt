@@ -2,6 +2,7 @@ package app.pumping
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import app.pumping.data.*
 import app.pumping.sync.*
@@ -25,6 +26,222 @@ class SyncEngineTest {
     private suspend fun pair(a:Repository,b:Repository){val dataset=a.sync.localState().dataset;a.sync.adoptDataset(dataset);b.sync.adoptDataset(dataset)}
     private suspend fun exchange(a:Repository,b:Repository){repeat(2){a.sync.groups().reversed().forEach{b.sync.receive(it)};b.sync.groups().reversed().forEach{a.sync.receive(it)}}}
     private fun session(id:String=newId(),start:Long=1000000)=Session(id,start,start+1200000,1200,100000)
+
+    @Test fun compactedReplicaRecoversDeletionAndInventoryAcrossRestart() = runBlocking {
+        val a = Repository(database())
+        val b = Repository(database())
+        val staleName = "sync-stale-${UUID.randomUUID()}.db"
+        val staleDb = database(staleName)
+        val stale = Repository(staleDb)
+        pair(a, b)
+        stale.sync.adoptDataset(a.sync.localState().dataset)
+        val deleted = session().copy(notes = "Synthetic deleted content")
+        a.saveSession(deleted)
+        a.addBag(Allocation(100000, "Fridge", 4), 1000)
+        val bag = a.dao.allBags().single()
+        a.saveFeeding(Feeding(start = 200000, total = 30000),
+            listOf(FeedingWithdrawalRequest(bagId = bag.id, amount = 40000)))
+        val old = a.sync.groups()
+        stale.sync.receive(old.first())
+        a.deleteSession(deleted.id)
+        exchange(a, b)
+        val candidate = a.sync.checkpointCandidate()
+        assertEquals(candidate, b.sync.checkpointCandidate())
+        assertTrue(runCatching { a.sync.compact("wrong-digest") }.isFailure)
+        assertEquals(candidate, a.sync.compact(candidate.digest))
+        assertEquals(candidate, b.sync.compact(candidate.digest))
+        assertEquals(listOf(candidate), a.sync.groups())
+        assertEquals(candidate, a.sync.retainedCheckpoint())
+        assertFalse(candidate.payload.contains("Synthetic deleted content"))
+        assertTrue(runCatching { a.sync.changesSince(emptyMap(), 4) }.isFailure)
+        staleDb.openHelper.writableDatabase.execSQL("""
+            CREATE TRIGGER reject_checkpoint BEFORE INSERT ON sync_groups
+            WHEN NEW.kind = 'checkpoint' BEGIN SELECT RAISE(ABORT, 'synthetic crash'); END
+        """.trimIndent())
+        assertTrue(runCatching { stale.sync.recoverCheckpoint(candidate) }.isFailure)
+        assertEquals(old.first(), stale.sync.groups().single())
+        assertEquals(deleted, stale.dao.session(deleted.id))
+        staleDb.openHelper.writableDatabase.execSQL("DROP TRIGGER reject_checkpoint")
+        stale.sync.recoverCheckpoint(candidate)
+        staleDb.close()
+        val recovered = Repository(database(staleName))
+        assertNull(recovered.dao.session(deleted.id))
+        assertTrue(recovered.dao.isDeleted("session", deleted.id))
+        assertEquals(60000L, recovered.dao.remaining(bag.id))
+        old.forEach { assertEquals("applied", a.sync.receive(it).outcome) }
+        assertTrue(runCatching { recovered.sync.receive(old.last()) }.isFailure)
+        assertEquals(60000L, recovered.dao.remaining(bag.id))
+        a.useBag(bag.id, 10000, "Feeding", 800000, "")
+        val cursor = recovered.sync.contiguous(recovered.sync.groups())
+        val tail = a.sync.changesSince(cursor, 1).single()
+        repeat(2) { recovered.sync.receive(tail) }
+        assertEquals(50000L, recovered.dao.remaining(bag.id))
+        assertEquals(a.dao.allMovements().toSet(), recovered.dao.allMovements().toSet())
+        assertEquals(a.feeding.allFeedings(), recovered.feeding.allFeedings())
+        assertTrue(recovered.sync.missing().values.all { it.isEmpty() })
+    }
+
+    @Test fun recoveryRetainsUnsentWorkAndRequiresExactCurrentAcknowledgement() = runBlocking {
+        val a = Repository(database())
+        val b = Repository(database())
+        pair(a, b)
+        a.saveSession(session("shared"))
+        val candidate = a.sync.checkpointCandidate()
+        val unsent = session("unsent", 8000000)
+        b.saveSession(unsent)
+        b.sync.receive(a.sync.groups().single())
+        assertTrue(runCatching { b.sync.recoverCheckpoint(candidate) }.isFailure)
+        assertEquals(unsent, b.dao.session(unsent.id))
+        a.saveSession(session("new", 12000000))
+        assertTrue(runCatching { a.sync.compact(candidate.digest) }.isFailure)
+        assertEquals(2, a.dao.allSessions().size)
+    }
+
+    @Test fun recoveryAppliesADurablyBufferedTailWithoutRepeatingInventory() = runBlocking {
+        val a = Repository(database())
+        val b = Repository(database())
+        pair(a, b)
+        a.addBag(Allocation(100000, "Fridge", 4), 1000)
+        val bag = a.dao.allBags().single()
+        val checkpoint = a.sync.checkpointCandidate()
+        a.sync.compact(checkpoint.digest)
+        a.useBag(bag.id, 20000, "Feeding", 300000, "")
+        val withdrawal = a.sync.groups().single { it.kind != "checkpoint" }
+        assertEquals("pending-dependency", b.sync.receive(withdrawal).outcome)
+        assertNull(b.dao.bag(bag.id))
+        b.sync.recoverCheckpoint(checkpoint)
+        assertEquals(80000L, b.dao.remaining(bag.id))
+        assertEquals("applied", b.sync.receive(withdrawal).outcome)
+        assertEquals(2, b.dao.allMovements().size)
+    }
+
+    @Test fun recoveringACoveredWriterCounterNeverReusesItsOldSequence() = runBlocking {
+        val a = Repository(database())
+        val previousInstance = Repository(database())
+        pair(a, previousInstance)
+        val oldIdentity = a.sync.localState()
+        a.saveSession(session())
+        val first = a.sync.groups().single()
+        previousInstance.sync.receive(first)
+        previousInstance.db.syncDao().local(oldIdentity.copy(sequence = first.sequence))
+        a.saveSession(session(start = 9000000))
+        val cut = a.sync.checkpointCandidate()
+        a.sync.compact(cut.digest)
+        previousInstance.sync.recoverCheckpoint(cut)
+        assertEquals(2L, previousInstance.sync.localState().sequence)
+        previousInstance.saveSession(session(start = 18000000))
+        val next = previousInstance.sync.groups().single { it.kind != "checkpoint" }
+        assertEquals(3L, next.sequence)
+        a.sync.receive(next)
+        assertEquals(a.dao.allSessions().toSet(), previousInstance.dao.allSessions().toSet())
+    }
+
+    @Test fun linkedRestoreAfterCompactionRequiresResolution() = runBlocking {
+        val source = Repository(database())
+        val peer = Repository(database())
+        val settings = SettingsStore(context)
+        pair(source, peer)
+        val saved = session()
+        source.saveSession(saved, listOf(Allocation(60000, "Fridge", 4)))
+        val bag = source.dao.allBags().single()
+        source.useBag(bag.id, 10000, "Feeding", saved.end + 1000, "")
+        val oldBackup = Backup(source, settings).export()
+        source.deleteSession(saved.id, deleteLinkedBags = true)
+        exchange(source, peer)
+        val cut = source.sync.checkpointCandidate()
+        source.sync.compact(cut.digest)
+        peer.sync.compact(cut.digest)
+
+        Backup(source, settings).import(oldBackup, sharedConfirmed = true)
+        assertNull(source.dao.session(saved.id))
+        assertTrue(source.db.syncDao().allConflicts().isEmpty())
+        val event = newId()
+        Backup(source, settings).import(oldBackup, sharedConfirmed = true, restoreDeleted = true, importEventId = event)
+        source.sync.changesSince(org.json.JSONObject(cut.context).let { clock ->
+            clock.keys().asSequence().associateWith(clock::getLong)
+        }, 64).forEach { peer.sync.receive(it) }
+        assertNull(peer.dao.session(saved.id))
+        assertNull(peer.dao.bag(bag.id))
+        val conflict = peer.db.syncDao().allConflicts().single { it.kind == "DELETE_EDIT" }
+        peer.sync.selectVersion(conflict.id, "${conflict.id}:accept-backup")
+        source.sync.receive(peer.sync.groups().last { it.kind == "resolution" })
+        assertEquals(saved, source.dao.session(saved.id))
+        assertEquals(saved, peer.dao.session(saved.id))
+        assertFalse(source.dao.isDeleted("session", saved.id))
+        assertEquals(saved.id, peer.dao.bag(bag.id)?.sourceSession)
+        assertEquals(50000L, peer.dao.remaining(bag.id))
+        assertEquals(source.dao.allMovements().toSet(), peer.dao.allMovements().toSet())
+        assertEquals(2, peer.dao.allMovements().size)
+        assertTrue(source.db.syncDao().allConflicts().isEmpty())
+    }
+
+    @Test fun compactedBackupMergeDoesNotOverwriteCurrentVersion() = runBlocking {
+        val a = Repository(database())
+        val b = Repository(database())
+        pair(a, b)
+        val saved = session()
+        a.saveSession(saved)
+        val backup = Backup(a, SettingsStore(context))
+        val old = backup.export()
+        val changed = saved.copy(notes = "Synthetic newer note")
+        a.saveSession(changed)
+        exchange(a, b)
+        val cut = a.sync.checkpointCandidate()
+        a.sync.compact(cut.digest)
+        b.sync.compact(cut.digest)
+        repeat(2) { backup.import(old, sharedConfirmed = true) }
+        assertEquals(changed, a.dao.session(saved.id))
+        val review = a.db.syncDao().allConflicts().single()
+        assertEquals("STRUCTURAL", review.kind)
+        a.sync.selectVersion(review.id, "${review.id}:retain-current")
+        val clock = org.json.JSONObject(cut.context)
+        a.sync.changesSince(clock.keys().asSequence().associateWith(clock::getLong), 64)
+            .forEach { b.sync.receive(it) }
+        assertEquals(changed, b.dao.session(saved.id))
+        assertTrue(b.db.syncDao().allConflicts().isEmpty())
+    }
+
+    @Test fun longPersistedHistorySupportsBoundedBatchesAndCompaction() = runBlocking {
+        val repo = Repository(database())
+        val original = session("long-history-first")
+        repo.saveSession(original)
+        val template = requireNotNull(SyncRows.read(repo.db, "sessions").single().value)
+        val local = repo.sync.localState()
+        val origin = "${local.replica}/${local.epoch}"
+        // Populate a synthetic history in a single disk transaction, then exercise real replay.
+        repo.db.withTransaction {
+            for (sequence in 2L..2500L) {
+                val id = "synthetic-history-$sequence"
+                val clock = stableJson(org.json.JSONObject().put(origin, sequence - 1))
+                val offset = sequence * 7200000L
+                val content = org.json.JSONObject(template).put("id", id)
+                    .put("start", original.start + offset).put("end", original.end + offset)
+                val row = SyncRow("sessions", SyncRows.key("sessions", id), stableJson(content))
+                val payload = stableJson(org.json.JSONArray(listOf(row.json())))
+                repo.db.syncDao().group(SyncGroup(id, local.dataset, origin, sequence, clock, payload, id))
+            }
+            repo.db.syncDao().local(local.copy(sequence = 2500))
+        }
+        repo.sync.audit()
+        assertEquals(2500, repo.dao.allSessions().size)
+        assertTrue(repo.db.syncDao().allConflicts().isEmpty())
+        assertEquals((2401L..2464L).toList(), repo.sync.changesSince(mapOf(origin to 2400L), 64).map { it.sequence })
+        assertTrue(repo.sync.missing().values.all { it.isEmpty() })
+        val candidate = repo.sync.checkpointCandidate()
+        repo.sync.compact(candidate.digest)
+        repo.saveSession(session(start = 7200000L))
+        assertEquals(2501, repo.dao.allSessions().size)
+        assertEquals(2501L, repo.sync.changesSince(mapOf(origin to 2500L), 1).single().sequence)
+    }
+
+    @Test fun sparseHistoryGapsDoNotNeedToExpandEverySequence() = runBlocking {
+        val repo = Repository(database())
+        val local = repo.sync.localState()
+        repo.db.syncDao().group(SyncGroup("synthetic-high", local.dataset, "synthetic-origin",
+            10_000_000_000L, "{}", "[]", "synthetic-digest"))
+        assertEquals(listOf(1L..9_999_999_999L), repo.sync.missingRanges()["synthetic-origin"])
+        assertTrue(runCatching { repo.sync.missing() }.isFailure)
+    }
 
     @Test fun duplicateAndReorderedDeliveryConvergesAcrossPersistedDatabases()=runBlocking {
         val a=Repository(database());val b=Repository(database());pair(a,b)
@@ -128,6 +345,46 @@ class SyncEngineTest {
             assertTrue(runCatching {
                 replica.useBag(bags[1].id, 1, "Feeding", 600000, "")
             }.isFailure)
+        }
+    }
+
+    @Test fun compactedCoupledAllocationsRemainHeldUntilOneCorrectionConverges() = runBlocking {
+        val a = Repository(database())
+        val b = Repository(database())
+        pair(a, b)
+        a.addBag(Allocation(100000, "Fridge", 4), 1000)
+        a.addBag(Allocation(80000, "Freezer", 4), 2000)
+        val (primary, secondary) = a.dao.allBags().sortedBy { it.number }
+        a.saveFeeding(Feeding(start = 200000, total = 90000), listOf(
+            FeedingWithdrawalRequest(bagId = primary.id, amount = 75000),
+            FeedingWithdrawalRequest(bagId = secondary.id, amount = 15000),
+        ))
+        exchange(a, b)
+        val cut = a.sync.checkpointCandidate()
+        a.sync.compact(cut.digest)
+        b.sync.compact(cut.digest)
+        a.useBag(primary.id, 20000, "Feeding", 500000, "")
+        b.useBag(primary.id, 20000, "Feeding", 1000000, "")
+        val aClaim = a.sync.groups().single { it.kind != "checkpoint" }
+        val bClaim = b.sync.groups().single { it.kind != "checkpoint" }
+        repeat(2) {
+            a.sync.receive(bClaim)
+            b.sync.receive(aClaim)
+        }
+        val hold = a.db.syncDao().allConflicts().single { it.kind == "INVENTORY" }
+        assertEquals(hold, b.db.syncDao().allConflicts().single { it.kind == "INVENTORY" })
+        assertTrue(a.db.syncDao().held(secondary.id))
+        assertTrue(b.db.syncDao().held(secondary.id))
+        val claim = a.dao.allMovements().single { it.time == 1000000L }
+        a.correctWithdrawal(hold.id, claim.id, 5000)
+        val resolution = a.sync.groups().single { it.kind == "resolution" }
+        repeat(2) { b.sync.receive(resolution) }
+        for (replica in listOf(a, b)) {
+            assertEquals(0L, replica.dao.remaining(primary.id))
+            assertEquals(65000L, replica.dao.remaining(secondary.id))
+            assertFalse(replica.db.syncDao().held(secondary.id))
+            assertEquals(1, replica.db.syncDao().corrections().size)
+            assertEquals(90000L, replica.feeding.allFeedings().single().total)
         }
     }
 

@@ -22,7 +22,7 @@ object SemanticConflicts {
     suspend fun detect(repo:Repository):List<SyncConflict> {
         val snapshot=SyncRows.snapshot(repo.db);val result=mutableListOf<SyncConflict>()
         val sessions=repo.dao.allSessions().sortedBy{it.id}
-        pairs(sessions){a,b->
+        timePairs(sessions, { it.start }, { maxOf(it.start + 120000, it.end) }) { a,b ->
             val reasons=buildList {
                 if(abs(a.start-b.start)<=120000 && abs(a.activeSeconds-b.activeSeconds)<=60 && near(a.volume,b.volume))add("Possible duplicate pumps")
                 if(overlap(a.start,a.end,b.start,b.end))add(if(a.elapsedKnown && b.elapsedKnown)"Pump times overlap" else "Recorded pump times overlap (nominal timing)")
@@ -30,7 +30,7 @@ object SemanticConflicts {
             if(reasons.isNotEmpty())result+=candidate("pump","sessions",listOf(a.id,b.id),reasons,snapshot)
         }
         val feeds=repo.feeding.allFeedings().sortedBy{it.id}
-        pairs(feeds){a,b->
+        timePairs(feeds, { it.start }, { maxOf(it.start + 120000, it.end ?: it.start) }) { a,b ->
             val reasons=buildList {
                 if(abs(a.start-b.start)<=120000 && a.source==b.source && a.breastfeeding==b.breastfeeding && near(a.total,b.total) && optionalNear(a.breastfeedingVolume,b.breastfeedingVolume) && optionalNear(a.breastMilk,b.breastMilk) && optionalNear(a.formula,b.formula))add("Possible duplicate feeds")
                 if(a.end!=null && b.end!=null && overlap(a.start,a.end,b.start,b.end))add("Feeding times overlap")
@@ -39,15 +39,29 @@ object SemanticConflicts {
         }
         val corrections=repo.db.syncDao().corrections()
         val corrected=corrections.filter{it.reason=="merge-duplicate"}.map{it.originalMovement}.toSet()
-        fun effective(m:Movement)= -m.delta-corrections.filter{it.originalMovement==m.id}.sumOf{it.oldAmount-it.newAmount}
+        val credits = corrections.groupBy { it.originalMovement }
+            .mapValues { (_, items) -> items.sumOf { it.oldAmount - it.newAmount } }
+        fun effective(m: Movement) = -m.delta - (credits[m.id] ?: 0L)
         val moves=repo.dao.allMovements().sortedBy{it.id};val bags=repo.dao.allBags().sortedBy{it.id}
-        moves.filter{it.delta<0 && it.id !in corrected}.groupBy{it.bagId}.values.forEach {group->pairs(group){a,b->
+        val movesByBag = moves.groupBy { it.bagId }
+        moves.filter{it.delta<0 && it.id !in corrected}.groupBy{it.bagId}.values.forEach {group->
+            timePairs(group, { it.time }, { it.time + 60000 }) { a,b ->
             if(a.kind==b.kind && effective(a)>0 && effective(a)==effective(b) && abs(a.time-b.time)<=60000)result+=candidate("withdrawal","movements",listOf(a.id,b.id),listOf("Possible duplicate Stash withdrawals"),snapshot,extra=stableJson(JSONObject().put(a.id,effective(a)).put(b.id,effective(b))))
         }}
-        pairs(bags){a,b->
-            val duplicate=abs(a.stored-b.stored)<=120000 && a.location==b.location && near(a.initial,b.initial)
-            val reasons=buildList {if(a.number==b.number)add("Bags share a numerical label");if(duplicate)add("Possible duplicate bags")}
-            if(reasons.isNotEmpty())result+=candidate("bag","bags",listOf(a.id,b.id),reasons,snapshot)
+        fun duplicateBag(a: Bag, b: Bag) =
+            abs(a.stored - b.stored) <= 120000 && a.location == b.location && near(a.initial, b.initial)
+        fun reviewBags(a: Bag, b: Bag, duplicate: Boolean) {
+            val reasons = buildList {
+                if (a.number == b.number) add("Bags share a numerical label")
+                if (duplicate) add("Possible duplicate bags")
+            }
+            result += candidate("bag", "bags", listOf(a.id, b.id), reasons, snapshot)
+        }
+        timePairs(bags, { it.stored }, { it.stored + 120000 }) { a, b ->
+            if (duplicateBag(a, b)) reviewBags(a, b, true)
+        }
+        bags.groupBy { it.number }.values.forEach { sameNumber ->
+            pairs(sameNumber) { a, b -> if (!duplicateBag(a, b)) reviewBags(a, b, false) }
         }
         val bagsBySession = bags.filter { it.sourceSession != null }.groupBy { it.sourceSession }
         for (session in sessions) {
@@ -64,7 +78,7 @@ object SemanticConflicts {
         }
         bags.forEach {bag->
             require(bag.initial in 1..Volume.MAX && bag.number>0 && bag.location in listOf("Fridge","Freezer","Deep Freezer")) {"Invalid bag"}
-            val ledger=moves.filter{it.bagId==bag.id}
+            val ledger=movesByBag[bag.id].orEmpty()
             ledger.forEach{m->require(m.time>=bag.stored && m.delta in -Volume.MAX..Volume.MAX && m.kind in listOf("ADD","TRANSFER","RETURN","CORRECTION","Feeding","Donation","Other","Discard")){"Invalid inventory operation"}}
             if(runCatching{validateInventoryLedger(bag,ledger)}.isFailure) {
                 val material=JSONArray(ledger.map{snapshot.getValue("movements/${SyncRows.key("movements",it.id)}")}.sortedBy{it.key}.map{semantic(it)})
@@ -73,6 +87,19 @@ object SemanticConflicts {
             }
         }
         return result
+    }
+    private inline fun <T> timePairs(
+        rows: List<T>, crossinline time: (T) -> Long, horizon: (T) -> Long, compare: (T, T) -> Unit
+    ) {
+        val ordered = rows.sortedBy(time)
+        for ((index, row) in ordered.withIndex()) {
+            val deadline = horizon(row)
+            for (later in index + 1 until ordered.size) {
+                val next = ordered[later]
+                if (time(next) > deadline) break
+                compare(row, next)
+            }
+        }
     }
     private inline fun <T> pairs(rows:List<T>,block:(T,T)->Unit){for(i in rows.indices)for(j in i+1 until rows.size)block(rows[i],rows[j])}
 }

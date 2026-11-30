@@ -17,9 +17,20 @@ class SyncEngine(private val repo:Repository) {
     private val db get()=repo.db
     private val dao get()=db.syncDao()
     private fun context(g:SyncGroup)=JSONObject(g.context).let{j->j.keys().asSequence().associateWith{j.getLong(it)}}
-    private fun rows(g:SyncGroup):List<SyncRow> {val a=JSONArray(g.payload);require(a.length()<=100000);return (0 until a.length()).map{SyncRow.from(a.getJSONObject(it))}}
-    private fun before(a:SyncGroup,b:SyncGroup)=(context(b)[a.origin] ?: 0)>=a.sequence
-    private fun digest(g:SyncGroup)=syncHash(stableJson(JSONObject().put("id",g.id).put("dataset",g.dataset).put("origin",g.origin).put("sequence",g.sequence).put("context",JSONObject(g.context)).put("payload",JSONArray(g.payload)).put("kind",g.kind).put("importEvent",g.importEvent ?: JSONObject.NULL)))
+    private fun payload(g: SyncGroup): Any =
+        if (g.kind == "checkpoint") JSONObject(g.payload) else JSONArray(g.payload)
+
+    private fun rows(g: SyncGroup): List<SyncRow> {
+        val payload = payload(g)
+        val rows = if (payload is JSONObject) payload.getJSONArray("rows") else payload as JSONArray
+        require(rows.length() <= 100_000)
+        return (0 until rows.length()).map { SyncRow.from(rows.getJSONObject(it)) }
+    }
+    private fun before(earlier: SyncGroup, later: SyncGroup): Boolean =
+        earlier.kind == "checkpoint" ||
+            (earlier.origin == later.origin && earlier.sequence < later.sequence) ||
+            (context(later)[earlier.origin] ?: 0L) >= earlier.sequence
+    private fun digest(g:SyncGroup)=syncHash(stableJson(JSONObject().put("id",g.id).put("dataset",g.dataset).put("origin",g.origin).put("sequence",g.sequence).put("context",JSONObject(g.context)).put("payload",payload(g)).put("kind",g.kind).put("importEvent",g.importEvent ?: JSONObject.NULL)))
     private suspend fun initialize():SyncLocal {
         installSyncTriggers(db.openHelper.writableDatabase)
         dao.local()?.let{return it}
@@ -62,7 +73,7 @@ class SyncEngine(private val repo:Repository) {
         }}
     }
     private suspend fun append(local:SyncLocal,changed:List<SyncRow>,kind:String,event:String?):SyncGroup {
-        val all=dao.groups(local.dataset);val clock=contiguous(dependencyReady(all))
+        val all=dao.groups(local.dataset);val clock=frontier(dependencyReady(all))
         val n=Math.addExact(local.sequence,1)
         var g=SyncGroup(newId(),local.dataset,"${local.replica}/${local.epoch}",n,stableJson(JSONObject(clock)),stableJson(JSONArray(changed.sortedBy{it.token}.map{it.json()})),"",kind,event)
         g=g.copy(digest=digest(g));dao.group(g);dao.local(local.copy(sequence=n));dao.receipt(SyncReceipt(g.id,g.digest,"applied"));return g
@@ -77,41 +88,175 @@ class SyncEngine(private val repo:Repository) {
         reconcile()
     }
     suspend fun groups():List<SyncGroup> = db.withTransaction{val local=initialize();dao.groups(local.dataset)}
-    fun contiguous(groups:List<SyncGroup>):Map<String,Long> = groups.groupBy{it.origin}.mapValues { (_,xs)->
-        val seen=xs.map{it.sequence}.toSet();var n=0L;while(n+1 in seen)n++;n
+    fun contiguous(groups: List<SyncGroup>): Map<String, Long> {
+        val positions = groups.singleOrNull { it.kind == "checkpoint" }?.let(::context).orEmpty().toMutableMap()
+        groups.filter { it.kind != "checkpoint" }.groupBy { it.origin }.forEach { (origin, stream) ->
+            val received = stream.mapTo(mutableSetOf()) { it.sequence }
+            var position = positions[origin] ?: 0L
+            while (position < Long.MAX_VALUE && position + 1 in received) position++
+            positions[origin] = position
+        }
+        return positions
     }
+
+    internal suspend fun retainedCheckpoint(): SyncGroup? = db.withTransaction {
+        dao.checkpoint(initialize().dataset)
+    }
+
+    private fun frontier(groups: List<SyncGroup>): Map<String, Long> =
+        groups.filter { it.kind == "checkpoint" }.flatMap { context(it).entries }
+            .associate { it.key to it.value } +
+            groups.filter { it.kind != "checkpoint" }.groupBy { it.origin }
+                .mapValues { (_, operations) -> operations.maxOf { it.sequence } }
+
+    internal suspend fun checkpointCandidate(): SyncGroup = db.withTransaction {
+        val local = initialize()
+        val all = dao.groups(local.dataset)
+        require(dao.allConflicts().isEmpty() && !dao.hasUnappliedGroups(local.dataset)) {
+            "Resolve conflicts and finish incomplete operations before compacting"
+        }
+        val clock = frontier(dependencyReady(all))
+        val decisions = dao.decisions()
+        val decided = decisions.mapTo(mutableSetOf()) { SyncRows.key("sync_reviews", it.id) }
+        val suppressed = decisions.flatMap { decision ->
+            val groups = JSONArray(decision.suppressed)
+            (0 until groups.length()).map(groups::getString)
+        }.toSet()
+        val snapshot = SyncRows.snapshot(db).values.filterNot { it.table == "sync_reviews" && it.key in decided }
+        val liveBags = snapshot.filter { it.table == "bags" }
+            .mapTo(mutableSetOf()) { JSONObject(requireNotNull(it.value)).getString("id") }
+        val links = inventoryLinks(all.filterNot { it.id in suppressed })
+            .map { it.filter(liveBags::contains).sorted() }.filter { it.size > 1 }
+            .distinct().sortedBy { stableJson(JSONArray(it)) }
+        val payload = JSONObject()
+            .put("rows", JSONArray(snapshot.sortedBy { it.token }.map { it.json() }))
+            .put("inventoryLinks", JSONArray(links))
+        val id = syncHash(stableJson(JSONArray(listOf(local.dataset, JSONObject(clock), payload))))
+        val checkpoint = SyncGroup(id, local.dataset, "checkpoint", 0, stableJson(JSONObject(clock)),
+            stableJson(payload), "", "checkpoint")
+        checkpoint.copy(digest = digest(checkpoint))
+    }
+
+    /** The trusted caller supplies the exact checkpoint digest durably acknowledged by every active peer. */
+    internal suspend fun compact(acknowledgedDigest: String): SyncGroup = db.withTransaction {
+        val checkpoint = checkpointCandidate()
+        require(checkpoint.digest == acknowledgedDigest) { "Checkpoint changed before acknowledgement" }
+        installCheckpoint(checkpoint)
+        checkpoint
+    }
+
+    /** Safe rejoin for a replica with no authored or received work outside the acknowledged cut. */
+    internal suspend fun recoverCheckpoint(checkpoint: SyncGroup) = db.withTransaction {
+        val local = initialize()
+        require(checkpoint.dataset == local.dataset && checkpoint.kind == "checkpoint" &&
+            checkpoint.origin == "checkpoint" && checkpoint.sequence == 0L && checkpoint.digest == digest(checkpoint))
+        val cut = context(checkpoint)
+        require(cut.values.all { it > 0 })
+        val all = dao.groups(local.dataset)
+        val previousCut = all.singleOrNull { it.kind == "checkpoint" }?.let(::context).orEmpty()
+        require(previousCut.all { (origin, sequence) -> sequence <= (cut[origin] ?: 0L) }) {
+            "Cannot replace a newer checkpoint"
+        }
+        val tail = all.filter { it.kind != "checkpoint" && it.sequence > (cut[it.origin] ?: 0L) }
+        require(tail.all { group ->
+            val dependencies = context(group)
+            cut.all { (origin, sequence) -> (dependencies[origin] ?: 0L) >= sequence }
+        }) { "Local operations must be reconciled before checkpoint recovery" }
+        require(dao.allConflicts().isEmpty()) { "Resolve local conflicts before checkpoint recovery" }
+        if (tail.isEmpty() && frontier(dependencyReady(all)) == cut) {
+            require(checkpointCandidate().digest == checkpoint.digest) { "Checkpoint differs from local history at the same cut" }
+        }
+        installCheckpoint(checkpoint, tail)
+    }
+
+    private suspend fun installCheckpoint(checkpoint: SyncGroup, tail: List<SyncGroup> = emptyList()) {
+        val contents = rows(checkpoint)
+        require(contents.all { it.value != null } && contents.distinctBy { it.token }.size == contents.size)
+        val local = requireNotNull(dao.local())
+        val writer = "${local.replica}/${local.epoch}"
+        val coveredSequence = context(checkpoint)[writer] ?: 0L
+        if (coveredSequence > local.sequence) dao.local(local.copy(sequence = coveredSequence))
+        dao.clearGroups(checkpoint.dataset)
+        dao.group(checkpoint)
+        tail.forEach { dao.group(it) }
+        reconcile()
+        dao.clearDirty()
+    }
+
+    private fun inventoryLinks(groups: List<SyncGroup>): List<Set<String>> = groups.flatMap { group ->
+        if (group.kind == "checkpoint") {
+            val links = JSONObject(group.payload).getJSONArray("inventoryLinks")
+            (0 until links.length()).map { index ->
+                val bags = links.getJSONArray(index)
+                (0 until bags.length()).mapTo(mutableSetOf()) { bags.getString(it) }
+            }
+        } else listOf(rows(group).filter { it.table == "movements" && it.value != null }
+            .map { JSONObject(requireNotNull(it.value)).getString("bagId") }.toSet()).filter { it.size > 1 }
+    }
+
     /** Bounded logical batches. The receiver advances its frontier only after durable receipt. */
     suspend fun changesSince(receivedThrough: Map<String, Long>, limit: Int): List<SyncGroup> {
         require(limit in 1..64)
         require(receivedThrough.values.all { it >= 0 })
-        return dependencyReady(groups()).asSequence()
+        val all = groups()
+        require(all.filter { it.kind == "checkpoint" }.all { root ->
+            context(root).all { (origin, sequence) -> (receivedThrough[origin] ?: 0) >= sequence }
+        }) { "Receiver requires checkpoint recovery" }
+        return dependencyReady(all).asSequence()
+            .filter { it.kind != "checkpoint" }
             .filter { it.sequence > (receivedThrough[it.origin] ?: 0L) }
             .take(limit)
             .toList()
     }
 
-    suspend fun missing(): Map<String, List<Long>> = db.withTransaction {
+    /** Compact gap intervals, including dependencies from writers with no locally stored group. */
+    suspend fun missingRanges(): Map<String, List<LongRange>> = db.withTransaction {
         val all = groups()
-        val byOrigin = all.groupBy { it.origin }
+        val floor = frontier(all.filter { it.kind == "checkpoint" })
+        val byOrigin = all.filter { it.kind != "checkpoint" }.groupBy { it.origin }
         val expected = mutableMapOf<String, Long>()
         for (group in all) {
+            if (group.kind == "checkpoint") continue
             expected.merge(group.origin, group.sequence, ::maxOf)
             for ((origin, sequence) in context(group)) expected.merge(origin, sequence, ::maxOf)
         }
         expected.mapValues { (origin, maximum) ->
-            require(maximum <= 1_000_000) { "Range requires checkpoint repair" }
-            val received = byOrigin[origin].orEmpty().map { it.sequence }.toSet()
-            (1L..maximum).filterNot(received::contains)
+            buildList {
+                var covered = floor[origin] ?: 0L
+                for (group in byOrigin[origin].orEmpty().sortedBy { it.sequence }) {
+                    if (group.sequence <= covered) continue
+                    if (group.sequence - covered > 1) add((covered + 1)..(group.sequence - 1))
+                    covered = group.sequence
+                }
+                if (maximum > covered) add((covered + 1)..maximum)
+            }
+        }
+    }
+
+    suspend fun missing(): Map<String, List<Long>> = missingRanges().mapValues { (_, ranges) ->
+        var remaining = 1_000_000L
+        ranges.flatMap { range ->
+            val count = range.last - range.first + 1
+            require(count <= remaining) { "Use compact missing ranges for large gaps" }
+            remaining -= count
+            range.toList()
         }
     }
     suspend fun receive(group:SyncGroup):SyncReceipt {
-        require(group.payload.toByteArray().size<=32*1024*1024 && group.context.length<=65536 && group.sequence>0 && group.id.length in 1..512 && group.origin.length in 1..512)
+        require(group.kind != "checkpoint" && group.payload.toByteArray().size<=32*1024*1024 && group.context.length<=65536 && group.sequence>0 && group.id.length in 1..512 && group.origin.length in 1..512)
+        require(context(group).all { (origin, sequence) -> sequence >= 0 && (origin != group.origin || sequence < group.sequence) })
         require(group.digest==digest(group)){"Operation integrity check failed"}
         rows(group).forEach{require(it.table in SyncRows.tables);SyncRows.clauses(it.table,it.key)}
         return try {db.withTransaction {withContext(Capturing(db)) {
             val local=initialize();require(group.dataset==local.dataset){"Wrong dataset"}
             dao.receipt(group.id)?.let {require(it.digest==group.digest){"Operation identity was reused with different content"};return@withContext it}
-            require(dao.groups(local.dataset).none{it.origin==group.origin && it.sequence==group.sequence}){"Origin sequence was reused"}
+            val floor = dao.checkpointHeader(local.dataset)?.value?.let(::context).orEmpty()
+            require(group.sequence > (floor[group.origin] ?: 0)) { "Operation predates the retained checkpoint" }
+            val dependencies = context(group)
+            require(floor.all { (origin, sequence) -> (dependencies[origin] ?: 0) >= sequence }) {
+                "Reconcile the sender with the checkpoint before accepting new operations"
+            }
+            require(!dao.hasSequence(local.dataset, group.origin, group.sequence)){"Origin sequence was reused"}
             dao.group(group);reconcile();dao.clearDirty();requireNotNull(dao.receipt(group.id))
         }}} catch(e:IllegalArgumentException){throw e}
     }
@@ -126,45 +271,127 @@ class SyncEngine(private val repo:Repository) {
         if (reviewStamp != null) require(repo.importPreview(incoming).reviewStamp == reviewStamp) {
             "Shared history changed after review. Reopen the backup and review the updated preview."
         }
-        val current=SyncRows.snapshot(db);val markers=repo.dao.deletions()
-        val safe=incoming.filterNot {row->!restoreDeleted && row.value?.let{j->val id=JSONObject(j).optString("id");markers.any{it.id==id && markerTable(it.kind)==row.table}}==true}
+        val current = SyncRows.snapshot(db)
+        val deletionRows = current.values.filter { it.table == "deletions" }.mapNotNull { row ->
+            val marker = JSONObject(requireNotNull(row.value))
+            val table = markerTable(marker.getString("kind")) ?: return@mapNotNull null
+            "$table/${SyncRows.key(table, marker.getString("id"))}" to row
+        }.toMap()
+        val suppressed = incoming.filter { it.token in deletionRows && it.value != null }
+            .associateBy { it.token }.toMutableMap()
+        // Children of suppressed parents cannot be staged independently of the parent.
+        do {
+            val previous = suppressed.size
+            incoming.filter { it.value != null && references(it).any(suppressed::containsKey) }
+                .forEach { suppressed[it.token] = it }
+        } while (previous != suppressed.size)
+        val floor = dao.checkpointHeader(local.dataset)?.value?.let(::context).orEmpty()
+        val safe = incoming.filterNot { it.token in suppressed }
+        val competing = if (floor.isEmpty()) emptyList() else safe.filter { row ->
+            current[row.token]?.let { semanticValue(it) != semanticValue(row) } == true
+        }
+        val competingKeys = competing.mapTo(mutableSetOf()) { it.token }
+        val reviews = buildList {
+            if (restoreDeleted && suppressed.isNotEmpty()) {
+                add(importReview("RESTORE", "DELETE_EDIT", "Backup restoration needs review",
+                    suppressed.values + suppressed.keys.mapNotNull { deletionRows[it]?.copy(value = null) }, current))
+            }
+            if (competing.isNotEmpty()) {
+                add(importReview("IMPORT", "STRUCTURAL", "Backup versions need review", competing, current))
+            }
+        }
         dao.importEvent(event)
-        val eventRow=SyncRows.read(db,"sync_imports",SyncRows.key("sync_imports",event.id)).single()
-        val changed=(safe.filter{it.value!=current[it.token]?.value}+eventRow).distinctBy{it.token}
-        var group=SyncGroup(event.id,local.dataset,"${local.replica}/${local.epoch}/import/${event.id}",1,"{}",stableJson(JSONArray(changed.map{it.json()})),"","import",event.id)
+        val eventRow = SyncRows.read(db,"sync_imports",SyncRows.key("sync_imports",event.id)).single()
+        val changed = (safe.filter { it.token !in competingKeys && it.value != current[it.token]?.value } +
+            eventRow + reviews.filter { it.token !in current }).distinctBy { it.token }
+        var group=SyncGroup(event.id,local.dataset,"${local.replica}/${local.epoch}/import/${event.id}",1,stableJson(JSONObject(floor)),stableJson(JSONArray(changed.map{it.json()})),"","import",event.id)
         group=group.copy(digest=digest(group));dao.group(group);reconcile();dao.clearDirty()
     }}
-    private fun heads(entries:List<Pair<SyncGroup,SyncRow>>)=entries.filter{(g,_)->entries.none{(other,_)->other.id!=g.id && before(g,other)}}
+    private fun importReview(
+        reason: String, kind: String, summary: String, proposed: Collection<SyncRow>, current: Map<String, SyncRow>
+    ): SyncRow {
+        val rows = proposed.sortedBy { it.token }
+        val versions = JSONArray(rows.map { row ->
+            JSONArray(listOf(current[row.token]?.json() ?: JSONObject.NULL, row.json()))
+        })
+        val id = conflictKey(reason, stableJson(versions))
+        val retainedId = "$id:retain-current"
+        val restoredId = "$id:accept-backup"
+        val data = JSONObject()
+            .put("groups", JSONArray(listOf(retainedId, restoredId)))
+            .put("reviewReason", reason)
+            .put("rows", JSONArray(rows.flatMap { row ->
+                listOf(
+                    JSONObject().put("group", restoredId).put("change", row.json()),
+                    JSONObject().put("group", retainedId)
+                        .put("change", (current[row.token] ?: row.copy(value = null)).json())
+                )
+            }))
+            .put("restoredAlternatives", JSONObject().put(retainedId, JSONArray())
+                .put(restoredId, JSONArray(rows.map { it.json() })))
+        val review = SyncConflict(id, kind, summary, stableJson(data))
+        val value = JSONObject().put("id", id).put("snapshot", stableJson(conflictJson(review)))
+        return SyncRow("sync_reviews", SyncRows.key("sync_reviews", id), stableJson(value))
+    }
+    private fun heads(entries: List<Pair<SyncGroup, SyncRow>>): List<Pair<SyncGroup, SyncRow>> {
+        val covered = mutableMapOf<String, Long>()
+        for ((group, _) in entries) {
+            if (group.kind != "checkpoint") {
+                covered.merge(group.origin, group.sequence - 1, ::maxOf)
+                context(group).forEach { (origin, sequence) -> covered.merge(origin, sequence, ::maxOf) }
+            }
+        }
+        return entries.filter { (group, _) ->
+            if (group.kind == "checkpoint") entries.size == 1
+            else (covered[group.origin] ?: 0) < group.sequence
+        }
+    }
     private fun conflictKey(kind:String,material:String)=syncHash("$kind:$material")
     private fun proposal(kind:String,summary:String,entries:List<Pair<SyncGroup,SyncRow>>):SyncConflict {
         val ids=entries.map{it.first.id}.distinct().sorted();val data=JSONObject().put("groups",JSONArray(ids)).put("rows",JSONArray(entries.map{JSONObject().put("group",it.first.id).put("change",it.second.json())}))
         return SyncConflict(conflictKey(kind,stableJson(data)),kind,summary,stableJson(data))
     }
     private fun dependencyReady(all: List<SyncGroup>): List<SyncGroup> {
-        val ready = mutableListOf<SyncGroup>()
-        val eligibleClock = mutableMapOf<String, Long>()
-        val pendingDependencies = all.map { it to context(it) }.toMutableList()
-        do {
-            val previous = ready.size
-            val iterator = pendingDependencies.iterator()
-            while (iterator.hasNext()) {
-                val (group, dependencies) = iterator.next()
-                if (group.sequence - 1 != (eligibleClock[group.origin] ?: 0L)) continue
-                if (!dependencies.all { (origin, sequence) ->
-                    sequence >= 0 && sequence <= (eligibleClock[origin] ?: 0L)
-                }) continue
-                ready += group
-                eligibleClock[group.origin] = group.sequence
-                iterator.remove()
+        val ready = ArrayDeque<SyncGroup>()
+        val waiting = mutableMapOf<Pair<String, Long>, MutableList<SyncGroup>>()
+        val remaining = mutableMapOf<String, Int>()
+        val root = all.singleOrNull { it.kind == "checkpoint" }
+        val floor = root?.let(::context).orEmpty()
+        for (group in all) {
+            if (group.kind == "checkpoint") continue
+            val dependencies = context(group).toMutableMap()
+            require(dependencies.values.all { it >= 0 })
+            dependencies.merge(group.origin, group.sequence - 1, ::maxOf)
+            val unmet = dependencies.filter { (origin, sequence) -> sequence > (floor[origin] ?: 0) }
+            if (unmet.isEmpty()) ready.addLast(group)
+            else {
+                remaining[group.id] = unmet.size
+                unmet.forEach { (origin, sequence) ->
+                    waiting.getOrPut(origin to sequence) { mutableListOf() }.add(group)
+                }
             }
-        } while (ready.size > previous)
-        return ready
+        }
+        val result = listOfNotNull(root).toMutableList()
+        while (ready.isNotEmpty()) {
+            val group = ready.removeFirst()
+            result.add(group)
+            for (dependent in waiting.remove(group.origin to group.sequence).orEmpty()) {
+                val count = remaining.getValue(dependent.id) - 1
+                if (count == 0) {
+                    remaining.remove(dependent.id)
+                    ready.addLast(dependent)
+                } else remaining[dependent.id] = count
+            }
+        }
+        return result
     }
     private suspend fun reconcile() {
         val local = requireNotNull(dao.local())
         val all = dao.groups(local.dataset)
         val ready = dependencyReady(all)
-        val members=ready.flatMap{g->rows(g).map{g to it}}
+        val decoded = ready.associate { it.id to rows(it) }
+        val readyIds = decoded.keys
+        val members=ready.flatMap{g->decoded.getValue(g.id).map{g to it}}
         val decisions=members.filter{it.second.table=="sync_decisions"}.groupBy{it.second.token}.mapValues{heads(it.value)}
         val chosen=decisions.values.filter{h->h.map{it.second.value}.distinct().size==1}.mapNotNull{it.firstOrNull()?.second?.value?.let(::JSONObject)}
         val suppressed=chosen.flatMap{j->JSONArray(j.getString("suppressed")).let{a->(0 until a.length()).map{a.getString(it)}}}.toSet()
@@ -187,13 +414,13 @@ class SyncEngine(private val repo:Repository) {
             val gs=entries.map{it.first}.distinctBy{it.id};val concurrent=gs.filter{g->gs.any{it.id!=g.id && !before(g,it) && !before(it,g)}}
             if(concurrent.size>1) {val relevant=entries.filter{it.first in concurrent};conflicts+=proposal("STRUCTURAL","Competing power-pump routines",relevant);blocked+=concurrent.map{it.id}}
         }
-        val ordered=ready.sortedWith(compareBy<SyncGroup>{context(it).values.sum()+it.sequence}.thenBy{it.id})
+        val ordered=ready
         var projection:Map<String,SyncRow>
         val pending=mutableSetOf<String>()
         while(true) {
             val result=linkedMapOf<String,SyncRow>();val owner=mutableMapOf<String,String>()
-            ordered.filter{it.id !in blocked && it.id !in suppressed && it.id !in pending}.forEach {g->rows(g).forEach{r->if(r.value==null)result.remove(r.token) else {result[r.token]=r;owner[r.token]=g.id}}}
-            val missing=result.values.filter{r->missingReferences(r,result)}.mapNotNull{owner[it.token]}.toSet()-pending
+            ordered.filter{it.id !in blocked && it.id !in suppressed && it.id !in pending}.forEach {g->decoded.getValue(g.id).forEach{r->if(r.value==null)result.remove(r.token) else {result[r.token]=r;owner[r.token]=g.id}}}
+            val missing=result.values.filter{r->references(r).any { it !in result }}.mapNotNull{owner[it.token]}.toSet()-pending
             if(missing.isEmpty()){projection=result;break};pending+=missing
         }
         applyProjection(projection)
@@ -203,11 +430,7 @@ class SyncEngine(private val repo:Repository) {
         conflicts.addAll(SemanticConflicts.detect(repo).filter{it.id !in decisionsNow})
         dao.clearConflicts()
         dao.clearHolds()
-        val inventoryGroups = ready.filter { it.id !in blocked && it.id !in suppressed && it.id !in pending }
-            .map { group ->
-                rows(group).filter { it.table == "movements" && it.value != null }
-                    .map { JSONObject(requireNotNull(it.value)).getString("bagId") }.toSet()
-            }.filter { it.size > 1 }
+        val inventoryGroups = inventoryLinks(ready.filter { it.id !in blocked && it.id !in suppressed && it.id !in pending })
         conflicts.distinctBy { it.id }.forEach { conflict ->
             val bagArray = JSONArray(conflict.bags)
             val held = (0 until bagArray.length()).map { bagArray.getString(it) }.toMutableSet()
@@ -222,9 +445,9 @@ class SyncEngine(private val repo:Repository) {
             held.forEach { dao.hold(SyncHold(it, conflict.id)) }
         }
         validateProjection()
-        all.forEach {g->dao.receipt(SyncReceipt(g.id,g.digest,when {g !in ready || g.id in pending->"pending-dependency";g.id in blocked->"pending-conflict";else->"applied"}))}
+        all.forEach {g->dao.receipt(SyncReceipt(g.id,g.digest,when {g.id !in readyIds || g.id in pending->"pending-dependency";g.id in blocked->"pending-conflict";else->"applied"}))}
     }
-    private fun missingReferences(row:SyncRow,projection:Map<String,SyncRow>):Boolean {
+    private fun references(row:SyncRow):List<String> {
         val j=JSONObject(row.value!!)
         val refs=when(row.table){
             "sessions"->listOf("pumpProfileId" to "pump_profiles")
@@ -235,7 +458,8 @@ class SyncEngine(private val repo:Repository) {
             "session_phases"->listOf("sessionId" to "sessions")
             else->emptyList()
         }
-        return refs.any{(field,table)->!j.isNull(field) && "$table/${SyncRows.key(table,j.getString(field))}" !in projection}
+        return refs.filterNot { (field, _) -> j.isNull(field) }
+            .map { (field, table) -> "$table/${SyncRows.key(table, j.getString(field))}" }
     }
     private fun applyProjection(desired:Map<String,SyncRow>) {
         val current=SyncRows.snapshot(db);val changed=(current.keys+desired.keys).filter{current[it]?.value!=desired[it]?.value}.toSet()
@@ -246,23 +470,54 @@ class SyncEngine(private val repo:Repository) {
         SyncRows.tables.keys.forEach{table->desired.values.filter{it.table==table && (it.token in changed || table=="session_phases" && JSONObject(it.value!!).getString("sessionId") in phaseParents)}.forEach{SyncRows.write(db,it)}}
     }
     private suspend fun validateProjection() {
-        repo.dao.allPumpProfiles().forEach(::validatePumpProfile);repo.feeding.allFormulas().forEach(::validateFormulaProfile)
-        val phases=repo.dao.allPhases();repo.dao.allSessions().forEach{validateSession(it);validateSessionPhases(it,phases.filter{p->p.sessionId==it.id}.sortedBy{p->p.position})}
-        repo.feeding.allFeedings().forEach(::validateFeeding)
-        val moves=repo.dao.allMovements();repo.dao.allBags().forEach{b->if(!dao.held(b.id))validateInventoryLedger(b,moves.filter{it.bagId==b.id})}
-        val aliases=dao.aliases()
-        validateWithdrawalLinks(repo.feeding.allWithdrawals(),repo.feeding.allFeedings(),repo.dao.allBags(),moves,{table,id->canonicalAlias(aliases,table,id)},historicalLabels=true)
-        val corrections=dao.corrections()
-        require(moves.filter{it.kind=="CORRECTION"}.all {m->corrections.count{it.correctionMovement==m.id}==1}) {"Inventory correction is missing its audit"}
-        corrections.groupBy{it.originalMovement}.forEach { (id,items)->
-            moves.find{it.id==id}?.let {original->require(items.sumOf{it.oldAmount-it.newAmount}<=-original.delta){"Correction exceeds the recorded withdrawal"}}
+        repo.dao.allPumpProfiles().forEach(::validatePumpProfile)
+        repo.feeding.allFormulas().forEach(::validateFormulaProfile)
+        val phasesBySession = repo.dao.allPhases().groupBy { it.sessionId }
+        repo.dao.allSessions().forEach {
+            validateSession(it)
+            validateSessionPhases(it, phasesBySession[it.id].orEmpty().sortedBy { phase -> phase.position })
         }
-        corrections.forEach {c->
-            val m=moves.find{it.id==c.correctionMovement};val original=moves.find{it.id==c.originalMovement}
-            if(m==null || original==null) {
-                require((m!=null || repo.dao.isDeleted("movement",c.correctionMovement)) && (original!=null || repo.dao.isDeleted("movement",c.originalMovement))) {"Missing stock correction history"}
-            } else require(original.delta<0 && c.oldAmount>c.newAmount && c.newAmount>=0 && m.kind=="CORRECTION" && m.delta==c.oldAmount-c.newAmount && m.bagId==original.bagId && m.time==original.time) {"Invalid stock correction audit"}
-            c.replacementMovement?.let {id->require(moves.any{it.id==id} || repo.dao.isDeleted("movement",id)){"Missing corrected-source movement"}}
+        val feedings = repo.feeding.allFeedings()
+        feedings.forEach(::validateFeeding)
+        val moves = repo.dao.allMovements()
+        val movesByBag = moves.groupBy { it.bagId }
+        val movesById = moves.associateBy { it.id }
+        val bags = repo.dao.allBags()
+        bags.forEach { if (!dao.held(it.id)) validateInventoryLedger(it, movesByBag[it.id].orEmpty()) }
+
+        val aliases = dao.aliases()
+        validateWithdrawalLinks(repo.feeding.allWithdrawals(), feedings, bags, moves,
+            { table, id -> canonicalAlias(aliases, table, id) }, historicalLabels = true)
+        val corrections = dao.corrections()
+        val auditsByCorrection = corrections.groupingBy { it.correctionMovement }.eachCount()
+        require(moves.filter { it.kind == "CORRECTION" }.all { auditsByCorrection[it.id] == 1 }) {
+            "Inventory correction is missing its audit"
+        }
+        corrections.groupBy { it.originalMovement }.forEach { (id, items) ->
+            movesById[id]?.let { original ->
+                require(items.sumOf { it.oldAmount - it.newAmount } <= -original.delta) {
+                    "Correction exceeds the recorded withdrawal"
+                }
+            }
+        }
+        corrections.forEach { correction ->
+            val movement = movesById[correction.correctionMovement]
+            val original = movesById[correction.originalMovement]
+            if (movement == null || original == null) {
+                require((movement != null || repo.dao.isDeleted("movement", correction.correctionMovement)) &&
+                    (original != null || repo.dao.isDeleted("movement", correction.originalMovement))) {
+                    "Missing stock correction history"
+                }
+            } else {
+                require(original.delta < 0 && correction.oldAmount > correction.newAmount && correction.newAmount >= 0 &&
+                    movement.kind == "CORRECTION" && movement.delta == correction.oldAmount - correction.newAmount &&
+                    movement.bagId == original.bagId && movement.time == original.time) {
+                    "Invalid stock correction audit"
+                }
+            }
+            correction.replacementMovement?.let { id ->
+                require(id in movesById || repo.dao.isDeleted("movement", id)) { "Missing corrected-source movement" }
+            }
         }
     }
     suspend fun keepBoth(id:String)=change("resolution") {
@@ -274,6 +529,17 @@ class SyncEngine(private val repo:Repository) {
     suspend fun selectVersion(id:String,groupId:String)=change("resolution") {
         val c=requireNotNull(dao.conflict(id)){"This conflict changed; refresh"};val data=JSONObject(c.data);val ids=data.getJSONArray("groups").let{a->(0 until a.length()).map{a.getString(it)}}
         require(groupId in ids)
+        if (data.has("reviewReason") && groupId == "$id:accept-backup") {
+            val alternatives = data.getJSONArray("rows")
+            for (index in 0 until alternatives.length()) {
+                val alternative = alternatives.getJSONObject(index)
+                if (alternative.getString("group") != "$id:retain-current") continue
+                val expected = SyncRow.from(alternative.getJSONObject("change"))
+                require(SyncRows.read(db, expected.table, expected.key).singleOrNull()?.value == expected.value) {
+                    "Shared records changed after this backup review. Reopen the backup to review current versions."
+                }
+            }
+        }
         val values = dao.group(groupId)?.let(::rows) ?: run {
             val alternative = requireNotNull(data.optJSONObject("restoredAlternatives")?.optJSONArray(groupId)) {
                 "This backup lacks the complete change group. Correct the record manually."

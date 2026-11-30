@@ -59,7 +59,12 @@ fun SyncReviewScreen(vm:PumpViewModel,s:Settings,close:()->Unit,manualRecord:(St
                         val entries=(0 until array.length()).map{array.getJSONObject(it)}.filter{it.has("group")}.groupBy{it.getString("group")}
                         entries.entries.forEachIndexed {index,(group,values)->
                             val deletion=values.any{val r=SyncRow.from(it.getJSONObject("change"));r.value==null && r.table in listOf("sessions","feedings","bags","pump_profiles","formula_profiles")}
-                            val label=if(deletion)"Confirm deletion" else "Use recorded version ${index+1}"
+                            val label = when {
+                                group.endsWith(":retain-current") -> if (data.optString("reviewReason") == "RESTORE") "Keep deletion" else "Keep current records"
+                                group.endsWith(":accept-backup") -> if (data.optString("reviewReason") == "RESTORE") "Restore backup records" else "Use backup records"
+                                deletion -> "Confirm deletion"
+                                else -> "Use recorded version ${index + 1}"
+                            }
                             TextButton({confirmation=label to {vm.launch{vm.repo.sync.selectVersion(c.id,group)}}}){Text(label)}
                         }
                     } else {

@@ -30,12 +30,47 @@ data class SyncCorrection(@PrimaryKey val id:String,val originalMovement:String,
 @Entity(tableName="shared_journey")
 data class SharedJourney(@PrimaryKey val id:String="journey",val name:String="",val start:String="",val end:String="")
 
+// Keep each projected cursor row below Android's cursor window, including on API 26.
+private const val PAYLOAD_SLICE = 65_536
+private const val GROUP_COLUMNS =
+    "id,dataset,origin,sequence,context,digest,kind,importEvent,length(payload) AS payloadLength," +
+        "CASE WHEN length(payload)<=65536 THEN payload ELSE '' END AS payload"
+
+data class SyncGroupHeader(@Embedded val value: SyncGroup, val payloadLength: Int)
+
 @Dao interface SyncDao {
     @Query("SELECT * FROM sync_local WHERE id=1") suspend fun local():SyncLocal?
     @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun local(value:SyncLocal)
-    @Query("SELECT * FROM sync_groups WHERE dataset=:dataset ORDER BY origin,sequence") suspend fun groups(dataset:String):List<SyncGroup>
+    @Query("SELECT " + GROUP_COLUMNS + " FROM sync_groups WHERE dataset=:dataset ORDER BY origin,sequence")
+    suspend fun groupHeaders(dataset: String): List<SyncGroupHeader>
+    suspend fun groups(dataset: String): List<SyncGroup> = groupHeaders(dataset).map { loadGroup(it) }
+    @Query("SELECT EXISTS(SELECT 1 FROM sync_groups WHERE dataset=:dataset AND origin=:origin AND sequence=:sequence)")
+    suspend fun hasSequence(dataset:String,origin:String,sequence:Long):Boolean
+    @Query("SELECT EXISTS(SELECT 1 FROM sync_groups AS g LEFT JOIN sync_receipts AS r ON g.id=r.id WHERE g.dataset=:dataset AND (r.outcome IS NULL OR r.outcome!='applied'))")
+    suspend fun hasUnappliedGroups(dataset:String):Boolean
+    @Query("SELECT " + GROUP_COLUMNS + " FROM sync_groups WHERE dataset=:dataset AND origin='checkpoint' AND sequence=0")
+    suspend fun checkpointHeader(dataset: String): SyncGroupHeader?
+    suspend fun checkpoint(dataset: String): SyncGroup? = checkpointHeader(dataset)?.let { loadGroup(it) }
+    @Query("DELETE FROM sync_groups WHERE dataset=:dataset") suspend fun clearGroups(dataset:String)
     @Insert suspend fun group(value:SyncGroup)
-    @Query("SELECT * FROM sync_groups WHERE id=:id") suspend fun group(id:String):SyncGroup?
+    @Query("SELECT " + GROUP_COLUMNS + " FROM sync_groups WHERE id=:id")
+    suspend fun groupHeader(id: String): SyncGroupHeader?
+    @Query("SELECT substr(payload,:position,:length) FROM sync_groups WHERE id=:id")
+    suspend fun payloadSlice(id: String, position: Long, length: Int): String?
+    suspend fun group(id: String): SyncGroup? = groupHeader(id)?.let { loadGroup(it) }
+
+    private suspend fun loadGroup(header: SyncGroupHeader): SyncGroup {
+        if (header.payloadLength <= PAYLOAD_SLICE) return header.value
+        val payload = buildString {
+            var position = 1L
+            while (position <= header.payloadLength) {
+                // SQLite counts Unicode code points. It never splits a supplementary character.
+                append(requireNotNull(payloadSlice(header.value.id, position, PAYLOAD_SLICE)))
+                position += PAYLOAD_SLICE
+            }
+        }
+        return header.value.copy(payload = payload)
+    }
     @Query("SELECT * FROM sync_receipts WHERE id=:id") suspend fun receipt(id:String):SyncReceipt?
     @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun receipt(value:SyncReceipt)
     @Query("SELECT * FROM sync_dirty") suspend fun dirty():List<SyncDirty>

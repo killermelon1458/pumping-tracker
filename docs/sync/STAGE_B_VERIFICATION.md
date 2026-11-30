@@ -21,3 +21,25 @@ Stage C production cryptography and pairing remain subject to design review unde
 | In-place Android upgrade | Passed from published development artifact 1.5.6-dev to the 1.5.7-dev candidate, using a synthetic schema 8 database. All 12 tables checked, including existing preferences stored in the legacy overlay. |
 
 The focused suite does not cover every Android workflow. The shared review and held inventory paths passed the cases listed above. Physical testing, larger histories, checkpoint compaction and recovery beyond the retained journal remain unverified. This is a Stage B engineering checkpoint for review. Stage C has its own authorization and reviewed-security gate.
+
+## Stage B acceptance candidate `1.6.0-dev`
+
+The follow-up keeps Room 9 and native backup v7. Business data remains in its original tables. Checkpoints retain the settled projection, causal cut, deletion markers, decisions, import summaries and active coupled inventory links. Compaction drops superseded journal payloads and resolved backup alternatives. Exact acknowledged digests and atomic installation prevent replacing a meanwhile-changed history. Durable operation receipts and the retained cut prevent duplicate inventory effects or replay resurrection. A compatible tail already received before the checkpoint is retained and replayed. Incompatible unsent work prevents replacement and stays available for reconciliation.
+
+Linked imports preserve current data on ordinary backup merge even after the older version is compacted. An explicitly requested restoration stages a shared review and leaves the deletion in effect pending confirmation. Restoration resolves dependent records together with their original IDs and removes only the corresponding deletion markers. The UI exposes both retaining and restoring the deleted records. Existing independent native and legacy import paths remain available.
+
+Replay uses indexed dependency prerequisites and compressed gap intervals. Semantic review limits time-based comparisons to eligible pairs and groups bag numbers separately. Large SQLite payloads use bounded cursor rows, including when a single retained checkpoint exceeds the standard cursor window. The populated 2,500-operation workload is a regression fixture, with data-size and history-distribution limits beyond the tested workload still to be measured against a real transport.
+
+The engine accepts trusted logical inputs. Active peer authorization, quorum collection, bounded network segmentation and asynchronous delivery are coordinator and carrier responsibilities. A replica with work outside the cut and an incompatible causal context still requires reconciliation before checkpoint recovery. The app preserves those writes. Secure pairing and cross-route delivery remain Stage C work under the [Revision 2 consumer contract](STAGE_C_E2EE_INTEGRATION.md).
+
+### Final regression run
+
+| Check | Result |
+|---|---|
+| Debug unit/integration tests | 548 passed, including 60 synchronization cases across Robolectric API 26 and 35. |
+| Release unit/integration tests | 548 passed, including the same 60 synchronization cases. |
+| Android UI and instrumentation | 180 passed on Android 16/API 36.1, including legacy SAF, linked restoration confirmation, and a multi-megabyte Unicode journal read. |
+| Tooling | 25 Python tests passed. |
+| Debug and release lint | Both passed with zero errors. Debug reported 21 warnings and release reported 12. |
+
+The final suites had zero skipped tests. The work-in-progress legacy SAF test initially inherited a linked synthetic store from another test. The final suite gives the independent workflow its own explicit setup and retains its original assertions. The local versioned BUILD_INFO report records the staged APK's identity, exact source commit, checksum and installation evidence.

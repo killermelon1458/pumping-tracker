@@ -62,7 +62,13 @@ class LegacySafWorkflowTest {
 
     @Test
     fun safImportCancelMergeAgainReplaceSafetyAndExport() {
-        val app = compose.activity.application as PumpingApp
+        val app = compose.activity.application as SyntheticTestApplication
+        // This workflow exercises an independent library, regardless of previous sync UI tests.
+        runBlocking {
+            app.db.clearAllTables()
+            app.repository.saveSession(Session(start = 1_000_000, end = 1_060_000,
+                activeSeconds = 60, volume = 30_000))
+        }
         val fixture =
             instrumentation.context.assets
                 .open("legacy/synthetic_fixture.pumping")
