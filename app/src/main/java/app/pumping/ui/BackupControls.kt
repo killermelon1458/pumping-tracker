@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.pumping.PumpViewModel
 import app.pumping.data.*
+import app.pumping.sync.SharedImportPreview
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +36,8 @@ fun BackupControls(vm: PumpViewModel) {
     var text by remember { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<LegacyPreview?>(null) }
     var nativeCounts by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var sharedPreview by remember { mutableStateOf<SharedImportPreview?>(null) }
+    var approveShared by remember { mutableStateOf(false) }
     var mode by remember { mutableStateOf("Merge") }
     var applySettings by remember { mutableStateOf(false) }
     var zone by remember { mutableStateOf(ZoneId.systemDefault().id) }
@@ -114,6 +117,8 @@ fun BackupControls(vm: PumpViewModel) {
                     try {
                         val selected =
                             withContext(Dispatchers.IO) { BackupFiles.read(resolver, uri) }
+                        sharedPreview = null
+                        approveShared = false
                         mode = "Merge"
                         applySettings = false
                         zone = ZoneId.systemDefault().id
@@ -123,7 +128,7 @@ fun BackupControls(vm: PumpViewModel) {
                                     LegacyFormat.parseJson(selected)
                                 }
                             require(
-                                root.opt("format") == "Pumping" && root.optInt("version") in 1..6
+                                root.opt("format") == "Pumping" && root.optInt("version") in 1..7
                             ) {
                                 "Not a supported native Pumping backup. Original iPhone backups must use the .pumping envelope."
                             }
@@ -131,12 +136,14 @@ fun BackupControls(vm: PumpViewModel) {
                             nativeCounts =
                                 root.getJSONArray("sessions").length() to
                                     root.getJSONArray("bags").length()
+                            sharedPreview = withContext(Dispatchers.IO) { backup.sharedPreview(selected) }
                             preview = null
                         } else {
                             preview =
                                 withContext(Dispatchers.IO) {
                                     legacy.preview(legacy.prepare(selected, ZoneId.of(zone)))
                                 }
+                            sharedPreview = withContext(Dispatchers.IO) { legacy.sharedPreview(requireNotNull(preview).plan) }
                             nativeCounts = null
                         }
                         text = selected
@@ -155,6 +162,8 @@ fun BackupControls(vm: PumpViewModel) {
                         if (replace) LegacyImportMode.REPLACE else LegacyImportMode.MERGE,
                         preferences,
                         replaceConfirmed = replace,
+                        sharedConfirmed = sharedPreview?.linked == true && approveShared,
+                        reviewStamp = sharedPreview?.reviewStamp,
                     )
                 }
                 vm.app.reminders.restore(vm.app)
@@ -239,21 +248,33 @@ fun BackupControls(vm: PumpViewModel) {
                         Text(
                             "Previously deleted: ${p.deletedPumps} pumps · ${p.deletedStash} stash events. Merge keeps these deleted; confirmed Replace can restore them."
                         )
-                    Choices(listOf("Merge", "Replace"), mode) { mode = it }
+                    SharedImportNotice(sharedPreview, approveShared) { approveShared = it }
+                    if (sharedPreview == null) Choices(listOf("Merge", "Replace"), mode) { mode = it }
                     Text(
-                        if (mode == "Merge")
+                        if (sharedPreview != null)
+                            "Review how these records will enter shared history."
+                        else if (mode == "Merge")
                             "Existing imported IDs keep local edits. Conflicts reject the entire import."
                         else
-                            "Replace removes all current sessions, bags, ledger, feeding/formula records and audits. ${currentFeedings.size} feeding records will be removed; iOS cannot restore them. First save a native v6 safety backup, then confirm."
+                            "Replace removes all current sessions, bags, ledger, feeding/formula records and audits. ${currentFeedings.size} feeding records will be removed; iOS cannot restore them. First save a native v7 safety backup, then confirm."
                     )
                     Field("Source time zone", zone, { zone = it })
                     TextButton(
                         {
                             vm.launch {
-                                preview =
+                                busy = true
+                                approveShared = false
+                                try {
                                     withContext(Dispatchers.IO) {
-                                        legacy.preview(legacy.prepare(text!!, ZoneId.of(zone)))
+                                        val plan = legacy.prepare(requireNotNull(text), ZoneId.of(zone))
+                                        legacy.preview(plan) to legacy.sharedPreview(plan)
+                                    }.let { (local, shared) ->
+                                        preview = local
+                                        sharedPreview = shared
                                     }
+                                } finally {
+                                    busy = false
+                                }
                             }
                         },
                         enabled = !busy,
@@ -285,7 +306,7 @@ fun BackupControls(vm: PumpViewModel) {
                         } else importLegacy(p, false, applySettings)
                     },
                     enabled =
-                        !busy && zone == p.plan.zone && (mode == "Replace" || p.conflicts == 0),
+                        !busy && zone == p.plan.zone && (sharedPreview?.let { approveShared } ?: (mode == "Replace" || p.conflicts == 0)),
                 ) {
                     Text(if (mode == "Replace") "Save safety backup" else "Import")
                 }
@@ -317,8 +338,9 @@ fun BackupControls(vm: PumpViewModel) {
                     Text(
                         "${counts.first} sessions · ${counts.second} bags · $nativeFeedingCount feedings. Identical records are skipped. Conflicts reject the complete import."
                     )
-                    Choices(listOf("Merge","Replace"),mode) {mode=it}
-                    if(mode=="Replace") Text("Replace removes all current records, including ${currentFeedings.size} feedings, formulas and withdrawal audits. Older files may contain no Feeding data. Save a native v6 safety backup before confirming.")
+                    SharedImportNotice(sharedPreview, approveShared) { approveShared = it }
+                    if (sharedPreview == null) Choices(listOf("Merge","Replace"),mode) {mode=it}
+                    if(mode=="Replace") Text("Replace removes all current records, including ${currentFeedings.size} feedings, formulas and withdrawal audits. Older files may contain no Feeding data. Save a native v7 safety backup before confirming.")
                     Toggle(
                         "Restore supported preferences",
                         applySettings,
@@ -340,7 +362,7 @@ fun BackupControls(vm: PumpViewModel) {
                         vm.launch {
                             try {
                                 withContext(Dispatchers.IO) {
-                                    backup.import(selected, applyLegacySettings = applySettings)
+                                    backup.import(selected, applyLegacySettings = applySettings, sharedConfirmed = sharedPreview?.linked == true && approveShared, reviewStamp = sharedPreview?.reviewStamp)
                                 }
                                 vm.app.reminders.restore(vm.app)
                                 text = null
@@ -351,7 +373,7 @@ fun BackupControls(vm: PumpViewModel) {
                             }
                         }
                     },
-                    enabled = !busy,
+                    enabled = !busy && (sharedPreview == null || approveShared),
                 ) {
                     Text(if(mode=="Replace") "Save safety backup" else "Import")
                 }
@@ -402,4 +424,14 @@ fun BackupControls(vm: PumpViewModel) {
             },
         )
     }
+}
+
+
+@Composable
+private fun SharedImportNotice(preview: SharedImportPreview?, approved: Boolean, onApproval: (Boolean) -> Unit) {
+    if (preview == null) return
+    Text("${preview.newRecords} new · ${preview.duplicates} unchanged · ${preview.conflicts} conflicts · ${preview.deleted} previously deleted")
+    Text("Accepted changes enter shared history. Conflicting versions remain available for review. Previously deleted records stay suppressed.")
+    Text("Replacing records requires separating the dataset first.")
+    Toggle("Approve import into shared history", approved, onApproval)
 }

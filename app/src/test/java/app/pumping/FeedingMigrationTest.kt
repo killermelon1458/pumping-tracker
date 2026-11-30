@@ -38,24 +38,24 @@ class FeedingMigrationTest {
                     e.optJSONArray("indices")?.let { a -> for(n in 0 until a.length())old.execSQL(sql(a.getJSONObject(n).getString("createSql"))) }
                     source.openHelper.readableDatabase.query("SELECT * FROM $table").use { c ->
                         while(c.moveToNext()) {
-                            val values=c.columnNames.indices.map<Int,Any?> { n -> when(c.getType(n)){android.database.Cursor.FIELD_TYPE_NULL->null;android.database.Cursor.FIELD_TYPE_INTEGER->c.getLong(n);else->c.getString(n)} }.toTypedArray()
-                            old.execSQL("INSERT INTO $table (${c.columnNames.joinToString()}) VALUES (${c.columnNames.joinToString{"?"}})",values)
+                            val columns=c.columnNames.filterNot { table=="bags" && it=="originId" };val values=columns.map { c.getColumnIndexOrThrow(it) }.map<Int,Any?> { n -> when(c.getType(n)){android.database.Cursor.FIELD_TYPE_NULL->null;android.database.Cursor.FIELD_TYPE_INTEGER->c.getLong(n);else->c.getString(n)} }.toTypedArray()
+                            old.execSQL("INSERT INTO $table (${columns.joinToString()}) VALUES (${columns.joinToString{"?"}})",values)
                         }
                     }
                 }
                 val setup=schema.getJSONArray("setupQueries");for(i in 0 until setup.length())old.execSQL(setup.getString(i));old.version=6
             } finally {old.close()}
-            val upgraded=Room.databaseBuilder(context,PumpDatabase::class.java,name).addMigrations(MIGRATION_6_7, MIGRATION_7_8).allowMainThreadQueries().build()
+            val upgraded=Room.databaseBuilder(context,PumpDatabase::class.java,name).addMigrations(MIGRATION_6_7, MIGRATION_7_8, app.pumping.sync.MIGRATION_8_9).allowMainThreadQueries().build()
             try {
                 val target=Repository(upgraded)
-                assertEquals(r.dao.allSessions().toSet(),target.dao.allSessions().toSet());assertEquals(r.dao.allBags(),target.dao.allBags());assertEquals(r.dao.allMovements().toSet(),target.dao.allMovements().toSet());assertEquals(r.dao.deletions(),target.dao.deletions());assertEquals(r.dao.allPhases(),target.dao.allPhases());assertEquals(r.dao.allPumpProfiles(),target.dao.allPumpProfiles());assertEquals(r.dao.legacyRecords().toSet(),target.dao.legacyRecords().toSet());assertEquals(r.dao.legacyMetadata().toSet(),target.dao.legacyMetadata().toSet())
+                assertEquals(r.dao.allSessions().toSet(),target.dao.allSessions().toSet());assertEquals(r.dao.allBags().map { it.copy(originId = "") },target.dao.allBags());assertEquals(r.dao.allMovements().toSet(),target.dao.allMovements().toSet());assertEquals(r.dao.deletions(),target.dao.deletions());assertEquals(r.dao.allPhases(),target.dao.allPhases());assertEquals(r.dao.allPumpProfiles(),target.dao.allPumpProfiles());assertEquals(r.dao.legacyRecords().toSet(),target.dao.legacyRecords().toSet());assertEquals(r.dao.legacyMetadata().toSet(),target.dao.legacyMetadata().toSet())
                 assertTrue(target.feeding.allFeedings().isEmpty())
                 val formula=FormulaProfile(name="Synthetic formula");target.saveFormula(formula)
                 val f=target.saveFeeding(Feeding(start=3603000,total=20000,source=FeedingSource.FORMULA,formulaProfileId=formula.id),listOf(FeedingWithdrawalRequest(bagId=bag.id,amount=30000)))
                 target.deleteFormula(formula.id);assertEquals(formula.name,target.feeding.feeding(f.id)!!.formulaName)
                 target.deleteBag(bag.id);assertEquals(20000L,target.feeding.feeding(f.id)!!.total);assertNull(target.feeding.allWithdrawals().single().movementId)
                 upgraded.openHelper.readableDatabase.query("PRAGMA foreign_key_check").use{assertEquals(0,it.count)}
-                assertEquals(8,upgraded.openHelper.readableDatabase.version)
+                assertEquals(9, upgraded.openHelper.readableDatabase.version)
             } finally {upgraded.close()}
         } finally {source.close();context.deleteDatabase(name)}
     }

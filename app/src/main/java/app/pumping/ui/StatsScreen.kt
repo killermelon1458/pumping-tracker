@@ -171,7 +171,7 @@ fun StatsScreen(
                 Text("${if(corrections>0)"Withdrawn" else "Used"} ${quantity(used,s)}")
                 if(corrections>0)Text("Explicit stock corrections: +${quantity(corrections,s)}")
                 Text("Net ${quantity(added-used+corrections,s)}", color = MaterialTheme.colorScheme.secondary)
-                Text("Current inventory: ${quantity(bags.sumOf{it.remaining},s)}")
+                Text("Current inventory: ${quantity(bags.sumOf{it.available},s)}")
                 Text("Inventory totals are independent of Pump filters.", style = MaterialTheme.typography.bodySmall)
             }
         }

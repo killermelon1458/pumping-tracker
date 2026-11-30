@@ -1,12 +1,22 @@
 package app.pumping.data
 
 import androidx.room.withTransaction
+import app.pumping.sync.*
 import app.pumping.domain.*
 import kotlinx.coroutines.flow.first
 import org.json.*
 
 /** Versioned local backup. Conflicting IDs or bag numbers reject the entire import. */
 class Backup(private val repo: Repository, private val settings: SettingsStore) {
+    internal suspend fun sharedPreview(text: String): SharedImportPreview? {
+        if (!repo.sync.localState().linked) return null
+        val incoming = withParsedBackup(settings) { temp ->
+            Backup(temp, settings).importRecords(text)
+            SyncRows.snapshot(temp.db).values.toList()
+        }
+        return repo.db.withTransaction { repo.importPreview(incoming) }
+    }
+
     suspend fun export(): String {
         val current = settings.settings.first()
         val preferences =
@@ -24,12 +34,13 @@ class Backup(private val repo: Repository, private val settings: SettingsStore) 
                 .put("savings", current.savingsPerLiter)
                 .put("feedingMinutes", current.feedingMinutes)
                 .put("feedingReference", current.feedingReference.name)
-        return repo.db.withTransaction {
+        return repo.mutate("maintenance") {
             repo.dao.reconcileDeletedLinks()
             repo.dao.synchronizeLegacyReservations()
             JSONObject()
                 .put("format", "Pumping")
-                .put("version", 6)
+                .put("version", 7)
+                .put("sync_business", repo.syncBusinessSnapshot())
                 .put("feedings", JSONArray().apply { repo.feeding.allFeedings().forEach { put(feedingJson(it)) } })
                 .put("formula_profiles", JSONArray().apply { repo.feeding.allFormulas().forEach { put(formulaJson(it)) } })
                 .put("feeding_withdrawals", JSONArray().apply { repo.feeding.allWithdrawals().forEach { put(withdrawalJson(it)) } })
@@ -85,6 +96,7 @@ class Backup(private val repo: Repository, private val settings: SettingsStore) 
                                 JSONObject()
                                     .put("id", b.id)
                                     .put("number", b.number)
+                                    .put("originId", b.originId)
                                     .put("stored", b.stored)
                                     .put("initial", b.initial)
                                     .put("location", b.location)
@@ -167,12 +179,15 @@ class Backup(private val repo: Repository, private val settings: SettingsStore) 
         }
     }
 
-    suspend fun import(text: String, applyLegacySettings: Boolean = false, replace: Boolean = false, replaceConfirmed: Boolean = false) {
+    suspend fun import(text:String,applyLegacySettings:Boolean=false,replace:Boolean=false,replaceConfirmed:Boolean=false,importEventId:String=newId(),sharedConfirmed:Boolean=false,separateDataset:Boolean=false,restoreDeleted:Boolean=false,reviewStamp:String?=null) =
+        performImport(repo,settings,text,applyLegacySettings,replace,replaceConfirmed,importEventId,sharedConfirmed,separateDataset,restoreDeleted,reviewStamp)
+
+    internal suspend fun importRecords(text: String, applyLegacySettings: Boolean = false, replace: Boolean = false, replaceConfirmed: Boolean = false) {
         require(!replace || replaceConfirmed) { "Replace requires explicit confirmation and a safety backup" }
         require(text.length <= LegacyFormat.MAX_BYTES) { "Backup exceeds 20 MB." }
         val root = LegacyFormat.parseJson(text)
-        val version = LegacyFormat.integer(root.get("version"),1,6)
-        require(root.getString("format") == "Pumping" && version in 1..6) {
+        val version = LegacyFormat.integer(root.get("version"),1,7)
+        require(root.getString("format") == "Pumping" && version in 1..7) {
             "Unsupported backup format"
         }
         validateNativeBackupFields(root, version)
@@ -232,6 +247,7 @@ class Backup(private val repo: Repository, private val settings: SettingsStore) 
                     j.getLong("expires"),
                     j.getString("notes"),
                     j.nullString("sourceSession"),
+                    if(version>=7)j.getString("originId") else "",
                 )
             }
         val inputMoves =
@@ -351,8 +367,9 @@ class Backup(private val repo: Repository, private val settings: SettingsStore) 
         require(inputSessions.all { s -> s.pumpProfileId == null || inputProfiles.any { it.id == s.pumpProfileId } }) {
             "Missing pump profile in backup"
         }
-        repo.db.withTransaction {
+        repo.mutate {
             if (replace) repo.clearAllRecordsForReplacement()
+            if(version>=7)repo.restoreSyncBusiness(root)
             val incomingState = DeletedRecords(incomingDeletions)
             require(
                 repo.feeding.allFeedings().none { incomingState.contains("feeding",it.id) } &&
@@ -398,7 +415,7 @@ class Backup(private val repo: Repository, private val settings: SettingsStore) 
             ) {
                 "Duplicate backup IDs"
             }
-            require(bags.map { it.number }.distinct().size == bags.size) { "Duplicate bag numbers" }
+
             bags.forEach { b ->
                 require(
                     b.number > 0 &&
@@ -411,7 +428,7 @@ class Backup(private val repo: Repository, private val settings: SettingsStore) 
                 require(b.sourceSession == null || sessions.any { it.id == b.sourceSession }) {
                     "Missing source session"
                 }
-                validateInventoryLedger(b,moves.filter { it.bagId==b.id },allowReturns=version>=5)
+                if(version<7 || !repo.db.syncDao().reviews().any{r->val c=conflictFromJson(JSONObject(r.snapshot));val a=JSONArray(c.bags);(0 until a.length()).any{a.getString(it)==b.id}}) validateInventoryLedger(b,moves.filter { it.bagId==b.id },allowReturns=version>=5,allowCorrections=version>=7)
             }
             require(moves.all { m -> bags.any { it.id == m.bagId } }) { "Missing bag" }
             sessions.forEach { s ->
@@ -430,7 +447,7 @@ class Backup(private val repo: Repository, private val settings: SettingsStore) 
             val oldM = repo.dao.allMovements().associateBy { it.id }
             require(
                 sessions.all { oldS[it.id] == null || oldS[it.id] == it } &&
-                    bags.all { oldB[it.id] == null || oldB[it.id] == it } &&
+                    bags.all { oldB[it.id] == null || oldB[it.id] == it || oldB[it.id]?.copy(originId = it.originId) == it && (it.originId.isBlank() || oldB[it.id]?.originId.isNullOrBlank()) } &&
                     moves.all { oldM[it.id] == null || oldM[it.id] == it }
             ) {
                 "Backup conflicts with existing records; import into an empty installation or use a matching backup"
@@ -441,7 +458,7 @@ class Backup(private val repo: Repository, private val settings: SettingsStore) 
             val unionMoves = oldM.values.toList() + moves.filter { it.id !in oldM }
             val unionBags = oldB.values.toList() + bags.filter { it.id !in oldB }
             unionBags.forEach { b ->
-                validateInventoryLedger(b,unionMoves.filter { it.bagId==b.id },allowReturns=true)
+                if(version<7 || !repo.db.syncDao().reviews().any{r->JSONArray(conflictFromJson(JSONObject(r.snapshot)).bags).toString().contains(JSONObject.quote(b.id))}) validateInventoryLedger(b,unionMoves.filter { it.bagId==b.id },allowReturns=true,allowCorrections=version>=7)
             }
             (oldS.values.toList() + sessions.filter { it.id !in oldS }).forEach { s ->
                 require(
@@ -450,9 +467,7 @@ class Backup(private val repo: Repository, private val settings: SettingsStore) 
                     "Merged allocations exceed pump output"
                 }
             }
-            require(bags.all { b -> oldB.values.none { it.number == b.number && it.id != b.id } }) {
-                "Bag number conflicts with existing inventory"
-            }
+
             inputProfiles.filter { it.id !in oldProfiles }.forEach { repo.dao.insertPumpProfile(it) }
             sessions.filter { it.id !in oldS }.forEach { repo.dao.insertSession(it) }
             phases.filter { it.sessionId !in oldS }.forEach { repo.dao.insertPhase(it) }

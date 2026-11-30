@@ -31,6 +31,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun PumpingRoot(vm: PumpViewModel) {
     val s by vm.settings.collectAsStateWithLifecycle()
+    val conflicts by vm.syncConflicts.collectAsStateWithLifecycle()
     val feedings by vm.feedings.collectAsStateWithLifecycle()
     val openFeeding by vm.openFeeding.collectAsStateWithLifecycle()
     val sessions by vm.sessions.collectAsStateWithLifecycle()
@@ -45,6 +46,8 @@ fun PumpingRoot(vm: PumpViewModel) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var sheet by rememberSaveable { mutableStateOf("") }
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
+    var resolutionId by rememberSaveable { mutableStateOf<String?>(null) }
+    fun closeRecord(){sheet=if(resolutionId!=null)"sync" else "";resolutionId=null}
     var bagId by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(openFeeding) { if(openFeeding) {tab=4;vm.openFeeding.value=false} }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -115,6 +118,9 @@ fun PumpingRoot(vm: PumpViewModel) {
             }
         ) { padding ->
             Box(Modifier.padding(padding)) {
+                Column {
+                    if(conflicts.isNotEmpty()) TextButton({sheet="sync"},Modifier.fillMaxWidth().testTag("sync-conflict-banner")) {Text("${conflicts.size} unresolved ${if(conflicts.size==1)"conflict" else "conflicts"} · Review")}
+                    Box(Modifier.weight(1f)) {
                 tabState.SaveableStateProvider(tab) {
                     when (tab) {
                         0 ->
@@ -157,6 +163,8 @@ fun PumpingRoot(vm: PumpViewModel) {
                         3 -> ProfileScreen(vm, s, requestNotification, { sheet = it })
                     }
                 }
+                    }
+                }
             }
         }
         if (sheet.isNotEmpty())
@@ -170,6 +178,11 @@ fun PumpingRoot(vm: PumpViewModel) {
             ) {
                 Surface(Modifier.fillMaxSize().systemBarsPadding()) {
                     when (sheet) {
+                        "sync" -> SyncReviewScreen(vm,s,{sheet=""},{table,id,conflict->
+                            val exists=if(table=="sessions")sessions.any{it.id==id} else feedings.any{it.id==id}
+                            if(exists){resolutionId=conflict;editId=id;sheet=if(table=="sessions")"session" else "feeding"}
+                            else vm.error.value="Select a recorded version first, then correct its details."
+                        })
                         "session" ->
                             if (editId != timer.id || timer.draftEnd > 0)
                                 SessionEditor(
@@ -178,7 +191,8 @@ fun PumpingRoot(vm: PumpViewModel) {
                                     sessions.find { it.id == editId },
                                     if (editId == timer.id) timer else null,
                                     requestNotification,
-                                    { sheet = "" },
+                                    { closeRecord() },
+                                    resolutionId=resolutionId,
                                 )
                         "timer" ->
                             TimerScreen(
@@ -201,7 +215,7 @@ fun PumpingRoot(vm: PumpViewModel) {
                                 { sheet = "" },
                                 { sheet = "reminderSettings" },
                             )
-                        "feeding" -> if(editId==null || feedings.any{it.id==editId}) FeedingEditor(vm,s,feedings.find{it.id==editId},requestNotification,{sheet=""}) else Text("Loading feeding…")
+                        "feeding" -> if(editId==null || feedings.any{it.id==editId}) FeedingEditor(vm,s,feedings.find{it.id==editId},requestNotification,{closeRecord()},resolutionId=resolutionId) else Text("Loading feeding…")
                         "feedingManual" -> FeedingReminderScreen(vm,s,requestNotification,{sheet=""})
                         "feedingReminder" -> FeedingAutomaticSettingsScreen(vm,s,requestNotification,{sheet=""})
                         "formulas" -> FormulaManager(vm,{sheet=""})

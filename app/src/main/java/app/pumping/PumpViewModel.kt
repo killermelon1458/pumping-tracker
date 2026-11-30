@@ -14,6 +14,7 @@ import kotlinx.coroutines.sync.withLock
 class PumpViewModel(application: Application) : AndroidViewModel(application) {
     val app = application as PumpingApp
     val repo = app.repository
+    val syncConflicts=repo.db.syncDao().conflicts().stateIn(viewModelScope,SharingStarted.Eagerly,emptyList())
     val store = app.settings
     val feedings = repo.feeding.feedings().stateIn(viewModelScope,SharingStarted.Eagerly,emptyList())
     val formulas = repo.feeding.formulas().stateIn(viewModelScope,SharingStarted.Eagerly,emptyList())
@@ -43,6 +44,7 @@ class PumpViewModel(application: Application) : AndroidViewModel(application) {
         get() = Global.getInt(app.contentResolver, Global.BOOT_COUNT, 0)
 
     init {
+        launch { repo.sync.audit() }
         launch { combine(store.settings,repo.feeding.feedings()) { s,rows ->
             listOf(s.feedingMinutes,s.feedingReference,s.feedingAutomatic,rows.map { Triple(it.id,it.start,it.end) })
         }.distinctUntilChanged().collect { app.feedingReminders.restore(app) } }

@@ -10,7 +10,7 @@ enum class PumpType(val label: String, val shortLabel: String) {
     OTHER("Other/Custom", "Other"),
 }
 
-@Entity(tableName = "pump_profiles", indices = [Index(value = ["nickname"], unique = true), Index("type")])
+@Entity(tableName = "pump_profiles", indices = [Index("nickname"), Index("type")])
 data class PumpProfile(
     @PrimaryKey val id: String = newId(),
     val type: PumpType = PumpType.STATIONARY,

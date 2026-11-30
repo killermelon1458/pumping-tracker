@@ -1,6 +1,7 @@
 package app.pumping.data
 
 import app.pumping.domain.Volume
+import app.pumping.sync.*
 import org.json.*
 
 internal fun formulaJson(p: FormulaProfile) = JSONObject().put("id",p.id).put("name",p.name).put("brand",p.brand).put("variant",p.variant).put("notes",p.notes).put("archived",p.archived).put("created",p.created).put("updated",p.updated).put("revision",p.revision)
@@ -39,14 +40,14 @@ internal fun parseFeedingBackup(root: JSONObject, version: Int): FeedingBackupDa
     return FeedingBackupData(formulas,feedings,withdrawals)
 }
 
-internal fun validateWithdrawalLinks(rows: List<FeedingWithdrawal>, feedings: List<Feeding>, bags: List<Bag>, moves: List<Movement>) {
+internal fun validateWithdrawalLinks(rows: List<FeedingWithdrawal>, feedings: List<Feeding>, bags: List<Bag>, moves: List<Movement>, resolve: (String,String)->String = {_,id->id}, historicalLabels:Boolean=false) {
     require(rows.map{it.movementRecordId}.distinct().size==rows.size) { "Duplicate inventory operation identity" }
     val reversalIds=rows.mapNotNull{it.reversalRecordId};require(reversalIds.distinct().size==reversalIds.size && reversalIds.none { id -> rows.any{it.movementRecordId==id} }) { "Duplicate reversal operation identity" }
     for(w in rows) {
         require(listOf(w.id,w.feedingRecordId,w.bagRecordId,w.movementRecordId).all{it.isNotBlank() && it.length<=512}) { "Invalid withdrawal identity" }
         require(w.amount in 1..Volume.MAX && w.bagNumber>0 && w.time>=0 && w.feedingStart>=0 && w.created>=0 && w.updated>=w.created && w.revision>0) { "Invalid withdrawal metadata" }
-        require(w.feedingId==null || (w.feedingId==w.feedingRecordId && feedings.any{it.id==w.feedingId})) { "Missing feeding relationship" }
-        require(w.bagId==null || (w.bagId==w.bagRecordId && bags.any{it.id==w.bagId && it.number==w.bagNumber && w.time>=it.stored})) { "Missing bag relationship" }
+        require(w.feedingId==null || (w.feedingId==resolve("feedings",w.feedingRecordId) && feedings.any{it.id==w.feedingId})) { "Missing feeding relationship" }
+        require(w.bagId==null || (w.bagId==resolve("bags",w.bagRecordId) && bags.any{it.id==w.bagId && (historicalLabels || it.number==w.bagNumber) && w.time>=it.stored})) { "Missing bag relationship" }
         require(w.movementId==null || (w.movementId==w.movementRecordId && w.bagId!=null && moves.any{it.id==w.movementId && it.bagId==w.bagId && it.kind=="Feeding" && it.delta== -w.amount && it.time==w.time})) { "Invalid linked withdrawal movement" }
         if(w.reversedAt==null) require(w.reversalMovementId==null && w.reversalRecordId==null) { "Unexpected reversal relationship" }
         else {
@@ -71,7 +72,8 @@ internal suspend fun Repository.mergeFeedingBackup(input: FeedingBackupData, del
     require(formulas.all{ oldP[it.id]?.let { old -> old==it } ?: true } && feedings.all{oldF[it.id]?.let{old->old==it}?:true} && withdrawals.all{oldW[it.id]?.let{old->old==it}?:true}) { "Feeding/formula/withdrawal IDs conflict. Import changed nothing." }
     require(formulas.all { p -> oldP.values.none{it.id!=p.id && it.name.equals(p.name,true)} }) { "Formula names conflict" }
     val combinedW=oldW.values.toList()+withdrawals.filter{it.id !in oldW}
-    validateWithdrawalLinks(combinedW,oldF.values.toList()+feedings.filter{it.id !in oldF},bags,moves)
+    val aliases=db.syncDao().aliases()
+    validateWithdrawalLinks(combinedW,oldF.values.toList()+feedings.filter{it.id !in oldF},bags,moves,{table,id->canonicalAlias(aliases,table,id)},historicalLabels=true)
     formulas.filter{it.id !in oldP}.forEach { feeding.insertFormula(it) }
     feedings.filter{it.id !in oldF}.forEach { feeding.insertFeeding(it) }
     withdrawals.filter{it.id !in oldW}.forEach { feeding.insertWithdrawal(it) }
@@ -81,4 +83,5 @@ internal suspend fun Repository.clearAllRecordsForReplacement() {
     feeding.clearWithdrawals();feeding.clearFeedings();feeding.clearFormulas()
     dao.clearMovements();dao.clearBags();dao.clearSessions();dao.clearPumpProfiles()
     dao.clearLegacyRecords();dao.clearLegacyMetadata();dao.clearDeletions()
+    listOf("sync_corrections","sync_decisions","sync_reviews","sync_imports","sync_aliases","shared_journey").forEach{db.openHelper.writableDatabase.execSQL("DELETE FROM `$it`")}
 }

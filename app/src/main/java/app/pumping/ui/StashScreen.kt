@@ -34,11 +34,12 @@ fun StashScreen(
         if (period == "Week") today.minusDays(6).plusWeeks(offset.toLong())
         else today.withDayOfMonth(1).plusMonths(offset.toLong())
     val until = if (period == "Week") from.plusDays(7) else from.plusMonths(1)
-    val ledger = moves.filter { it.time >= dayStart(from) && it.time < dayStart(until) }
+    val heldIds=bags.filter{it.held}.map{it.bag.id}.toSet()
+    val ledger = moves.filter {it.bagId !in heldIds && it.time >= dayStart(from) && it.time < dayStart(until) }
     val added = inventorySummary(ledger).added
     val corrections = inventorySummary(ledger).corrections
     val used = -ledger.filter { it.delta < 0 }.sumOf { it.delta }
-    val active = bags.filter { it.remaining > 0 }
+    val active = bags.filter { it.available > 0 }
     var showAll by rememberSaveable { mutableStateOf(false) }
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -79,7 +80,7 @@ fun StashScreen(
                         Column(Modifier.weight(1f)) {
                             Text(location, style = MaterialTheme.typography.labelSmall)
                             Text(
-                                Volume.format(selected.sumOf { it.remaining }, s.displayUnit),
+                                Volume.format(selected.sumOf { it.available }, s.displayUnit),
                                 color = MaterialTheme.colorScheme.secondary,
                                 style = MaterialTheme.typography.titleLarge,
                             )
@@ -92,6 +93,7 @@ fun StashScreen(
                 }
             }
         }
+        if(heldIds.isNotEmpty()) item {CardBlock {Text("Inventory on hold");Text("Held bags are excluded from available milk and confirmed ledger summaries. Review the conflict banner before using them.");bags.filter{it.held}.forEach {b->Text("Bag ${bagLabel(b.bag,bags.map{it.bag})} · ${if(b.remaining<0)"Recorded shortage: ${quantity(-b.remaining,s)}" else "Allocation needs review"}")}}}
         if (active.isEmpty())
             item {
                 CardBlock {
@@ -117,7 +119,7 @@ fun StashScreen(
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
-                        Text("#${b.bag.number}", color = MaterialTheme.colorScheme.secondary)
+                        Text(bagLabel(b.bag,bags.map{it.bag}), color = MaterialTheme.colorScheme.secondary)
                         Text(quantity(b.remaining, s), fontWeight = FontWeight.Bold)
                     }
                     Text(b.bag.location, style = MaterialTheme.typography.labelMedium)
@@ -135,9 +137,9 @@ fun StashScreen(
                 CardBlock(
                     Modifier.testTag("bag-record-${b.bag.id}").clickable { detail(b.bag.id) }
                 ) {
-                    Text("Bag #${b.bag.number}")
+                    Text("Bag ${bagLabel(b.bag,bags.map{it.bag})}")
                     Text(
-                        "${dateTime(b.bag.stored,s)} · ${quantity(b.remaining,s)} remaining · ${b.bag.location}"
+                        "${dateTime(b.bag.stored,s)} · ${if(b.held)"On hold" else "${quantity(b.remaining,s)} remaining"} · ${b.bag.location}"
                     )
                 }
             }
@@ -322,8 +324,8 @@ fun UsageEditor(
     }
     LaunchedEffect(selected, bag?.bag?.id) {
         if (quantityFor != selected && (selected.isEmpty() || bag != null)) {
-            defaultQuantity = bag?.remaining ?: 0
-            amount = bag?.let { Volume.format(it.remaining,inputUnit,5) } ?: ""
+            defaultQuantity = bag?.available ?: 0
+            amount = bag?.let { Volume.format(it.available,inputUnit,5) } ?: ""
             quantityFor = selected
         }
         if (initialSnapshot == null && quantityFor == selected) initialSnapshot = snapshot()
@@ -373,16 +375,16 @@ fun UsageEditor(
             when (section) {
                 "bag" -> CardBlock {
                     Text("Bag Number")
-                    if (bags.none { it.remaining > 0 }) Text("No milk available. Add a bag first.")
+                    if (bags.none { it.available > 0 }) Text("No milk available. Add a bag first.")
                     bags
-                        .filter { it.remaining > 0 }
+                        .filter { it.available > 0 }
                         .forEach { b ->
                             FilterChip(
                                 selected == b.bag.id,
                                 { selected = b.bag.id; defaultQuantity = b.remaining; amount = Volume.format(b.remaining,inputUnit,5); quantityFor = selected },
                                 label = {
                                     Text(
-                                        "#${b.bag.number} · ${quantity(b.remaining,s)} · ${b.bag.location}"
+                                        "${bagLabel(b.bag,bags.map{it.bag})} · ${quantity(b.available,s)} · ${b.bag.location}"
                                     )
                                 },
                             )
@@ -430,12 +432,12 @@ fun BagDetail(
             ) {
                 item {
                     Heading("Bag #${b.bag.number}")
-                    Text("${quantity(b.remaining,s)} remaining · ${b.bag.location}")
+                    Text("${if(b.held)"On hold" else "${quantity(b.remaining,s)} remaining"} · ${b.bag.location}")
                     Text("Stored: ${dateTime(b.bag.stored,s)}")
                     Text("Estimated expiry: ${dateTime(b.bag.expires,s)}")
                     if (b.bag.notes.isNotEmpty()) Text(b.bag.notes)
                 }
-                if (b.remaining > 0)
+                if (b.available > 0)
                     item {
                         Button(use) { Text("Use milk") }
                         Choices(

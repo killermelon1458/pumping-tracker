@@ -19,6 +19,7 @@ fun SessionEditor(
     timer: TimerState?,
     notification: () -> Unit,
     close: () -> Unit,
+    resolutionId:String?=null,
 ) {
     val layout = rememberEditorLayout(EditorKind.PUMP, vm.store)
     val pumps by vm.pumps.collectAsStateWithLifecycle()
@@ -315,7 +316,8 @@ fun SessionEditor(
                             )
                         }
                     else emptyList()
-                vm.save(session, allocations, if (reminder) remindAt else null, phaseInputs.records(draftId))
+                if(resolutionId==null) vm.save(session, allocations, if (reminder) remindAt else null, phaseInputs.records(draftId))
+                else vm.repo.sync.resolveEditing(resolutionId){vm.save(session, allocations, if (reminder) remindAt else null, phaseInputs.records(draftId))}
                 vm.app.reminders.restore(vm.app)
                 close()
             } finally {

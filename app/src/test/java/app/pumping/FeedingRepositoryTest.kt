@@ -82,7 +82,7 @@ class FeedingRepositoryTest {
         val profile=FormulaProfile(name="Synthetic");repo.saveFormula(profile)
         repo.addBag(Allocation(100000,"Freezer",180),500);val b=repo.dao.allBags().single()
         repo.saveFeeding(record(FeedingSource.MIXED,bm=40000,fm=60000).copy(formulaProfileId=profile.id,notes="Synthetic feeding",end=2000),listOf(FeedingWithdrawalRequest(bagId=b.id,amount=50000)))
-        repo.archiveFormula(profile.id,true);val text=backup(repo).export();assertEquals(6,JSONObject(text).getInt("version"))
+        repo.archiveFormula(profile.id,true);val text=backup(repo).export();assertEquals(7, JSONObject(text).getInt("version"))
         val other=memory();try{val r=Repository(other);backup(r).import(text);backup(r).import(text);assertEquals(repo.feeding.allFeedings(),r.feeding.allFeedings());assertEquals(repo.feeding.allFormulas(),r.feeding.allFormulas());assertEquals(repo.feeding.allWithdrawals(),r.feeding.allWithdrawals());assertEquals(repo.dao.allMovements(),r.dao.allMovements())}finally{other.close()}
         assertTrue(runCatching{LegacyBackup(repo,SettingsStore(context,repo.dao)).export()}.isFailure)
         val malformed=JSONObject(text);malformed.getJSONArray("feedings").getJSONObject(0).put("total",99999)
@@ -90,6 +90,6 @@ class FeedingRepositoryTest {
     }
     @Test fun oldNativeVersionsImportWithoutInventingFeedingRecords()=runBlocking {
         val root=JSONObject(backup(repo).export());root.remove("feedings");root.remove("formula_profiles");root.remove("feeding_withdrawals")
-        for(version in 1..4){val j=JSONObject(root.toString()).put("version",version);if(version<4)j.remove("session_phases");if(version<3)j.remove("pump_profiles");backup(repo).import(j.toString());assertTrue(repo.feeding.allFeedings().isEmpty())}
+        for(version in 1..4){val j=JSONObject(root.toString()).asHistoricalBackup(version);if(version<4)j.remove("session_phases");if(version<3)j.remove("pump_profiles");backup(repo).import(j.toString());assertTrue(repo.feeding.allFeedings().isEmpty())}
     }
 }

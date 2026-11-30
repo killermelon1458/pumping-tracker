@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
+import app.pumping.sync.SharedJourney
 import app.pumping.domain.PumpReference
 import app.pumping.domain.TimerState
 import app.pumping.domain.EditorKind
@@ -55,9 +56,10 @@ data class Settings(
 }
 
 class SettingsStore(
-    context: Context,
+    internal val context: Context,
     private val dao: PumpDao? = null,
     isolatedStore: DataStore<Preferences>? = null,
+    private val sharedJourneyWriter:(suspend(SharedJourney,Boolean)->Unit)? = null,
 ) {
     private val store = isolatedStore ?: context.pumpStore
     // Layouts are device-local UI preferences, not imported/exported record metadata.
@@ -78,7 +80,7 @@ class SettingsStore(
     }
 
     val settings =
-        combine(store.data, dao?.legacyPreferences() ?: flowOf(null)) { stored, imported ->
+        combine(store.data, dao?.legacyPreferences() ?: flowOf(null), dao?.sharedJourney() ?: flowOf(null)) { stored, imported, journey ->
             val p = stored.toMutablePreferences()
             if (imported != null) {
                 val values = normalizedUnitPreferences(JSONObject(imported.json))
@@ -114,6 +116,8 @@ class SettingsStore(
                     }
                 }
             }
+            if(journey==null && sharedJourneyWriter!=null && listOf("child","goalStart","goalEnd").any{p[stringPreferencesKey(it)]?.isNotBlank()==true})
+                sharedJourneyWriter.invoke(SharedJourney(name=p[stringPreferencesKey("child")] ?: "",start=p[stringPreferencesKey("goalStart")] ?: "",end=p[stringPreferencesKey("goalEnd")] ?: ""),true)
             Settings(
                 pumpingInputUnit = p[stringPreferencesKey("pumpingInputUnit")] ?: previousInput,
                 feedingInputUnit = p[stringPreferencesKey("feedingInputUnit")] ?: previousInput,
@@ -138,9 +142,9 @@ class SettingsStore(
                 nextPump = p[longPreferencesKey("nextPump")] ?: 0,
                 pumpReference = PumpReference.from(p[stringPreferencesKey("pumpReference")]),
                 morningHour = p[intPreferencesKey("morningHour")] ?: 7,
-                child = p[stringPreferencesKey("child")] ?: "",
-                goalStart = p[stringPreferencesKey("goalStart")] ?: "",
-                goalEnd = p[stringPreferencesKey("goalEnd")] ?: "",
+                child = journey?.name ?: p[stringPreferencesKey("child")] ?: "",
+                goalStart = journey?.start ?: p[stringPreferencesKey("goalStart")] ?: "",
+                goalEnd = journey?.end ?: p[stringPreferencesKey("goalEnd")] ?: "",
                 partsAt = p[longPreferencesKey("partsAt")] ?: 0,
                 partsDays = p[intPreferencesKey("partsDays")] ?: 30,
                 expiryAlerts = p[booleanPreferencesKey("expiryAlerts")] ?: false,
@@ -221,6 +225,10 @@ class SettingsStore(
         }
 
     suspend fun string(key: String, value: String) {
+        if(key in listOf("child","goalStart","goalEnd") && sharedJourneyWriter!=null) {
+            val current=settings.first();sharedJourneyWriter.invoke(SharedJourney(name=if(key=="child")value else current.child,start=if(key=="goalStart")value else current.goalStart,end=if(key=="goalEnd")value else current.goalEnd),false);return
+        }
+
         // Legacy setters are retained for explicit older callers/test fixtures, never used by editors.
         val keys = when (key) {
             "unit" -> INPUT_UNIT_KEYS + "displayUnit"

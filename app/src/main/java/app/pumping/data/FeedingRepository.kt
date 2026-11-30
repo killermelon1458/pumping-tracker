@@ -1,13 +1,15 @@
 package app.pumping.data
 
 import androidx.room.withTransaction
+import app.pumping.sync.*
 import app.pumping.domain.Volume
 import app.pumping.domain.validateInventoryLedger
 
 val Repository.feeding: FeedingDao get() = db.feedingDao()
 
-suspend fun Repository.saveFormula(profile: FormulaProfile) = db.withTransaction {
+suspend fun Repository.saveFormula(profile: FormulaProfile) = mutate {
     require(!dao.isDeleted("formula", profile.id)) { "This formula was deleted; create a new profile" }
+    sync.requireEditable("formula_profiles",profile.id)
     validateFormulaProfile(profile)
     require(feeding.allFormulas().none { it.id != profile.id && it.name.equals(profile.name, true) }) { "That formula name is already used. Add a distinguishing name." }
     val old = feeding.formula(profile.id)
@@ -19,21 +21,22 @@ suspend fun Repository.archiveFormula(id: String, archived: Boolean) {
     saveFormula(requireNotNull(feeding.formula(id)) { "Formula no longer exists" }.copy(archived = archived))
 }
 
-suspend fun Repository.deleteFormula(id: String) = db.withTransaction {
+suspend fun Repository.deleteFormula(id: String) = mutate {
     requireNotNull(feeding.formula(id)) { "Formula already deleted" }
     // ON DELETE SET NULL retains each recorded name snapshot.
     feeding.deleteFormula(id); dao.markDeleted(DeletionMarker("formula", id))
 }
 
-suspend fun Repository.defaultFormula(): String? = db.withTransaction {
+suspend fun Repository.defaultFormula(): String? = mutate {
     feeding.allFeedings().filter { it.source in listOf(FeedingSource.FORMULA, FeedingSource.MIXED) }
         .maxWithOrNull(compareBy<Feeding> { it.updated }.thenBy { it.id })?.formulaProfileId
         ?.let { feeding.formula(it)?.takeUnless { p -> p.archived }?.id }
 }
 
 /** An intake edit never rewrites previously committed stock operations. New request IDs are retry-safe. */
-suspend fun Repository.saveFeeding(value: Feeding, requests: List<FeedingWithdrawalRequest> = emptyList()) = db.withTransaction {
+suspend fun Repository.saveFeeding(value: Feeding, requests: List<FeedingWithdrawalRequest> = emptyList()) = mutate {
     require(!dao.isDeleted("feeding", value.id)) { "This feeding was deleted. Create a new log." }
+    sync.requireEditable("feedings",value.id)
     val old = feeding.feeding(value.id)
     val profile = value.formulaProfileId?.let { requireNotNull(feeding.formula(it)) { "Formula no longer exists" } }
     require(profile?.archived != true || old?.formulaProfileId == profile.id) { "Choose an active formula or Unspecified" }
@@ -59,6 +62,7 @@ suspend fun Repository.saveFeeding(value: Feeding, requests: List<FeedingWithdra
             require(prior.feedingRecordId == saved.id && prior.bagRecordId == request.bagId && prior.amount == request.amount) { "Withdrawal ID conflicts with an existing operation" }
             continue
         }
+        sync.requireAvailable(request.bagId)
         val bag = requireNotNull(dao.bag(request.bagId)) { "Selected bag was deleted" }
         require(saved.start >= bag.stored) { "Withdrawal cannot precede bag storage" }
         require(request.amount <= dao.remaining(bag.id)) { "Withdrawal exceeds available milk in bag #${bag.number}" }
@@ -72,24 +76,25 @@ suspend fun Repository.saveFeeding(value: Feeding, requests: List<FeedingWithdra
     saved
 }
 
-suspend fun Repository.deleteFeeding(id: String) = db.withTransaction {
+suspend fun Repository.deleteFeeding(id: String) = mutate {
+    sync.requireEditable("feedings",id)
     requireNotNull(feeding.feeding(id)) { "Feeding already deleted" }
     dao.markDeleted(DeletionMarker("feeding", id))
     // Preserve actual stock removal and audit snapshots. No automatic milk credit.
     feeding.deleteFeeding(id)
 }
 
-suspend fun Repository.unlinkFeedingWithdrawal(id: String, confirmed: Boolean) = db.withTransaction {
+suspend fun Repository.unlinkFeedingWithdrawal(id: String, confirmed: Boolean) = mutate {
     require(confirmed) { "Confirm unlinking; inventory will remain unchanged" }
     val w = requireNotNull(feeding.withdrawal(id)) { "Withdrawal no longer exists" }
     if (w.feedingId != null) feeding.updateWithdrawal(w.copy(feedingId = null, updated = maxOf(System.currentTimeMillis(),Math.addExact(w.updated,1)), revision = Math.addExact(w.revision,1)))
 }
 
 /** Correct a recorded stock mistake explicitly; never automatically return unconsumed milk. */
-suspend fun Repository.reverseFeedingWithdrawal(id: String, confirmed: Boolean, now: Long = System.currentTimeMillis()) = db.withTransaction {
+suspend fun Repository.reverseFeedingWithdrawal(id: String, confirmed: Boolean, now: Long = System.currentTimeMillis()) = mutate {
     require(confirmed) { "Confirm reversing this stock withdrawal" }
     val w = requireNotNull(feeding.withdrawal(id)) { "Withdrawal no longer exists" }
-    if (w.reversedAt != null) return@withTransaction // Idempotent retry after successful confirmation.
+    if (w.reversedAt != null) return@mutate // Idempotent retry after successful confirmation.
     val bag = requireNotNull(w.bagId?.let { dao.bag(it) }) { "This bag was deleted; its stock cannot be restored" }
     require(w.movementId != null && dao.allMovements().any { it.id == w.movementId && it.bagId == bag.id && it.delta == -w.amount }) { "Original stock operation is unavailable" }
     require(now >= w.time && dao.remaining(bag.id) + w.amount <= bag.initial) { "Reversal would create an invalid inventory balance" }

@@ -80,7 +80,7 @@ class FeedingStockIntegrityTest {
     }
     @Test fun stashOnlyUseNeverCreatesIntakeAndOldReplaceRequiresConfirmation()=runBlocking {
         val b=bag();repo.useBag(b.id,25000,"Feeding",1000,"");assertTrue(repo.feeding.allFeedings().isEmpty());assertTrue(repo.feeding.allWithdrawals().isEmpty())
-        repo.saveFeeding(Feeding(start=2000,total=20000));val current=backup(repo).export();val older=JSONObject(current).put("version",4).apply{remove("feedings");remove("formula_profiles");remove("feeding_withdrawals")}.toString()
+        repo.saveFeeding(Feeding(start=2000,total=20000));val current=backup(repo).export();val older=JSONObject(current).asHistoricalBackup(4).apply{remove("feedings");remove("formula_profiles");remove("feeding_withdrawals")}.toString()
         assertTrue(runCatching{backup(repo).import(older,replace=true)}.isFailure);assertEquals(1,repo.feeding.allFeedings().size)
         backup(repo).import(older,replace=true,replaceConfirmed=true);assertTrue(repo.feeding.allFeedings().isEmpty());assertEquals(75000L,repo.dao.remaining(b.id))
     }

@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import app.pumping.*
 import app.pumping.data.*
+import app.pumping.sync.*
 import app.pumping.domain.*
 import java.time.LocalDate
 
@@ -28,6 +29,7 @@ fun ProfileScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item { Heading("Profile") }
+        item {CardBlock {TextButton({open("sync")}){Text("Synchronization · conflict review")}}}
         item {
             CardBlock {
                 Text(
@@ -135,9 +137,7 @@ fun GoalEditor(vm: PumpViewModel, s: Settings, close: () -> Unit) {
                 val a = LocalDate.parse(start)
                 val b = LocalDate.parse(end)
                 require(b > a) { "Goal end must follow start" }
-                vm.store.string("child", child)
-                vm.store.string("goalStart", a.toString())
-                vm.store.string("goalEnd", b.toString())
+                vm.repo.saveSharedJourney(SharedJourney(name=child,start=a.toString(),end=b.toString()))
                 close()
             }
         },

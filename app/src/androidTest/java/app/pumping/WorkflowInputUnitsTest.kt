@@ -108,7 +108,9 @@ class WorkflowInputUnitsTest {
         }
         feed();compose.onNodeWithTag("Total consumed (oz)").performTextInput("1")
         compose.onNodeWithText("Add bag withdrawal",substring=false).performScrollTo().performClick()
-        compose.onNodeWithTag("feeding-bag-${bag.id}").performClick()
+        val bagTag = "feeding-bag-${bag.id}"
+        compose.waitUntil(10000) { compose.onAllNodesWithTag(bagTag).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(bagTag).performClick()
         compose.onNodeWithTag("Withdraw bag #${bag.number} (oz)").performScrollTo().performTextReplacement("2")
         toggle("mL")
         compose.onNodeWithTag("Withdraw bag #${bag.number} (mL)").performScrollTo().assertTextContains(Volume.format(Volume.parse("2","oz"),"mL",5))

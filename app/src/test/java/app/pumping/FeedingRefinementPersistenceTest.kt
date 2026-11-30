@@ -32,13 +32,13 @@ class FeedingRefinementPersistenceTest {
                 formulaProfileId=if(s.formula)p.id else null,breastfeeding=s.nursing,breastfeedingVolume=measured)
             repo.saveFeeding(f)
         }
-        repo.archiveFormula(p.id,true);val text=backup(repo).export();assertEquals(6,JSONObject(text).getInt("version"))
+        repo.archiveFormula(p.id,true);val text=backup(repo).export();assertEquals(7, JSONObject(text).getInt("version"))
         val target=Room.inMemoryDatabaseBuilder(context,PumpDatabase::class.java).allowMainThreadQueries().build()
         try{val r=Repository(target);repeat(2){backup(r).import(text)};assertEquals(repo.feeding.allFeedings(),r.feeding.allFeedings());assertEquals(repo.feeding.allFormulas(),r.feeding.allFormulas())}finally{target.close()}
     }
     @Test fun oldV5SourcesAndZeroAmountsAreNotReinterpreted()=runBlocking {
         for(source in FeedingSource.entries)repo.feeding.insertFeeding(Feeding(start=1000,total=if(source==FeedingSource.MIXED)30000 else 0,source=source,breastMilk=if(source==FeedingSource.MIXED)10000 else null,formula=if(source==FeedingSource.MIXED)20000 else null))
-        val old=JSONObject(backup(repo).export()).put("version",5);val fs=old.getJSONArray("feedings");for(i in 0 until fs.length()){fs.getJSONObject(i).remove("breastfeeding");fs.getJSONObject(i).remove("breastfeedingVolume")}
+        val old=JSONObject(backup(repo).export()).asHistoricalBackup(5);val fs=old.getJSONArray("feedings");for(i in 0 until fs.length()){fs.getJSONObject(i).remove("breastfeeding");fs.getJSONObject(i).remove("breastfeedingVolume")}
         val rows=repo.feeding.allFeedings();db.clearAllTables();repeat(2){backup(repo).import(old.toString())};assertEquals(rows,repo.feeding.allFeedings());assertTrue(repo.feeding.allFeedings().none{it.breastfeeding})
         assertTrue(runCatching{repo.saveFeeding(Feeding(start=2000,total=0))}.isFailure)
         repo.saveFeeding(repo.feeding.allFeedings().first{it.source==FeedingSource.UNKNOWN}.copy(notes="Synthetic preserved zero"));Unit
@@ -63,8 +63,8 @@ class FeedingRefinementPersistenceTest {
             val cols=old.rawQuery("PRAGMA table_info($table)",null).use{c->buildList{while(c.moveToNext())add(c.getString(1))}}
             db.openHelper.readableDatabase.query("SELECT ${cols.joinToString()} FROM $table").use{c->while(c.moveToNext()){val values=cols.indices.map<Int,Any?>{n->when(c.getType(n)){android.database.Cursor.FIELD_TYPE_NULL->null;android.database.Cursor.FIELD_TYPE_INTEGER->c.getLong(n);else->c.getString(n)}}.toTypedArray();old.execSQL("INSERT INTO $table (${cols.joinToString()}) VALUES (${cols.joinToString{"?"}})",values)}}
         };val setup=schema.getJSONArray("setupQueries");for(i in 0 until setup.length())old.execSQL(setup.getString(i));old.version=7}finally{old.close()}
-        val upgraded=Room.databaseBuilder(context,PumpDatabase::class.java,name).addMigrations(MIGRATION_7_8).allowMainThreadQueries().build()
-        try{val r=Repository(upgraded);assertEquals(repo.feeding.allFeedings(),r.feeding.allFeedings());assertEquals(repo.feeding.allFormulas(),r.feeding.allFormulas());assertEquals(repo.feeding.allWithdrawals(),r.feeding.allWithdrawals());assertEquals(repo.dao.allBags(),r.dao.allBags());assertEquals(repo.dao.allMovements(),r.dao.allMovements());assertEquals(8,upgraded.openHelper.readableDatabase.version);upgraded.openHelper.readableDatabase.query("PRAGMA foreign_key_check").use{assertEquals(0,it.count)}}finally{upgraded.close();context.deleteDatabase(name)}
+        val upgraded=Room.databaseBuilder(context,PumpDatabase::class.java,name).addMigrations(MIGRATION_7_8, app.pumping.sync.MIGRATION_8_9).allowMainThreadQueries().build()
+        try{val r=Repository(upgraded);assertEquals(repo.feeding.allFeedings(),r.feeding.allFeedings());assertEquals(repo.feeding.allFormulas(),r.feeding.allFormulas());assertEquals(repo.feeding.allWithdrawals(),r.feeding.allWithdrawals());assertEquals(repo.dao.allBags().map { it.copy(originId = "") },r.dao.allBags());assertEquals(repo.dao.allMovements(),r.dao.allMovements());assertEquals(9, upgraded.openHelper.readableDatabase.version);upgraded.openHelper.readableDatabase.query("PRAGMA foreign_key_check").use{assertEquals(0,it.count)}}finally{upgraded.close();context.deleteDatabase(name)}
     }
     @Test fun invalidNursingAndNewZeroBottleAmountsCannotCreateRecordsOrStock()=runBlocking {
         for(f in listOf(Feeding(start=1000,total=0),Feeding(start=1000,total=0,source=FeedingSource.BREAST_MILK),Feeding(start=1000,total=0,source=FeedingSource.FORMULA),Feeding(start=1000,total=0,source=FeedingSource.FORMULA,breastfeeding=true),Feeding(start=1000,total=1000,breastfeedingVolume=0),Feeding(start=1000,total=0,breastfeeding=true,breastfeedingVolume=-1),Feeding(start=1000,total=1000,breastfeeding=true)))assertTrue(runCatching{repo.saveFeeding(f)}.isFailure)

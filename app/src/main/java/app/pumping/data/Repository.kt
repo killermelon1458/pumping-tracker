@@ -1,14 +1,17 @@
 package app.pumping.data
 
 import androidx.room.withTransaction
+import app.pumping.sync.*
 import app.pumping.domain.*
 
 data class Allocation(val volume: Long, val location: String, val days: Int, val notes: String = "")
 
-class Repository(val db: PumpDatabase) {
+class Repository(val db: PumpDatabase, internal val journalEnabled:Boolean=true) {
     val dao = db.dao()
+    val sync by lazy { SyncEngine(this) }
 
-    suspend fun savePumpProfile(profile: PumpProfile) = db.withTransaction {
+    suspend fun savePumpProfile(profile: PumpProfile) = mutate {
+        sync.requireEditable("pump_profiles",profile.id)
         validatePumpProfile(profile)
         require(dao.allPumpProfiles().none { it.id != profile.id && it.nickname.equals(profile.nickname, ignoreCase = true) }) {
             "That nickname is already used by another pump. Choose another nickname."
@@ -16,20 +19,21 @@ class Repository(val db: PumpDatabase) {
         if (dao.pumpProfile(profile.id) == null) dao.insertPumpProfile(profile) else dao.updatePumpProfile(profile)
     }
 
-    suspend fun archivePumpProfile(id: String, archived: Boolean) = db.withTransaction {
+    suspend fun archivePumpProfile(id: String, archived: Boolean) = mutate {
         val profile = requireNotNull(dao.pumpProfile(id)) { "This pump no longer exists" }
         dao.updatePumpProfile(profile.copy(archived = archived))
     }
 
-    suspend fun defaultPumpProfile(): String? = db.withTransaction {
+    suspend fun defaultPumpProfile(): String? = mutate {
         dao.lastSavedSession()?.pumpProfileId?.let { id -> dao.pumpProfile(id)?.takeUnless { it.archived }?.id }
     }
 
     suspend fun saveSession(s: Session, bags: List<Allocation> = emptyList(), phases: List<SessionPhase>? = null) =
-        db.withTransaction {
+        mutate {
             require(!dao.isDeleted("session", s.id)) {
                 "This session was deleted. Create a new log instead."
             }
+            sync.requireEditable("sessions",s.id)
             validateSession(s)
             val intervals = phases ?: dao.phases(s.id)
             validateSessionPhases(s, intervals)
@@ -54,7 +58,7 @@ class Repository(val db: PumpDatabase) {
         }
 
     suspend fun deletionPlan(target: DeleteTarget, id: String): DeletionPlan =
-        db.withTransaction {
+        mutate {
             val selected =
                 if (target == DeleteTarget.BAG)
                     requireNotNull(dao.bag(id)) { "This bag was already deleted." }
@@ -84,11 +88,13 @@ class Repository(val db: PumpDatabase) {
         }
 
     suspend fun delete(plan: DeletionPlan, includeRelated: Boolean = false) =
-        db.withTransaction {
+        mutate {
             require(deletionPlan(plan.target, plan.id) == plan) {
                 "These records changed. Refresh the deletion details and review them again."
             }
+            plan.deletedSession(includeRelated)?.let{sync.requireEditable("sessions",it.id)}
             val removed = plan.deletedBags(includeRelated)
+            removed.forEach{sync.requireEditable("bags",it.id)}
             val raw = dao.legacyRecords()
             val affected = removed.mapNotNull { it.sourceSession }.toMutableSet()
             for (b in removed) {
@@ -136,13 +142,13 @@ class Repository(val db: PumpDatabase) {
         }
 
     suspend fun deleteSession(id: String, deleteLinkedBags: Boolean = false) =
-        db.withTransaction { delete(deletionPlan(DeleteTarget.SESSION, id), deleteLinkedBags) }
+        mutate { delete(deletionPlan(DeleteTarget.SESSION, id), deleteLinkedBags) }
 
     suspend fun deleteBag(id: String, deleteOriginatingSession: Boolean = false) =
-        db.withTransaction { delete(deletionPlan(DeleteTarget.BAG, id), deleteOriginatingSession) }
+        mutate { delete(deletionPlan(DeleteTarget.BAG, id), deleteOriginatingSession) }
 
     suspend fun addBag(a: Allocation, time: Long) =
-        db.withTransaction { addBagInternal(a, time, null) }
+        mutate { addBagInternal(a, time, null) }
 
     private suspend fun addBagInternal(a: Allocation, time: Long, source: String?) {
         require(a.volume in 1..Volume.MAX && a.days in 1..3650) {
@@ -162,6 +168,7 @@ class Repository(val db: PumpDatabase) {
                 expires = expiry(time, a.days),
                 notes = a.notes,
                 sourceSession = source,
+                originId = sync.replicaId(),
             )
         dao.insertBag(bag)
         dao.insertMovement(
@@ -170,7 +177,8 @@ class Repository(val db: PumpDatabase) {
     }
 
     suspend fun useBag(id: String, amount: Long, reason: String, time: Long, notes: String) =
-        db.withTransaction {
+        mutate {
+            sync.requireAvailable(id)
             val bag = requireNotNull(dao.bag(id)) { "Bag not found" }
             require(reason in listOf("Feeding", "Donation", "Other", "Discard")) {
                 "Choose a usage reason"
@@ -186,7 +194,8 @@ class Repository(val db: PumpDatabase) {
         }
 
     suspend fun transfer(id: String, location: String, days: Int, now: Long) =
-        db.withTransaction {
+        mutate {
+            sync.requireAvailable(id)
             val b = requireNotNull(dao.bag(id))
             require(location in listOf("Fridge", "Freezer", "Deep Freezer") && days in 1..3650)
             require(dao.remaining(id) > 0)

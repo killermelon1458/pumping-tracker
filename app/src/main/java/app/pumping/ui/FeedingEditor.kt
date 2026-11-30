@@ -25,7 +25,7 @@ private fun decodeWithdrawals(text:String):List<WithdrawalDraft> {
 private fun encodeWithdrawals(rows:List<WithdrawalDraft>)=JSONArray().apply{rows.forEach{put(JSONObject().put("id",it.id).put("bag",it.bag).put("text",it.text))}}.toString()
 
 @Composable
-fun FeedingEditor(vm:PumpViewModel,s:Settings,existing:Feeding?,permission:()->Unit,close:()->Unit) {
+fun FeedingEditor(vm:PumpViewModel,s:Settings,existing:Feeding?,permission:()->Unit,close:()->Unit,resolutionId:String?=null) {
     val layout=rememberEditorLayout(EditorKind.FEEDING,vm.store)
     val profiles by vm.formulas.collectAsStateWithLifecycle()
     val bags by vm.bags.collectAsStateWithLifecycle()
@@ -154,7 +154,7 @@ fun FeedingEditor(vm:PumpViewModel,s:Settings,existing:Feeding?,permission:()->U
         } catch(e:Exception){error=e.message ?: "Check feeding values";return}
         busy=true
         vm.launch { try {
-            vm.repo.saveFeeding(record,withdrawals)
+            if(resolutionId==null)vm.repo.saveFeeding(record,withdrawals) else vm.repo.sync.resolveEditing(resolutionId){vm.repo.saveFeeding(record,withdrawals)}
             val current=vm.store.settings.first()
             if(current.feedingMinutes!=interval || current.feedingReference.name!=referenceName || current.feedingAutomatic!=autoReminder)
                 vm.app.feedingReminders.options(vm.app,interval,PumpReference.valueOf(referenceName),autoReminder)
@@ -240,9 +240,9 @@ fun FeedingEditor(vm:PumpViewModel,s:Settings,existing:Feeding?,permission:()->U
                     Box {
                         TextButton({bagMenu=true},enabled=LocalEditorInteraction.current && !selection.nursingOnly){Text("Add bag withdrawal")}
                         DropdownMenu(bagMenu,{bagMenu=false}) {
-                            val available=bags.filter{it.remaining>0 && requests.none{r->r.bag==it.bag.id}}
+                            val available=bags.filter{it.available>0 && requests.none{r->r.bag==it.bag.id}}
                             if(available.isEmpty())DropdownMenuItem(text={Text("No available bags; feeding can be saved without Stash")},onClick={bagMenu=false})
-                            available.forEach { b ->DropdownMenuItem(text={Text("Bag #${b.bag.number} · ${quantity(b.remaining,s)} available")},onClick={requestsText=encodeWithdrawals(requests+WithdrawalDraft(newId(),b.bag.id,""));bagMenu=false},modifier=Modifier.testTag("feeding-bag-${b.bag.id}"))}
+                            available.forEach { b ->DropdownMenuItem(text={Text("Bag ${bagLabel(b.bag,bags.map{it.bag})} · ${quantity(b.available,s)} available")},onClick={requestsText=encodeWithdrawals(requests+WithdrawalDraft(newId(),b.bag.id,""));bagMenu=false},modifier=Modifier.testTag("feeding-bag-${b.bag.id}"))}
                         }
                     }
                 }

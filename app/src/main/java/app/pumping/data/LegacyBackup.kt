@@ -1,6 +1,7 @@
 package app.pumping.data
 
 import androidx.room.withTransaction
+import app.pumping.sync.*
 import app.pumping.domain.*
 import java.math.BigDecimal
 import java.security.MessageDigest
@@ -44,6 +45,15 @@ data class LegacyPreview(
 data class LegacyExport(val text: String, val warnings: List<String>)
 
 class LegacyBackup(private val repo: Repository, private val settings: SettingsStore) {
+    internal suspend fun sharedPreview(plan: LegacyPlan): SharedImportPreview? {
+        if (!repo.sync.localState().linked) return null
+        val incoming = withParsedBackup(settings) { temp ->
+            LegacyBackup(temp, settings).importRecords(plan)
+            SyncRows.snapshot(temp.db).values.toList()
+        }
+        return repo.db.withTransaction { repo.importPreview(incoming) }
+    }
+
     private val legacyTimestamp = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSSSSS")
 
     fun prepare(text: String, zone: ZoneId = ZoneId.systemDefault()): LegacyPlan =
@@ -343,15 +353,15 @@ class LegacyBackup(private val repo: Repository, private val settings: SettingsS
                     .map { JSONObject(it.json).getInt("bagId") }
                     .toSet()
             val conflicts =
-                unresolved.count { oldBags[it]?.id?.startsWith("legacy:bag:") == true } +
-                    sourceNumberConflicts +
+                sourceNumberConflicts +
+                    active.bags.count { bag -> oldBags[bag.number]?.let { it.id != bag.id } == true } +
+                    unresolved.count { oldBags[it]?.id?.startsWith("legacy:bag:") == true } +
                     active.records.count { r ->
                         existing[r.kind to r.id]?.let { !deleted.equivalent(it, r) } ?: false
                     } +
                     active.sessions.count {
                         it.id in oldSessions && ("pump" to it.id) !in existing
                     } +
-                    active.bags.count { b -> oldBags[b.number]?.let { it.id != b.id } == true } +
                     active.movements.count { it.id in oldMoves && ("stash" to it.id) !in existing }
             LegacyPreview(
                 plan,
@@ -363,7 +373,22 @@ class LegacyBackup(private val repo: Repository, private val settings: SettingsS
             )
         }
 
-    suspend fun import(
+    suspend fun import(plan:LegacyPlan,mode:LegacyImportMode=LegacyImportMode.MERGE,applySettings:Boolean=false,replaceConfirmed:Boolean=false,importEventId:String=newId(),sharedConfirmed:Boolean=false,separateDataset:Boolean=false,reviewStamp:String?=null) {
+        val event=SyncImportEvent(importEventId,"legacy-ios",1,syncHash(plan.root+"|"+plan.zone),System.currentTimeMillis(),repo.sync.localState().linked)
+        require(!event.shared || sharedConfirmed){"Review and approve importing these changes into shared history"}
+        if(event.shared && mode==LegacyImportMode.REPLACE)require(separateDataset){"Replace requires explicitly separating this dataset"}
+        if(event.shared && mode==LegacyImportMode.MERGE) {
+            val rows=withParsedBackup(settings){temp->LegacyBackup(temp,settings).importRecords(plan);SyncRows.snapshot(temp.db).values.toList()}
+            repo.sync.acceptImport(event,rows,false,reviewStamp)
+            if(applySettings)repo.mutate {repo.dao.putLegacyPreferences(LegacyPreferences(token=newId(),json=mergeLegacyPreferences(settings.settings.first(),JSONObject(plan.preferences)).toString()))}
+        } else repo.mutate("import",event.id) {
+            repo.db.syncDao().importEvent(event.id)?.let{require(it.digest==event.digest);return@mutate}
+            if(event.shared && separateDataset)repo.sync.separateDataset()
+            importRecords(plan,mode,applySettings,replaceConfirmed)
+            repo.db.syncDao().importEvent(event)
+        }
+    }
+    internal suspend fun importRecords(
         plan: LegacyPlan,
         mode: LegacyImportMode = LegacyImportMode.MERGE,
         applySettings: Boolean = false,
@@ -375,7 +400,7 @@ class LegacyBackup(private val repo: Repository, private val settings: SettingsS
         // Revalidate rather than trusting mutable objects used by a preview.
         val checked = parse(JSONObject(plan.root), ZoneId.of(plan.zone))
         val current = settings.settings.first()
-        repo.db.withTransaction {
+        repo.mutate {
             if (mode == LegacyImportMode.REPLACE) {
                 repo.clearAllRecordsForReplacement()
             }
@@ -459,7 +484,8 @@ class LegacyBackup(private val repo: Repository, private val settings: SettingsS
 
     suspend fun export(): LegacyExport {
         val currentSettings = settings.settings.first()
-        return repo.db.withTransaction {
+        return repo.mutate("maintenance") {
+            require(repo.dao.allBags().groupBy{it.number}.none{it.value.size>1} && repo.db.syncDao().allConflicts().isEmpty() && repo.db.syncDao().decisions().isEmpty() && repo.db.syncDao().corrections().isEmpty() && repo.db.syncDao().currentJourney()?.let{it.name.isNotBlank() || it.start.isNotBlank() || it.end.isNotBlank()}!=true) {"Legacy .pumping cannot preserve synchronization decisions, shared Journey data, conflicts, corrections or origin-qualified duplicate bag labels. Use native JSON v7."}
             require(repo.feeding.allFeedings().isEmpty() && repo.feeding.allFormulas().isEmpty() && repo.feeding.allWithdrawals().isEmpty() && repo.dao.deletions().none { it.kind in listOf("feeding","formula","feeding-withdrawal") }) { "Legacy .pumping cannot preserve Feeding records, formulas, withdrawal links or their deletion history. Use complete native JSON v6." }
             repo.dao.reconcileDeletedLinks()
             val deleted = DeletedRecords(repo.dao.deletions())

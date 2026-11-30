@@ -254,3 +254,7 @@ Owner-local permanent signing produced **1.5.5/code24**, APK SHA-256 `abedcb6f64
 ## 1.5.6 development
 
 Published 1.5.5/code24 remains immutable. The next private milestone is **1.5.6-dev/code25**, independent workflow input units; see [unit preferences](INPUT_UNITS.md). Room8/nativev6, production identity and signing protections remain unchanged. Build verification and upgrade evidence are retained under ignored `dev-builds/1.5.6-dev/`. Record the exact local source commit and APK SHA-256 in BUILD_INFO.md. No push, tag or publication is authorized.
+
+## 1.5.7 development
+
+The Stage B integration checkpoint uses **1.5.7-dev/code26** with Room 9 and native backup v7. Published 1.5.5 and prior development artifacts retain their existing identities and bytes. See [Stage B verification](sync/STAGE_B_VERIFICATION.md).

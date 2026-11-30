@@ -209,7 +209,7 @@ class UnitSettingsTest {
         store.string("pumpingInputUnit", "mL"); store.string("stashInputUnit", "mL")
         val text = backup.export()
         val root = JSONObject(text)
-        assertEquals(6, root.getInt("version"))
+        assertEquals(7, root.getInt("version"))
         assertEquals("oz", root.getJSONObject("preferences_snapshot").getString("feedingInputUnit"))
         store.string("pumpingInputUnit", "oz"); store.string("feedingInputUnit", "mL")
         backup.import(text)
@@ -218,7 +218,7 @@ class UnitSettingsTest {
         assertUnits("mL", "oz", "mL", "oz")
         job.cancelAndJoin(); open()
         assertUnits("mL", "oz", "mL", "oz")
-        assertEquals(8, db.openHelper.readableDatabase.version)
+        assertEquals(9, db.openHelper.readableDatabase.version)
     }
 
     @Test fun olderBackupGlobalAndPartialPreferencesRestoreWithoutResettingOtherChoices() = runBlocking {

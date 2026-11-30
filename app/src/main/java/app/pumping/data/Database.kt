@@ -1,6 +1,7 @@
 package app.pumping.data
 
 import androidx.room.*
+import app.pumping.sync.*
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 
@@ -32,7 +33,7 @@ data class Session(
 
 @Entity(
     tableName = "bags",
-    indices = [Index(value = ["number"], unique = true), Index("sourceSession")],
+    indices = [Index("number"), Index("sourceSession")],
     foreignKeys =
         [
             ForeignKey(
@@ -52,6 +53,7 @@ data class Bag(
     val expires: Long,
     val notes: String = "",
     val sourceSession: String? = null,
+    @ColumnInfo(defaultValue = "''") val originId: String = "",
 )
 
 @Entity(
@@ -78,10 +80,11 @@ data class Movement(
     val newLocation: String? = null,
 )
 
-data class BagBalance(@Embedded val bag: Bag, val remaining: Long)
+data class BagBalance(@Embedded val bag: Bag, val remaining: Long, val held: Boolean = false) { val available get() = if(held) 0L else remaining }
 
 @Dao
 interface PumpDao {
+    @Query("SELECT * FROM shared_journey WHERE id='journey'") fun sharedJourney(): Flow<SharedJourney?>
     @Query("SELECT * FROM session_phases ORDER BY sessionId, position") fun sessionPhases(): Flow<List<SessionPhase>>
     @Query("SELECT DISTINCT sessionId FROM session_phases") fun detailedSessionIds(): Flow<List<String>>
     @Query("SELECT * FROM session_phases ORDER BY sessionId, position") suspend fun allPhases(): List<SessionPhase>
@@ -134,7 +137,7 @@ interface PumpDao {
     @Query("DELETE FROM sessions WHERE id = :id") suspend fun deleteSession(id: String)
 
     @Query(
-        "SELECT bags.*, COALESCE(SUM(movements.delta),0) AS remaining FROM bags LEFT JOIN movements ON bags.id = movements.bagId GROUP BY bags.id ORDER BY expires"
+        "SELECT bags.*, COALESCE(SUM(movements.delta),0) AS remaining, EXISTS(SELECT 1 FROM sync_holds WHERE bagId=bags.id) AS held FROM bags LEFT JOIN movements ON bags.id = movements.bagId GROUP BY bags.id ORDER BY expires"
     )
     fun balances(): Flow<List<BagBalance>>
 
@@ -198,6 +201,8 @@ interface PumpDao {
 @Database(
     entities =
         [
+            SyncLocal::class, SyncGroup::class, SyncReceipt::class, SyncDirty::class, SyncConflict::class,
+            SyncHold::class, SyncCorrection::class, SyncDecision::class, SyncImportEvent::class, SyncReview::class, SyncAlias::class, SharedJourney::class,
             Feeding::class,
             FormulaProfile::class,
             FeedingWithdrawal::class,
@@ -211,10 +216,11 @@ interface PumpDao {
             LegacyPreferences::class,
             DeletionMarker::class,
         ],
-    version = 8,
+    version = 9,
     exportSchema = true,
 )
 abstract class PumpDatabase : RoomDatabase() {
+    abstract fun syncDao(): SyncDao
     abstract fun feedingDao(): FeedingDao
     abstract fun dao(): PumpDao
 }
