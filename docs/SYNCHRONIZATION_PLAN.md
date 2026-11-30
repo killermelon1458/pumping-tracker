@@ -1,6 +1,6 @@
 # Pumping Tracker — Synchronization Architecture and Implementation Plan
 
-**Status:** Architecture agreed in principle; Stage A approved with owner refinements; Stage B authorized
+**Status:** Architecture agreed in principle; Stage A approved with owner refinements; Stage B accepted by the owner; Stage C integration awaits the independent E2EE artifact
 
 **Baseline:** Published 1.5.5 Stable (code 24); Stage A audits completed 1.5.6-dev (code 25), source `3d48cd634cbfb8a2e9316511d039ba5e7ec7b423`, including independent input-unit preferences.
 
@@ -8,7 +8,7 @@
 
 **Audience:** Project owner and development agent
 
-**Stage A review package:** [Source-backed audit, threat model, decisions and ordering](sync/STAGE_A_AUDIT.md), [draft protocol](sync/PROTOCOL_V1_DRAFT.md) and synthetic fixtures. Stage A is approved subject to the binding decisions below. Stage B data/engine implementation is authorized; production cryptography and transports retain their separate gates. This plan remains authoritative.
+**Stage A review package:** [Source-backed audit, threat model, decisions and ordering](sync/STAGE_A_AUDIT.md), [draft protocol](sync/PROTOCOL_V1_DRAFT.md) and synthetic fixtures. Stage A is approved subject to the binding decisions below. Stage B data and engine verification is complete and owner-accepted. Stage C integration and production qualification retain separate gates. This plan remains authoritative.
 
 ## 1. Objective and scope
 
@@ -227,6 +227,8 @@ Stages are technical validation boundaries, not forced separate releases. Combin
 
 ### Stage B — Data foundation and transport-independent engine
 
+**Accepted baseline:** 1.6.0-dev (code 27), source commit `d1ca4c4596a191a11f00301111f46459bcbade23`. The owner accepted the [verification results](sync/STAGE_B_VERIFICATION.md) without further physical-device testing for Stage B.
+
 **Work:** Implement only necessary schema/preferences migrations, stable IDs and atomic domain journal. Implement bootstrap, incremental exchange, deduplication, conflict/deletion handling and repair with in-memory/fake transport or test harness. Preserve domain invariants and existing backup behavior. A real transport is not required to validate the engine.
 
 **Exit gate:** Two independent databases converge under duplicate, reordered, delayed, dropped, concurrent and interrupted operations; crashes between write/receipt boundaries recover; old restores do not resurrect deleted records; quantities and relationships remain correct; migrations preserve existing data. Test linked operations and approved Stash policies with randomized delivery schedules. If Stash is excluded pending approval, dependent operations must be safely excluded or explicitly represented without breaking relationships. Existing regression suite passes. Create a dev build only if there is meaningful integrated app behavior/migration to review.
@@ -326,6 +328,6 @@ These decisions supersede conflicting proposals in the Stage A audit/draft.
 - **D5:** Initial scope is coherent all tracking data: Pumping, Feeding, Stash, dependent profiles and applicable child/Journey data. Units, layouts, device preferences, credentials, drafts/timers and execution state remain local. Reminder synchronization remains a future extension after its refactor.
 - **D6:** Native infrastructure-free Nearby and IP/LAN/Tailscale are approved; no ARQS or Play Services requirement for local sync. The official ARQS checkout remains read-only. Its response hardening is a separate task; production integration waits for a reviewed bounded client artifact, without blocking engine/local work. No duplicate HTTP client or ineffective post-response workaround.
 
-**Current implementation authority:** Proceed with Stage B after revising the detailed conflict/import/deletion/migration requirements. Validate independent persisted databases, duplicate/reordered/interrupted delivery, causal and semantic conflicts, concurrent resolutions, stock conservation, backup restoration and restart. Contained crypto/network feasibility is permitted, but no production crypto is inferred approved. Commit completed checkpoints locally; build only meaningful integrated milestones and retain exact source provenance. No push, tag, publication or upload. Reminder/navigation redesign remains deferred.
+**Current implementation authority:** Preserve the accepted Stage B artifact. Stage C may integrate a pinned, versioned experimental artifact from the independent E2EE project for development testing. Production security acceptance remains mandatory. Verify authenticated checkpoint coordination in integration and keep cryptographic replay retention separate from application journal retention. Commit completed checkpoints locally. Build only meaningful milestones. Pushes, tags, publication and uploads require explicit approval. Reminder and navigation redesign remain deferred.
 
 Detailed persistence and validation requirements: [Stage B implementation contract](sync/STAGE_B_REQUIREMENTS.md).

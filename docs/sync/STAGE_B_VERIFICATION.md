@@ -22,7 +22,7 @@ Stage C production cryptography and pairing remain subject to design review unde
 
 The focused suite does not cover every Android workflow. The shared review and held inventory paths passed the cases listed above. Physical testing, larger histories, checkpoint compaction and recovery beyond the retained journal remain unverified. This is a Stage B engineering checkpoint for review. Stage C has its own authorization and reviewed-security gate.
 
-## Stage B acceptance candidate `1.6.0-dev`
+## Accepted Stage B baseline `1.6.0-dev`
 
 The follow-up keeps Room 9 and native backup v7. Business data remains in its original tables. Checkpoints retain the settled projection, causal cut, deletion markers, decisions, import summaries and active coupled inventory links. Compaction drops superseded journal payloads and resolved backup alternatives. Exact acknowledged digests and atomic installation prevent replacing a meanwhile-changed history. Durable operation receipts and the retained cut prevent duplicate inventory effects or replay resurrection. A compatible tail already received before the checkpoint is retained and replayed. Incompatible unsent work prevents replacement and stays available for reconciliation.
 
@@ -43,3 +43,5 @@ The engine accepts trusted logical inputs. Active peer authorization, quorum col
 | Debug and release lint | Both passed with zero errors. Debug reported 21 warnings and release reported 12. |
 
 The final suites had zero skipped tests. The work-in-progress legacy SAF test initially inherited a linked synthetic store from another test. The final suite gives the independent workflow its own explicit setup and retains its original assertions. The local versioned BUILD_INFO report records the staged APK's identity, exact source commit, checksum and installation evidence.
+
+The owner accepted 1.6.0-dev, version code 27, at source commit `d1ca4c4596a191a11f00301111f46459bcbade23`. The immutable APK SHA-256 is `19c06aeef748f4d46e7a95854a2042e3b7307ededbbc96f926759f43976c9c33`. No additional physical-device testing is required for Stage B. Authenticated checkpoint coordination remains an integration gate.
