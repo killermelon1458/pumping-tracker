@@ -24,3 +24,16 @@ Exercise these behaviors through the integrated library and application:
 - **Checkpoint authorization.** Bind acknowledgement to the authorized relationship, dataset, causal cut and exact checkpoint digest. Exercise a missing peer acknowledgement, a revoked or wrong-dataset peer, a changed cut, and a valid retry after interruption. Only the valid current quorum may authorize compaction.
 - **Recovery and delivery.** Rejoin a stale replica with an authenticated checkpoint and compatible buffered tail. Preserve incompatible unsent work. Drop the receipt, retry across available routes, and verify that deleted records stay deleted and inventory effects happen once.
 - **Independent retention.** Replay a previously accepted envelope after application compaction and ordinary backup restoration. The security replay result must survive, with no new inbox entry. Also use a fresh authenticated message ID carrying the same operation to verify business-level deduplication. Exercise rollback before replay and inbox commit, and a crash after commit before acknowledgement.
+
+## Experimental public API check
+
+The upstream JVM API exposes caller-approved invitation and response inspection, `seal`, side-effect-free `open`, and `acceptVerified` with an `AcceptanceHandler` that receives the same blocking `StoreTransaction` used for replay. A handler failure returns transient application failure and rolls back both writes. An ordinary duplicate bypasses the handler. Android must provide a shared durable transaction at this seam before reporting acceptance. Avoid a coroutine bridge that opens a second independent Room transaction from inside the blocking handler. An inbox committed together with replay state can be drained later by the existing suspend-based sync engine.
+
+The host-only `tools/experiments/E2eeConsumerSmoke.java` runs against the independent 0.1.0-dev JVM binaries and its test fixtures. Reuse an upstream CLI distribution and provide a fresh temporary fixture location.
+
+```sh
+java --class-path "$HOME/git/arqs-e2ee/kotlin/e2ee-cli/build/install/e2ee-cli/lib/*" \
+  tools/experiments/E2eeConsumerSmoke.java "$(mktemp -d)"
+```
+
+The smoke covers interrupted inbox rollback, retry after reopening durable storage, and duplicate suppression after a second reopen. It has no Android dependencies and its test store/protector are fixture-only. Android artifacts, key storage, a durable shared transaction, and secure transport integration remain gated. This host experiment does not qualify the independent library for production.

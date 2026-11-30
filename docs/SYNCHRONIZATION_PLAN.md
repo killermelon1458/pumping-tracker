@@ -335,3 +335,5 @@ Detailed persistence and validation requirements: [Stage B implementation contra
 ### Independent transport implementation
 
 The owner authorized local and optional hardened ARQS transport work in parallel with the independent E2EE project. Only synthetic payloads may be used before integration. See [transport verification and physical test procedure](sync/TRANSPORT_VERIFICATION.md). The Stage C/D/E exit gates remain in force, including authenticated checkpoint coordination and physical infrastructure-free tests. There is no production synchronization entry point in this checkpoint.
+
+The debug-only Transport Lab is the consolidated device qualification fixture. It exercises fixed synthetic probes and foreground teardown. Real-device results are still required before closing the transport gates. See [the physical test procedure](sync/TRANSPORT_VERIFICATION.md#transport-lab-apk).

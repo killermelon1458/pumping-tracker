@@ -83,7 +83,8 @@ Version| Version code
 1.5.5| 24 (stable)
 1.5.6-dev| 25
 1.5.7-dev| 26 (immutable Stage B engineering checkpoint)
-1.6.0-dev| 27 (next completed synchronization build, subject to availability)
+1.6.0-dev| 27 (accepted Stage B synchronization baseline)
+1.6.1-dev| 28 (synthetic physical transport qualification)
 
 Development and beta builds of the same revision may share a version code because their Android application IDs differ.
 
