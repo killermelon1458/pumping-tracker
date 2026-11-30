@@ -1,5 +1,7 @@
 # Synchronization Stage A — Source audit and design review
 
+The later [Revision 2 consumer contract](STAGE_C_E2EE_INTEGRATION.md) governs library ownership, the security profile, pairing, carrier mapping and security-state integration. The Stage B logical data engine remains independent of that library.
+
 Date: 2026-11-29. **Approved audit; original proposals below are superseded where noted by the owner decisions in Section14 of the authoritative plan. No production transport/security implemented.**
 
 The authoritative requirements are [SYNCHRONIZATION_PLAN.md](../SYNCHRONIZATION_PLAN.md), read in full for this audit. This report refines implementation choices without superseding that contract. Approval of this report is a design gate, not approval to publish, change signing, deploy infrastructure, or rebuild reminders/navigation.

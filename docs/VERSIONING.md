@@ -55,7 +55,7 @@ Android version codes
 
 Android "versionCode" is an integer and must increase as development revisions advance.
 
-The current public baseline is "1.4.10-beta", version code 17. Historical "1.4.0-beta.1" uses code 7.
+The current public baseline is 1.5.5 stable, version code 24. Historical 1.4.0-beta.1 uses code 7.
 
 Examples:
 
@@ -80,7 +80,10 @@ Version| Version code
 1.5.3-dev| 21
 1.5.4-dev| 22
 1.5.5-dev| 23
-1.5.5| 24 (stable preparation)
+1.5.5| 24 (stable)
+1.5.6-dev| 25
+1.5.7-dev| 26 (immutable Stage B engineering checkpoint)
+1.6.0-dev| 27 (next completed synchronization build, subject to availability)
 
 Development and beta builds of the same revision may share a version code because their Android application IDs differ.
 
@@ -258,3 +261,5 @@ Published 1.5.5/code24 remains immutable. The next private milestone is **1.5.6-
 ## 1.5.7 development
 
 The Stage B integration checkpoint uses **1.5.7-dev/code26** with Room 9 and native backup v7. Published 1.5.5 and prior development artifacts retain their existing identities and bytes. See [Stage B verification](sync/STAGE_B_VERIFICATION.md).
+
+Synchronization development advances into the 1.6 series. Preserve the 1.5.7-dev artifact and report. Stage the next version only for a completed, verified milestone.

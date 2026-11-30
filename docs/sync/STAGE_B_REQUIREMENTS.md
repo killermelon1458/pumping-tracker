@@ -1,5 +1,7 @@
 # Stage B implementation contract — approved owner refinements
 
+The later [Revision 2 consumer contract](STAGE_C_E2EE_INTEGRATION.md) governs library ownership, the security profile, pairing, carrier mapping and security-state integration. The Stage B logical data engine remains independent of that library.
+
 Status: implementation authorized. This contract refines the authoritative [plan](../SYNCHRONIZATION_PLAN.md), superseding historical Stage A alternatives. Production security is not authorized by a logical JSON schema.
 
 ## Persistent changes and atomicity

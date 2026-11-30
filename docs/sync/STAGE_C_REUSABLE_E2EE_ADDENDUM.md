@@ -1,5 +1,7 @@
 # Pumping Tracker — Stage C reusable E2EE architecture addendum
 
+The later [Revision 2 consumer contract](STAGE_C_E2EE_INTEGRATION.md) governs library ownership, the security profile, pairing, carrier mapping and security-state integration. The Stage B logical data engine remains independent of that library.
+
 **Date:** 2026-11-29
 **Status:** Owner-directed requirements for Stage C; exact security profile not yet selected or approved.
 **Suggested repository location:** `docs/sync/STAGE_C_REUSABLE_E2EE_ADDENDUM.md` (adapt to the actual existing documentation layout).

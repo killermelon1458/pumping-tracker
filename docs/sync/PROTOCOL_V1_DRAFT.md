@@ -1,5 +1,7 @@
 # Pumping Sync v1 — Stage A logical protocol proposal
 
+The later [Revision 2 consumer contract](STAGE_C_E2EE_INTEGRATION.md) governs library ownership, the security profile, pairing, carrier mapping and security-state integration. The Stage B logical data engine remains independent of that library.
+
 **DRAFT / NOT IMPLEMENTED / NOT A FROZEN SECURITY PROFILE.** Governed by [the authoritative plan](../SYNCHRONIZATION_PLAN.md) and [Stage A decisions](STAGE_A_AUDIT.md). No peer may advertise production compatibility merely by implementing these illustrative JSON structures. The security suite, exact canonical serializer, binding/rotation handshake and crypto known-answer vectors still require review.
 
 ## Namespaces and representation
