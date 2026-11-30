@@ -3,10 +3,11 @@ package app.pumping.data
 import androidx.room.withTransaction
 import app.pumping.sync.*
 import app.pumping.domain.*
+import app.pumping.observability.ObservationEvent
 
 data class Allocation(val volume: Long, val location: String, val days: Int, val notes: String = "")
 
-class Repository(val db: PumpDatabase, internal val journalEnabled:Boolean=true) {
+class Repository(val db: PumpDatabase, internal val journalEnabled:Boolean=true, internal val observe: (ObservationEvent) -> Unit = {}) {
     val dao = db.dao()
     val sync by lazy { SyncEngine(this) }
 

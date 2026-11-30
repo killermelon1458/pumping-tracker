@@ -6,6 +6,8 @@ import android.provider.Settings.Global
 import androidx.lifecycle.*
 import app.pumping.data.*
 import app.pumping.domain.*
+import app.pumping.observability.Observation
+import app.pumping.observability.ResultCode
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
@@ -81,6 +83,7 @@ class PumpViewModel(application: Application) : AndroidViewModel(application) {
                 block()
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
+                app.observability.diagnostic(Observation.ACTION_ERROR, ResultCode.FAILURE, critical = true)
                 error.value = e.message ?: "Action could not be completed"
             }
         }

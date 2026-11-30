@@ -17,6 +17,7 @@ val releaseSigningEnvironment = listOf(
 ).associateWith { providers.environmentVariable(it).orNull }
 val releaseKeystore = releaseSigningEnvironment["PUMPING_KEYSTORE_FILE"]?.takeIf { it.isNotBlank() }?.let(::File)
 val repositoryDirectory = rootDir.canonicalFile.toPath()
+val engineeringAnalytics = providers.gradleProperty("pumpingEngineeringAnalytics").map { it.toBooleanStrict() }.orElse(false).get()
 val releaseChannel = providers.gradleProperty("pumpingReleaseChannel").orElse("beta").get()
 require(releaseChannel in setOf("beta", "stable")) { "pumpingReleaseChannel must be beta or stable." }
 
@@ -94,11 +95,13 @@ android {
         getByName("debug") {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-dev"
+            buildConfigField("boolean", "CONNECTION_ANALYTICS", "true")
             isDebuggable = true
             signingConfig = signingConfigs.getByName("debug")
         }
         getByName("release") {
             versionNameSuffix = if (releaseChannel == "beta") "-beta" else ""
+            buildConfigField("boolean", "CONNECTION_ANALYTICS", engineeringAnalytics.toString())
             isDebuggable = false
             isJniDebuggable = false
             isMinifyEnabled = false

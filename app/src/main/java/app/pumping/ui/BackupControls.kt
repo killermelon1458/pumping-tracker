@@ -1,5 +1,8 @@
 package app.pumping.ui
 
+import app.pumping.observability.Observation
+import app.pumping.observability.ResultCode
+
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -168,6 +171,7 @@ fun BackupControls(vm: PumpViewModel) {
                         reviewStamp = sharedPreview?.reviewStamp,
                     )
                 }
+                vm.app.observability.diagnostic(Observation.BACKUP_IMPORT, ResultCode.SUCCESS)
                 vm.app.reminders.restore(vm.app)
                 status =
                     if (replace)
@@ -372,8 +376,10 @@ fun BackupControls(vm: PumpViewModel) {
                                 vm.app.reminders.restore(vm.app)
                                 text = null
                                 nativeCounts = null
+                                vm.app.observability.diagnostic(Observation.BACKUP_IMPORT, ResultCode.SUCCESS)
                                 status = "Native backup imported successfully."
                             } catch (failure: IllegalArgumentException) {
+                                vm.app.observability.diagnostic(Observation.BACKUP_ERROR, ResultCode.INVALID, critical = true)
                                 status = failure.message ?: "Native backup import failed."
                             } finally {
                                 busy = false

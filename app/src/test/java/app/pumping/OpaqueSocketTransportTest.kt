@@ -1,6 +1,7 @@
 package app.pumping
 
 import app.pumping.sync.transport.*
+import app.pumping.observability.*
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -81,7 +82,8 @@ class OpaqueSocketTransportTest {
 
     @Test fun lostReplyRetriesTheSameMessageThroughAnotherRoute() = runBlocking {
         val received = mutableListOf<ByteArray>()
-        OpaqueSocketTransport().use { transport ->
+        val metrics = mutableListOf<ObservationEvent>()
+        OpaqueSocketTransport(observe = { metrics.add(it) }).use { transport ->
             transport.listen(loopback, 0) { bytes ->
                 synchronized(received) { received.add(bytes) }
                 throw java.io.IOException("synthetic loss")
@@ -94,8 +96,12 @@ class OpaqueSocketTransportTest {
                         RouteCandidate(transport.route(RouteKind.IP, "localhost", first.port)) { true },
                         RouteCandidate(transport.route(RouteKind.WIFI_DIRECT, "127.0.0.1", second.port)) { true },
                     )
-                    assertArrayEquals(sample, RouteSelection().exchange(sample, candidates,
+                    assertArrayEquals(sample, RouteSelection(observe = { metrics.add(it) }).exchange(sample, candidates,
                         enabled = { setOf(RouteKind.IP, RouteKind.WIFI_DIRECT) }))
+                    assertTrue(metrics.any { it.operation == Observation.IP_EXCHANGE && it.result == ResultCode.DISCONNECTED })
+                    assertTrue(metrics.any { it.operation == Observation.ROUTE_FALLBACK && it.result == ResultCode.SUCCESS &&
+                        it.fromPath == PathKind.IP && it.path == PathKind.WIFI_DIRECT })
+                    assertEquals(1, metrics.count { it.operation == Observation.LOGICAL_EXCHANGE && it.result == ResultCode.SUCCESS })
                     synchronized(received) {
                         assertEquals(2, received.size)
                         received.forEach { assertArrayEquals(sample, it) }

@@ -1,5 +1,7 @@
 package app.pumping.sync.transport
 
+import app.pumping.PumpingApp
+import app.pumping.observability.*
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -45,8 +47,9 @@ class TransportLabActivity : ComponentActivity() {
 @Composable
 private fun TransportLab(activity: TransportLabActivity) {
     val scope = rememberCoroutineScope()
+    val observe = (activity.application as PumpingApp).observability::connection
     val ip = remember { AndroidIpDiscovery(activity) }
-    var transport by remember { mutableStateOf(OpaqueSocketTransport()) }
+    var transport by remember { mutableStateOf(OpaqueSocketTransport(observe = observe)) }
     val deviceId = remember {
         val preferences = activity.getSharedPreferences("transport-lab", 0)
         preferences.getString("synthetic-id", null) ?: UUID.randomUUID().toString().replace("-", "").take(12)
@@ -88,13 +91,15 @@ private fun TransportLab(activity: TransportLabActivity) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_STOP -> {
+                    observe(ObservationEvent(Observation.LAB_FOREGROUND, ResultCode.BACKGROUND))
                     foreground = false
                     shutdown("Background · listeners and transfers stopped")
                 }
                 Lifecycle.Event.ON_START -> if (!foreground) {
-                    transport = OpaqueSocketTransport()
+                    transport = OpaqueSocketTransport(observe = observe)
                     direct = newDirect()
                     foreground = true
+                    observe(ObservationEvent(Observation.LAB_FOREGROUND, ResultCode.FOREGROUND))
                     log("Foreground · ready to retry manually")
                 }
                 else -> Unit
@@ -126,13 +131,28 @@ private fun TransportLab(activity: TransportLabActivity) {
         if (!foreground || active?.isActive == true) return
         active = scope.launch {
             log("$label · started")
+            val operation = when (label) {
+                "NSD discovery" -> Observation.NSD_DISCOVERY
+                "Direct discovery" -> Observation.DIRECT_DISCOVERY
+                "Direct host", "Direct connection" -> Observation.DIRECT_GROUP
+                else -> null
+            }
+            val start = System.nanoTime()
+            fun record(result: ResultCode) {
+                operation?.let { observe(ObservationEvent(it, result, durationMs = (System.nanoTime() - start) / 1_000_000)) }
+            }
+            record(ResultCode.STARTED)
             try {
                 block()
+                record(ResultCode.SUCCESS)
             } catch (failure: TimeoutCancellationException) {
+                record(failure.metricResult())
                 reportFailure(label, failure)
             } catch (failure: CancellationException) {
+                record(ResultCode.CANCELLED)
                 throw failure
             } catch (failure: Exception) {
+                record(failure.metricResult())
                 reportFailure(label, failure)
             }
         }
@@ -196,7 +216,7 @@ private fun TransportLab(activity: TransportLabActivity) {
             val previous = active
             val radio = direct
             shutdown("All tests stopped · cleaning up Direct", closeRadio = false)
-            transport = OpaqueSocketTransport()
+            transport = OpaqueSocketTransport(observe = observe)
             active = scope.launch {
                 try {
                     previous?.join()
@@ -243,7 +263,7 @@ private fun TransportLab(activity: TransportLabActivity) {
             val addresses = hint.addresses.filter { if (ipv6) it is Inet6Address else it is Inet4Address }
             log("NSD · resolved peer $peer · IPv4=${hint.addresses.count { it is Inet4Address }} · IPv6=${hint.addresses.count { it is Inet6Address }}")
             if (addresses.isEmpty()) throw TransportException(TransportFailure.UNAVAILABLE)
-            RouteSelection().exchange(probe, addresses.map {
+            RouteSelection(observe = observe).exchange(probe, addresses.map {
                 route(RouteKind.IP, requireNotNull(it.hostAddress), hint.port, expected = peer)
             }, { setOf(RouteKind.IP) }, rounds = 1)
         }
@@ -303,7 +323,7 @@ private fun TransportLab(activity: TransportLabActivity) {
             enabled = hosts.values.any { it.isActive }) { Text("Drop next host reply") }
         Button({
             testing("Failover IP → Direct") {
-                RouteSelection().exchange(probe, listOf(
+                RouteSelection(observe = observe).exchange(probe, listOf(
                     route(RouteKind.IP, target.trim().removeSurrounding("[", "]"), IP_PORT),
                     route(RouteKind.WIFI_DIRECT, requireNotNull(owner?.hostAddress), DIRECT_PORT),
                 ), { setOf(RouteKind.IP, RouteKind.WIFI_DIRECT) }, rounds = 1)

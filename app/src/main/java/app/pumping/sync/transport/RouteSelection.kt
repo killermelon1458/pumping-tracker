@@ -1,5 +1,6 @@
 package app.pumping.sync.transport
 
+import app.pumping.observability.*
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -14,6 +15,7 @@ internal data class RouteCandidate(val route: OpaqueRoute, val available: () -> 
 internal class RouteSelection(
     private val priority: List<RouteKind> = listOf(RouteKind.IP, RouteKind.WIFI_DIRECT, RouteKind.ARQS),
     private val retryDelayMillis: Long = 250,
+    private val observe: (ObservationEvent) -> Unit = {},
 ) {
     init {
         require(priority.distinct().size == priority.size)
@@ -31,21 +33,51 @@ internal class RouteSelection(
         val unchanged = message.copyOf()
         val routes = priority.flatMap { kind -> candidates.filter { it.route.kind == kind } }
         var last = TransportException(TransportFailure.UNAVAILABLE)
-        repeat(rounds) { round ->
-            currentCoroutineContext().ensureActive()
-            if (routes.none { it.route.kind in enabled() && it.available() }) throw last
-            for (candidate in routes) {
-                currentCoroutineContext().ensureActive()
-                if (candidate.route.kind !in enabled() || !candidate.available()) continue
-                try {
-                    return candidate.route.exchange(unchanged.copyOf())
-                } catch (failure: TransportException) {
-                    if (failure.reason == TransportFailure.INVALID_FRAME) throw failure
-                    last = failure
-                }
-            }
-            if (round + 1 < rounds) delay(retryDelayMillis * (round + 1))
+        var previous: RouteKind? = null
+        val start = System.nanoTime()
+        fun completed(result: ResultCode, kind: RouteKind? = null) {
+            observe(ObservationEvent(Observation.LOGICAL_EXCHANGE, result, kind?.metricPath,
+                durationMs = (System.nanoTime() - start) / 1_000_000))
         }
-        throw last
+        try {
+            repeat(rounds) { round ->
+                currentCoroutineContext().ensureActive()
+                var attempted = false
+                for (candidate in routes) {
+                    currentCoroutineContext().ensureActive()
+                    val kind = candidate.route.kind
+                    val skip = when {
+                        kind !in enabled() -> ResultCode.SKIPPED
+                        !candidate.available() -> ResultCode.UNAVAILABLE
+                        else -> null
+                    }
+                    if (skip != null) {
+                        observe(ObservationEvent(Observation.ROUTE_SKIPPED, skip, kind.metricPath))
+                        continue
+                    }
+                    attempted = true
+                    val from = previous?.takeIf { it != kind }?.metricPath
+                    val fallback = from != null
+                    if (fallback) observe(ObservationEvent(Observation.ROUTE_FALLBACK, ResultCode.STARTED, kind.metricPath, fromPath = from))
+                    previous = kind
+                    try {
+                        val response = candidate.route.exchange(unchanged.copyOf())
+                        if (fallback) observe(ObservationEvent(Observation.ROUTE_FALLBACK, ResultCode.SUCCESS, kind.metricPath, fromPath = from))
+                        completed(ResultCode.SUCCESS, kind)
+                        return response
+                    } catch (failure: TransportException) {
+                        if (fallback) observe(ObservationEvent(Observation.ROUTE_FALLBACK, failure.metricResult(), kind.metricPath, fromPath = from))
+                        if (failure.reason == TransportFailure.INVALID_FRAME) throw failure
+                        last = failure
+                    }
+                }
+                if (!attempted) throw last
+                if (round + 1 < rounds) delay(retryDelayMillis * (round + 1))
+            }
+            throw last
+        } catch (failure: Exception) {
+            completed(failure.metricResult(), previous)
+            throw failure
+        }
     }
 }

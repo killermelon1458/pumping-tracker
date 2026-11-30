@@ -29,6 +29,7 @@ fun ProfileScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item { Heading("Profile") }
+        item { ObservabilityControls(vm) }
         item {CardBlock {TextButton({open("sync")}){Text("Synchronization · conflict review")}}}
         item {
             CardBlock {

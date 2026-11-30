@@ -1,5 +1,6 @@
 package app.pumping.sync.transport
 
+import app.pumping.observability.*
 import java.io.Closeable
 import java.util.Base64
 import java.util.UUID
@@ -15,6 +16,7 @@ internal class ArqsCarrier(
     httpsEndpoint: String,
     apiKey: String,
     private val packetBodyBudget: Int = DEFAULT_BYTES,
+    private val observe: (ObservationEvent) -> Unit = {},
 ) : Closeable {
     init {
         require(httpsEndpoint.startsWith("https://", ignoreCase = true))
@@ -28,10 +30,33 @@ internal class ArqsCarrier(
     }
 
     suspend fun send(from: UUID, to: UUID, attemptId: UUID, wireBytes: ByteArray) =
-        client.sendPacket(from, to, body = encode(wireBytes, packetBodyBudget), headers = headers,
-            packetId = attemptId)
+        measure(Observation.RELAY_SEND, wireBytes.size, { result ->
+            if (result.result.equals("duplicate", ignoreCase = true)) ResultCode.DUPLICATE else ResultCode.QUEUED
+        }) {
+            client.sendPacket(from, to, body = encode(wireBytes, packetBodyBudget), headers = headers,
+                packetId = attemptId)
+        }
 
-    suspend fun poll(): List<Delivery> = client.pollInbox(wait = 0, limit = 2)
+    suspend fun poll(): List<Delivery> = measure(Observation.RELAY_POLL, null,
+        { if (it.isEmpty()) ResultCode.EMPTY else ResultCode.SUCCESS }) {
+        client.pollInbox(wait = 0, limit = 2)
+    }
+
+    private suspend fun <T> measure(
+        operation: Observation, bytes: Int?, outcome: (T) -> ResultCode, request: suspend () -> T,
+    ): T {
+        val start = System.nanoTime()
+        try {
+            val result = request()
+            observe(ObservationEvent(operation, outcome(result), PathKind.ARQS,
+                durationMs = (System.nanoTime() - start) / 1_000_000, bytes = bytes))
+            return result
+        } catch (failure: Exception) {
+            observe(ObservationEvent(operation, failure.metricResult(), PathKind.ARQS,
+                durationMs = (System.nanoTime() - start) / 1_000_000))
+            throw failure
+        }
+    }
 
     fun envelope(delivery: Delivery): ByteArray {
         val packet = delivery.packet

@@ -275,6 +275,8 @@ The [approved addendum](sync/SYNC_OBSERVABILITY_AND_CONNECTIVITY_PLAN.md) define
 | Automatic sync and background feasibility | Add coalesced, bounded triggers after durable local commits, on launch/resume, and on eligible connectivity changes once secure coordinator paths exist in C/D/E. Use platform-supported background retries and measure scheduling delay, time to durable reconciliation, and relay load. Investigate native wake hints independently when practical. Advanced infrastructure-free background wake-up is a feasibility question rather than a first-beta gate. A wake hint never grants trust. |
 | F qualification and distribution | Keep the signed household trial gate separate from broad public distribution. Verify real two-phone outcomes, no silent data loss and informed consent. Disable or exclude experimental analytics for broad distribution, including after upgrades from engineering builds. Publication and any additional distribution artifact still require approval. |
 
+The [observability implementation notes](sync/OBSERVABILITY_IMPLEMENTATION.md) record the available event sources, export format, detection limits and outstanding engineering beta gates.
+
 Diagnostics and analytics remain device-local and excluded from synchronization and ordinary backups. Exports require deliberate user action. No automatic uploads, compulsory Google services, replacement cryptography, or new hosted infrastructure. Foreground and background performance claims require measurements.
 
 ### Follow-on — Reminder refactor and navigation

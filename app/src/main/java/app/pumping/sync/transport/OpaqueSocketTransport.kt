@@ -1,5 +1,8 @@
 package app.pumping.sync.transport
 
+import app.pumping.observability.*
+import java.net.Inet6Address
+
 import java.io.Closeable
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -58,7 +61,10 @@ internal object OpaqueFrame {
     }
 }
 
-internal class OpaqueSocketTransport(private val deadlineMillis: Int = 5_000) : Closeable {
+internal class OpaqueSocketTransport(
+    private val deadlineMillis: Int = 5_000,
+    private val observe: (ObservationEvent) -> Unit = {},
+) : Closeable {
     init { require(deadlineMillis > 0) }
     private val sockets = mutableSetOf<Socket>()
     private val listeners = mutableSetOf<ServerSocket>()
@@ -70,8 +76,27 @@ internal class OpaqueSocketTransport(private val deadlineMillis: Int = 5_000) : 
         require(kind != RouteKind.ARQS && host.isNotBlank() && port in 1..65535)
         return object : OpaqueRoute {
             override val kind = kind
-            override suspend fun exchange(message: ByteArray) =
-                this@OpaqueSocketTransport.exchange(host, port, message, connected)
+            override suspend fun exchange(message: ByteArray): ByteArray {
+                val operation = if (kind == RouteKind.IP) Observation.IP_EXCHANGE else Observation.DIRECT_EXCHANGE
+                val start = System.nanoTime()
+                val family = java.util.concurrent.atomic.AtomicReference<AddressFamily>()
+                fun record(result: ResultCode, bytes: Int? = null) {
+                    observe(ObservationEvent(operation, result, kind.metricPath, family.get(),
+                        (System.nanoTime() - start) / 1_000_000, bytes))
+                }
+                observe(ObservationEvent(operation, ResultCode.STARTED, kind.metricPath, bytes = message.size))
+                try {
+                    val response = this@OpaqueSocketTransport.exchange(host, port, message) { address ->
+                        family.set(if (address is Inet6Address) AddressFamily.IPV6 else AddressFamily.IPV4)
+                        connected(address)
+                    }
+                    record(ResultCode.SUCCESS, message.size + response.size)
+                    return response
+                } catch (failure: Exception) {
+                    record(failure.metricResult())
+                    throw failure
+                }
+            }
         }
     }
 

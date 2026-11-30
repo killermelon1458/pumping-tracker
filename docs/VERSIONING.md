@@ -86,6 +86,7 @@ Version| Version code
 1.6.0-dev| 27 (accepted Stage B synchronization baseline)
 1.6.1-dev| 28 (synthetic physical transport qualification)
 1.6.2-dev| 29 (Direct sequencing and cross-device diagnostics)
+1.6.3-dev| 30 (local diagnostics and engineering connection analytics)
 
 Development and beta builds of the same revision may share a version code because their Android application IDs differ.
 

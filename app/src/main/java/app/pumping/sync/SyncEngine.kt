@@ -1,6 +1,7 @@
 package app.pumping.sync
 
 import androidx.room.withTransaction
+import app.pumping.observability.*
 import app.pumping.data.*
 import app.pumping.domain.*
 import kotlinx.coroutines.withContext
@@ -146,7 +147,23 @@ class SyncEngine(private val repo:Repository) {
     }
 
     /** Safe rejoin for a replica with no authored or received work outside the acknowledged cut. */
-    internal suspend fun recoverCheckpoint(checkpoint: SyncGroup) = db.withTransaction {
+    internal suspend fun recoverCheckpoint(checkpoint: SyncGroup) {
+        val start = System.nanoTime()
+        fun report(result: ResultCode) = repo.observe(ObservationEvent(Observation.CHECKPOINT, result,
+            durationMs = (System.nanoTime() - start) / 1_000_000))
+        try {
+            installRecoveredCheckpoint(checkpoint)
+            report(ResultCode.SUCCESS)
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            report(ResultCode.CANCELLED)
+            throw cancel
+        } catch (failure: Exception) {
+            report(if (failure is IllegalArgumentException) ResultCode.INVALID else ResultCode.FAILURE)
+            throw failure
+        }
+    }
+
+    private suspend fun installRecoveredCheckpoint(checkpoint: SyncGroup) = db.withTransaction {
         val local = initialize()
         require(checkpoint.dataset == local.dataset && checkpoint.kind == "checkpoint" &&
             checkpoint.origin == "checkpoint" && checkpoint.sequence == 0L && checkpoint.digest == digest(checkpoint))
@@ -242,14 +259,36 @@ class SyncEngine(private val repo:Repository) {
             range.toList()
         }
     }
-    suspend fun receive(group:SyncGroup):SyncReceipt {
+    suspend fun receive(group: SyncGroup): SyncReceipt {
+        val start = System.nanoTime()
+        fun report(result: ResultCode) = repo.observe(ObservationEvent(Observation.SYNC_GROUP, result,
+            durationMs = (System.nanoTime() - start) / 1_000_000))
+        try {
+            var duplicate = false
+            val receipt = applyReceivedGroup(group) { duplicate = true }
+            report(when {
+                duplicate -> ResultCode.DUPLICATE
+                receipt.outcome == "applied" -> ResultCode.SUCCESS
+                else -> ResultCode.PENDING
+            })
+            return receipt
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            report(ResultCode.CANCELLED)
+            throw cancel
+        } catch (failure: Exception) {
+            report(if (failure is IllegalArgumentException) ResultCode.INVALID else ResultCode.FAILURE)
+            throw failure
+        }
+    }
+
+    private suspend fun applyReceivedGroup(group: SyncGroup, existing: () -> Unit): SyncReceipt {
         require(group.kind != "checkpoint" && group.payload.toByteArray().size<=32*1024*1024 && group.context.length<=65536 && group.sequence>0 && group.id.length in 1..512 && group.origin.length in 1..512)
         require(context(group).all { (origin, sequence) -> sequence >= 0 && (origin != group.origin || sequence < group.sequence) })
         require(group.digest==digest(group)){"Operation integrity check failed"}
         rows(group).forEach{require(it.table in SyncRows.tables);SyncRows.clauses(it.table,it.key)}
         return try {db.withTransaction {withContext(Capturing(db)) {
             val local=initialize();require(group.dataset==local.dataset){"Wrong dataset"}
-            dao.receipt(group.id)?.let {require(it.digest==group.digest){"Operation identity was reused with different content"};return@withContext it}
+            dao.receipt(group.id)?.let {require(it.digest==group.digest){"Operation identity was reused with different content"};existing();return@withContext it}
             val floor = dao.checkpointHeader(local.dataset)?.value?.let(::context).orEmpty()
             require(group.sequence > (floor[group.origin] ?: 0)) { "Operation predates the retained checkpoint" }
             val dependencies = context(group)

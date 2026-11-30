@@ -1,5 +1,7 @@
 package app.pumping.reminders
 
+import app.pumping.observability.*
+
 import android.Manifest
 import android.app.*
 import android.content.*
@@ -498,7 +500,15 @@ class AlarmReceiver : BroadcastReceiver() {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 val app = context.applicationContext as PumpingApp
-                app.reminders.receive(app, intent)
+                try {
+                    app.reminders.receive(app, intent)
+                    app.observability.diagnostic(Observation.REMINDER_RECEIVER, ResultCode.SUCCESS)
+                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                    throw cancel
+                } catch (failure: Exception) {
+                    app.observability.diagnostic(Observation.REMINDER_RECEIVER, ResultCode.FAILURE, critical = true)
+                    throw failure
+                }
             } finally {
                 result.finish()
             }
@@ -523,7 +533,15 @@ class RestoreReceiver : BroadcastReceiver() {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 val app = context.applicationContext as PumpingApp
-                app.reminders.restore(app)
+                try {
+                    app.reminders.restore(app)
+                    app.observability.diagnostic(Observation.REMINDER_RECEIVER, ResultCode.SUCCESS)
+                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                    throw cancel
+                } catch (failure: Exception) {
+                    app.observability.diagnostic(Observation.REMINDER_RECEIVER, ResultCode.FAILURE, critical = true)
+                    throw failure
+                }
             } finally {
                 result.finish()
             }
