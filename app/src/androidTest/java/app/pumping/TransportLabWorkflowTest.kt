@@ -15,13 +15,13 @@ class TransportLabWorkflowTest {
         await("IP · listening on 38491")
         compose.onNodeWithTag("transport-host").performScrollTo().performTextInput("127.0.0.1")
         compose.onNodeWithText("Test manual address").performScrollTo().performClick()
-        await("IP · synthetic reply verified")
+        compose.waitUntil(10_000) { compose.onAllNodes(selfReply).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Drop next host reply").performScrollTo().performClick()
         compose.onNodeWithText("Test manual address").performScrollTo().performClick()
         await("Manual IP · DISCONNECTED")
         compose.onNodeWithText("Test manual address").performScrollTo().performClick()
         compose.waitUntil(10_000) {
-            compose.onAllNodesWithText("IP · synthetic reply verified").fetchSemanticsNodes().size == 2
+            compose.onAllNodes(selfReply).fetchSemanticsNodes().size == 2
         }
         compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
@@ -30,6 +30,9 @@ class TransportLabWorkflowTest {
         compose.onNodeWithText("Copy diagnostic report").performScrollTo().performClick()
         await("Diagnostic report copied")
     }
+
+    private val selfReply = hasText("IP · synthetic reply verified · IPv4 · self", substring = true) and
+        !hasText("Latest ·", substring = true)
 
     private fun await(text: String) {
         compose.waitUntil(10_000) {

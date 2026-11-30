@@ -24,8 +24,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import java.io.EOFException
 import java.net.InetAddress
+import java.net.Inet4Address
+import java.net.Inet6Address
 import java.net.NetworkInterface
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 
@@ -43,7 +47,12 @@ private fun TransportLab(activity: TransportLabActivity) {
     val scope = rememberCoroutineScope()
     val ip = remember { AndroidIpDiscovery(activity) }
     var transport by remember { mutableStateOf(OpaqueSocketTransport()) }
-    var direct by remember { mutableStateOf(AndroidWifiDirect(activity)) }
+    val deviceId = remember {
+        val preferences = activity.getSharedPreferences("transport-lab", 0)
+        preferences.getString("synthetic-id", null) ?: UUID.randomUUID().toString().replace("-", "").take(12)
+            .also { preferences.edit().putString("synthetic-id", it).apply() }
+    }
+    val probe = remember(deviceId) { LabProbe.request(deviceId) }
     var target by remember { mutableStateOf("") }
     var owner by remember { mutableStateOf<InetAddress?>(null) }
     var found by remember { mutableStateOf(listOf<WifiPeerHint>()) }
@@ -55,15 +64,20 @@ private fun TransportLab(activity: TransportLabActivity) {
     val events = remember { mutableStateListOf<String>() }
 
     fun log(value: String) {
-        if (events.size == 40) events.removeAt(0)
+        if (events.size == 80) events.removeAt(0)
         events.add(value)
     }
-    fun shutdown(reason: String) {
+    fun newDirect() = AndroidWifiDirect(activity) { detail -> log("Wi-Fi Direct · $detail") }
+    var direct by remember { mutableStateOf(newDirect()) }
+    var directHost by remember { mutableStateOf(false) }
+
+    fun shutdown(reason: String, closeRadio: Boolean = true) {
         active?.cancel()
         hosts.values.forEach { it.cancel() }
         hosts = emptyMap()
         transport.close()
-        direct.close()
+        if (closeRadio) direct.close()
+        directHost = false
         owner = null
         found = emptyList()
         localAddresses = ""
@@ -79,7 +93,7 @@ private fun TransportLab(activity: TransportLabActivity) {
                 }
                 Lifecycle.Event.ON_START -> if (!foreground) {
                     transport = OpaqueSocketTransport()
-                    direct = AndroidWifiDirect(activity)
+                    direct = newDirect()
                     foreground = true
                     log("Foreground · ready to retry manually")
                 }
@@ -128,16 +142,16 @@ private fun TransportLab(activity: TransportLabActivity) {
         val job = scope.launch {
             try {
                 sockets.listen(address, port) { request ->
-                    if (!request.contentEquals(PROBE)) throw EOFException()
+                    val sender = LabProbe.requester(request) ?: throw EOFException()
                     val drop = dropReply.getAndSet(false)
                     scope.launch {
-                        log(if (drop) "$label · simulated reply loss" else "$label · synthetic probe received")
+                        log(if (drop) "$label · simulated reply loss" else "$label · synthetic probe received from $sender")
                     }
                     if (drop) throw EOFException()
-                    REPLY
+                    LabProbe.reply(sender, deviceId)
                 }.use {
                     log("$label · listening on $port")
-                    if (advertise) ip.advertise(port).collect { log("NSD · service registered") }
+                    if (advertise) ip.advertise(port, LabProbe.serviceName(deviceId)).collect { log("NSD · service registered as $deviceId") }
                     else awaitCancellation()
                 }
             } catch (failure: CancellationException) {
@@ -148,8 +162,9 @@ private fun TransportLab(activity: TransportLabActivity) {
         }
         hosts = hosts + (port to job)
     }
-    fun route(kind: RouteKind, address: String, port: Int): RouteCandidate {
-        val socket = transport.route(kind, address, port)
+    fun route(kind: RouteKind, address: String, port: Int, expected: String? = null): RouteCandidate {
+        val connected = AtomicReference<InetAddress>()
+        val socket = transport.route(kind, address, port, connected::set)
         return RouteCandidate(object : OpaqueRoute {
             override val kind = socket.kind
             override suspend fun exchange(message: ByteArray): ByteArray {
@@ -160,8 +175,11 @@ private fun TransportLab(activity: TransportLabActivity) {
                     log("${kind.name} · ${failure.reason.name}")
                     throw failure
                 }
-                if (!response.contentEquals(REPLY)) throw TransportException(TransportFailure.INVALID_FRAME)
-                log("${kind.name} · synthetic reply verified")
+                val sender = LabProbe.responder(response, deviceId, expected)
+                    ?: throw TransportException(TransportFailure.INVALID_FRAME)
+                val family = if (connected.get() is Inet6Address) "IPv6" else "IPv4"
+                val relation = if (sender == deviceId) "self" else "cross-device"
+                log("${kind.name} · synthetic reply verified · $family · $relation $sender")
                 return response
             }
         }) { true }
@@ -170,14 +188,25 @@ private fun TransportLab(activity: TransportLabActivity) {
     Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState())
         .padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Transport Lab", style = MaterialTheme.typography.headlineMedium)
-        Text("Synthetic probes only")
+        Text("Synthetic probes only · Lab ID $deviceId")
         events.lastOrNull()?.let { Text("Latest · $it") }
         Text("IP network · ${if (ip.hasActiveNetwork()) "available" else "no active network"}")
         Text("Wi-Fi Direct · ${direct.availability()?.name ?: "available"}")
         Button({
-            shutdown("All tests stopped")
+            val previous = active
+            val radio = direct
+            shutdown("All tests stopped · cleaning up Direct", closeRadio = false)
             transport = OpaqueSocketTransport()
-            direct = AndroidWifiDirect(activity)
+            active = scope.launch {
+                try {
+                    previous?.join()
+                    radio.disconnect()
+                } finally {
+                    radio.close()
+                    direct = newDirect()
+                    log("All tests stopped")
+                }
+            }
         }) { Text("Stop all") }
 
         Text("LAN and routed IP", style = MaterialTheme.typography.titleLarge)
@@ -199,25 +228,34 @@ private fun TransportLab(activity: TransportLabActivity) {
         Button({
             testing("Manual IP") {
                 val name = target.trim().removeSurrounding("[", "]")
-                route(RouteKind.IP, name, IP_PORT).route.exchange(PROBE)
+                route(RouteKind.IP, name, IP_PORT).route.exchange(probe)
             }
         }, enabled = target.isNotBlank()) { Text("Test manual address") }
-        Button({
-            testing("NSD discovery") {
-                val choices = withTimeout(15_000) {
-                    ip.discover().first { services -> services.any { it.serviceName.startsWith("Pumping sync") } }
-                }
-                val service = choices.first { it.serviceName.startsWith("Pumping sync") }
-                log("NSD · service discovered")
-                val hint = ip.resolve(service)
-                log("NSD · resolved ${hint.addresses.size} address(es)")
-                RouteSelection().exchange(PROBE, hint.addresses.map {
-                    route(RouteKind.IP, requireNotNull(it.hostAddress), hint.port)
-                }, { setOf(RouteKind.IP) }, rounds = 1)
+        fun testNsd(ipv6: Boolean) = testing("NSD discovery") {
+            fun other(name: String) = LabProbe.serviceId(name)?.takeIf { it != deviceId }
+            val choices = withTimeout(15_000) {
+                ip.discover().first { services -> services.any { other(it.serviceName) != null } }
             }
-        }) { Text("Discover, resolve and test NSD") }
+            val service = choices.first { other(it.serviceName) != null }
+            val peer = requireNotNull(other(service.serviceName))
+            log("NSD · discovered peer $peer")
+            val hint = ip.resolve(service)
+            val addresses = hint.addresses.filter { if (ipv6) it is Inet6Address else it is Inet4Address }
+            log("NSD · resolved peer $peer · IPv4=${hint.addresses.count { it is Inet4Address }} · IPv6=${hint.addresses.count { it is Inet6Address }}")
+            if (addresses.isEmpty()) throw TransportException(TransportFailure.UNAVAILABLE)
+            RouteSelection().exchange(probe, addresses.map {
+                route(RouteKind.IP, requireNotNull(it.hostAddress), hint.port, expected = peer)
+            }, { setOf(RouteKind.IP) }, rounds = 1)
+        }
+        Button({ testNsd(false) }) { Text("Discover and test NSD IPv4") }
+        Button({ testNsd(true) }) { Text("Discover and test NSD IPv6") }
 
         Text("Wi-Fi Direct", style = MaterialTheme.typography.titleLarge)
+        Text(when {
+            directHost -> "Group owner · stop before switching to client"
+            owner != null -> "Client · group joined"
+            else -> "Host on one phone; find and join from the other"
+        })
         TextButton({
             val permissions = if (Build.VERSION.SDK_INT >= 33) arrayOf(AndroidWifiDirect.requiredPermission())
             else arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION)
@@ -232,28 +270,31 @@ private fun TransportLab(activity: TransportLabActivity) {
         Button({
             testing("Direct host") {
                 val group = direct.host()
+                directHost = group.localOwner
+                found = emptyList()
                 host("Wi-Fi Direct", group.ownerAddress, DIRECT_PORT, false)
             }
-        }, enabled = hosts[DIRECT_PORT]?.isActive != true) { Text("Host Wi-Fi Direct") }
+        }, enabled = !directHost && owner == null) { Text("Host Wi-Fi Direct") }
         Button({
             testing("Direct discovery") {
                 found = withTimeout(20_000) { direct.discover().first { it.isNotEmpty() } }
                 log("Wi-Fi Direct · found ${found.size} nearby device(s)")
             }
-        }) { Text("Find nearby devices") }
+        }, enabled = !directHost && owner == null) { Text("Find nearby devices") }
         found.forEach { peer ->
             TextButton({
                 testing("Direct connection") {
+                    log("Wi-Fi Direct · selected peer #${found.indexOf(peer) + 1}")
                     val group = direct.connect(peer)
                     owner = group.ownerAddress
                     route(RouteKind.WIFI_DIRECT, requireNotNull(group.ownerAddress.hostAddress), DIRECT_PORT)
-                        .route.exchange(PROBE)
+                        .route.exchange(probe)
                 }
-            }) { Text("Connect to ${peer.name.ifBlank { "nearby device" }}") }
+            }, enabled = !directHost && owner == null) { Text("Connect to ${peer.name.ifBlank { "nearby device" }}") }
         }
         Button({
             testing("Direct reconnect") {
-                route(RouteKind.WIFI_DIRECT, requireNotNull(owner?.hostAddress), DIRECT_PORT).route.exchange(PROBE)
+                route(RouteKind.WIFI_DIRECT, requireNotNull(owner?.hostAddress), DIRECT_PORT).route.exchange(probe)
             }
         }, enabled = owner != null) { Text("Retry Direct TCP") }
 
@@ -262,7 +303,7 @@ private fun TransportLab(activity: TransportLabActivity) {
             enabled = hosts.values.any { it.isActive }) { Text("Drop next host reply") }
         Button({
             testing("Failover IP → Direct") {
-                RouteSelection().exchange(PROBE, listOf(
+                RouteSelection().exchange(probe, listOf(
                     route(RouteKind.IP, target.trim().removeSurrounding("[", "]"), IP_PORT),
                     route(RouteKind.WIFI_DIRECT, requireNotNull(owner?.hostAddress), DIRECT_PORT),
                 ), { setOf(RouteKind.IP, RouteKind.WIFI_DIRECT) }, rounds = 1)
@@ -270,7 +311,7 @@ private fun TransportLab(activity: TransportLabActivity) {
         }, enabled = target.isNotBlank() && owner != null) { Text("Test IP → Direct failover") }
         Text("Results", style = MaterialTheme.typography.titleLarge)
         TextButton({
-            val report = "Pumping Transport Lab · ${app.pumping.BuildConfig.VERSION_NAME} · API ${Build.VERSION.SDK_INT}\n" +
+            val report = "Pumping Transport Lab · ${app.pumping.BuildConfig.VERSION_NAME} · API ${Build.VERSION.SDK_INT} · Lab ID $deviceId\n" +
                 events.joinToString("\n")
             activity.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Transport test", report))
             log("Diagnostic report copied")
@@ -281,5 +322,3 @@ private fun TransportLab(activity: TransportLabActivity) {
 
 private const val IP_PORT = 38491
 private const val DIRECT_PORT = 38492
-private val PROBE = byteArrayOf(19, -24, 0, 36)
-private val REPLY = PROBE.reversedArray()

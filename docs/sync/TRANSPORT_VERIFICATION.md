@@ -64,3 +64,13 @@ Use the **Pumping Transport Lab** launcher icon installed alongside **Pumping De
 A physical pass still needs both phones. The automated checks isolate the launcher flow and do not represent radio or VPN qualification.
 
 The 1.6.1-dev candidate passed 553 debug unit tests and six focused Android 16 cases. Android verification includes the Transport Lab's synthetic exchange, dropped reply, reconnection, foreground cleanup and report copying, plus transport registration and app identity checks. Both lint variants passed without errors. See the versioned build report for the corresponding APK and source commit.
+
+## Samsung follow-up for 1.6.2-dev
+
+The 1.6.1-dev APK contains the full Pumping Dev app and two launcher entries. **Pumping Dev** opens the normal tracking activity. **Pumping Transport Lab** opens the debug-only diagnostics activity. They share the existing debug package and the reusable TCP and Android transport implementations. The release manifest excludes the Lab.
+
+The Ultra and FE API 37 logs show local Direct hosting before each BUSY join attempt, with no intervening stop. The old existing-group preflight returned BUSY and the UI allowed a group owner to attempt the client workflow. Android group formation was required before the host bound its TCP socket. The old report lacked client membership or remote traffic evidence. The FE also logged its own listener receiving probes during its outgoing NSD tests, so those results alone could not prove cross-device traffic or IP family.
+
+Install the corrective APK on both devices. On both use **Stop all** and wait for the final **All tests stopped** event. On A tap **Host Wi-Fi Direct** only. The report should show Android group formation, local ownership, and the selected listener family. On B tap **Find nearby devices**, select A, and accept any system prompt. Switch roles only after stopping both sides. A joined client can use **Retry Direct TCP** without negotiating another group. Setup and cleanup name the Android callbacks in the report. An unrelated existing group is kept. Background cleanup remains best effort. [Android Wi-Fi Direct API reference](https://developer.android.com/reference/android/net/wifi/p2p/WifiP2pManager)
+
+For LAN, host IP on A and run **Discover and test NSD IPv4** and **Discover and test NSD IPv6** separately on B. A successful reply must match the different Lab ID advertised by A. The report includes the family of the connected socket. IPv6 requires a reachable address offered by NSD. Manual self probes are labeled explicitly. Share both reports if a check fails.

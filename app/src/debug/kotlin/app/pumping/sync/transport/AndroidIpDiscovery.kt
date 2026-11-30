@@ -64,7 +64,7 @@ internal class AndroidIpDiscovery(context: Context) {
     }
 
     /** Collect while the caller owns its listening socket. Use a non-identifying instance label. */
-    fun advertise(port: Int): Flow<Unit> = callbackFlow {
+    fun advertise(port: Int, name: String = "Pumping sync"): Flow<Unit> = callbackFlow {
         require(port in 1..65535)
         val manager = nsd ?: throw TransportException(TransportFailure.UNAVAILABLE)
         val listener = object : NsdManager.RegistrationListener {
@@ -77,7 +77,7 @@ internal class AndroidIpDiscovery(context: Context) {
         }
         val service = NsdServiceInfo().apply {
             serviceType = SERVICE_TYPE
-            serviceName = "Pumping sync"
+            serviceName = name
             this.port = port
         }
         try {

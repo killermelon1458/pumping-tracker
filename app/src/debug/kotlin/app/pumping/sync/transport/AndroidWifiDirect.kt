@@ -9,10 +9,17 @@ import android.content.pm.PackageManager
 import android.net.wifi.WifiManager
 import android.net.wifi.p2p.WifiP2pConfig
 import android.net.wifi.p2p.WifiP2pManager
+import android.net.wifi.p2p.WifiP2pInfo
 import android.os.Build
 import androidx.core.content.ContextCompat
 import java.io.Closeable
 import java.net.InetAddress
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -28,12 +35,13 @@ internal data class WifiPeerHint(val address: String, val name: String)
 internal data class DirectGroup(val ownerAddress: InetAddress, val localOwner: Boolean)
 
 /** Foreground-scoped radio negotiation. The selected MAC and owner address are untrusted hints. */
-internal class AndroidWifiDirect(context: Context) : Closeable {
+internal class AndroidWifiDirect(context: Context, private val report: (String) -> Unit = {}) : Closeable {
     private val app = context.applicationContext
     private val manager = app.getSystemService(WifiP2pManager::class.java)
     @Volatile private var closed = false
     private var radio: WifiP2pManager.Channel? = null
     private val negotiation = Mutex()
+    private var discoveryRequested = false
     @Volatile private var ownsNegotiation = false
 
     fun availability(): TransportFailure? = when {
@@ -49,6 +57,15 @@ internal class AndroidWifiDirect(context: Context) : Closeable {
         val (wifi, channel) = open()
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == WifiP2pManager.WIFI_P2P_DISCOVERY_CHANGED_ACTION) {
+                    val value = intent.getIntExtra(WifiP2pManager.EXTRA_DISCOVERY_STATE, -1)
+                    report("discovery state: " + when (value) {
+                        WifiP2pManager.WIFI_P2P_DISCOVERY_STARTED -> "started"
+                        WifiP2pManager.WIFI_P2P_DISCOVERY_STOPPED -> "stopped"
+                        else -> "unknown"
+                    })
+                    return
+                }
                 try {
                     wifi.requestPeers(channel) { peers ->
                         trySend(peers.deviceList.take(32).map { WifiPeerHint(it.deviceAddress, it.deviceName) })
@@ -59,9 +76,12 @@ internal class AndroidWifiDirect(context: Context) : Closeable {
             }
         }
         ContextCompat.registerReceiver(app, receiver,
-            IntentFilter(WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION), ContextCompat.RECEIVER_EXPORTED)
+            IntentFilter(WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION).apply {
+                addAction(WifiP2pManager.WIFI_P2P_DISCOVERY_CHANGED_ACTION)
+            }, ContextCompat.RECEIVER_EXPORTED)
         try {
-            awaitAction {
+            discoveryRequested = true
+            awaitAction("discoverPeers") {
                 try {
                     wifi.discoverPeers(channel, it)
                 } catch (failure: SecurityException) {
@@ -71,18 +91,53 @@ internal class AndroidWifiDirect(context: Context) : Closeable {
             awaitClose()
         } finally {
             app.unregisterReceiver(receiver)
-            runCatching { wifi.stopPeerDiscovery(channel, null) }
+            withContext(NonCancellable) {
+                runCatching { stopDiscovery(wifi, channel) }
+            }
         }
     }
 
-    suspend fun host(): DirectGroup = groupAfter(requireLocalOwner = true) { wifi, channel ->
-        awaitAction {
-            try {
-                wifi.createGroup(channel, it)
-            } catch (failure: SecurityException) {
-                throw TransportException(TransportFailure.PERMISSION, failure)
+    suspend fun host(): DirectGroup {
+        val group = groupAfter(requireLocalOwner = true) { wifi, channel ->
+            awaitAction("createGroup") {
+                try {
+                    wifi.createGroup(channel, it)
+                } catch (failure: SecurityException) {
+                    throw TransportException(TransportFailure.PERMISSION, failure)
+                }
             }
         }
+        val (wifi, channel) = open()
+        val interfaceName = withTimeoutOrNull(3_000) {
+            suspendCancellableCoroutine<String?> { result ->
+                try {
+                    wifi.requestGroupInfo(channel) { info ->
+                        report("group info: owner=${info?.isGroupOwner}, clients=${info?.clientList?.size ?: 0}")
+                        if (result.isActive) result.resume(info?.`interface`)
+                    }
+                } catch (failure: SecurityException) {
+                    result.resumeWithException(TransportException(TransportFailure.PERMISSION, failure))
+                }
+            }
+        }
+        val listenerAddress = withContext(Dispatchers.IO) {
+            val addresses = interfaceName?.let { NetworkInterface.getByName(it) }?.inetAddresses
+                ?.toList().orEmpty().filterNot { it.isLoopbackAddress }
+            when {
+                group.ownerAddress in addresses -> group.ownerAddress
+                else -> addresses.firstOrNull { it is Inet4Address }
+                    ?: addresses.firstOrNull()
+                    ?: group.ownerAddress.takeIf {
+                        !it.isLoopbackAddress && NetworkInterface.getByInetAddress(it) != null
+                    }
+            }
+        }
+        if (listenerAddress == null) {
+            report("group formed, but no local P2P bind address is visible")
+            throw TransportException(TransportFailure.UNAVAILABLE)
+        }
+        report("local P2P bind address selected: " + if (listenerAddress is Inet4Address) "IPv4" else "IPv6")
+        return group.copy(ownerAddress = listenerAddress)
     }
 
     suspend fun connect(peer: WifiPeerHint): DirectGroup {
@@ -93,7 +148,7 @@ internal class AndroidWifiDirect(context: Context) : Closeable {
                 deviceAddress = peer.address
                 groupOwnerIntent = 0
             }
-            awaitAction {
+            awaitAction("connect") {
                 try {
                     wifi.connect(channel, config, it)
                 } catch (failure: SecurityException) {
@@ -108,17 +163,21 @@ internal class AndroidWifiDirect(context: Context) : Closeable {
         initiate: suspend (WifiP2pManager, WifiP2pManager.Channel) -> Unit,
     ): DirectGroup = negotiation.withLock {
         val (wifi, channel) = open()
-        val groupAlreadyExists = withTimeoutOrNull(5_000) {
-            suspendCancellableCoroutine<Boolean> { result ->
+        val initial = withTimeoutOrNull(5_000) {
+            suspendCancellableCoroutine<WifiP2pInfo> { result ->
                 try {
-                    wifi.requestConnectionInfo(channel) { if (result.isActive) result.resume(it.groupFormed) }
+                    wifi.requestConnectionInfo(channel) { if (result.isActive) result.resume(it) }
                 } catch (failure: SecurityException) {
                     result.resumeWithException(TransportException(TransportFailure.PERMISSION, failure))
                 }
             }
         } ?: throw TransportException(TransportFailure.TIMEOUT)
-        if (groupAlreadyExists) throw TransportException(TransportFailure.BUSY)
-        ownsNegotiation = true
+        report("preflight: formed=${initial.groupFormed}, owner=${initial.isGroupOwner}")
+        if (initial.groupFormed) {
+            report("existing group retained; stop the current host or disconnect it in Android")
+            throw TransportException(TransportFailure.BUSY)
+        }
+        if (discoveryRequested) stopDiscovery(wifi, channel)
         var success = false
         try {
             val result = withTimeoutOrNull(25_000) {
@@ -126,6 +185,7 @@ internal class AndroidWifiDirect(context: Context) : Closeable {
                     fun request() {
                         try {
                             wifi.requestConnectionInfo(channel) { info ->
+                                report("connection info: formed=${info.groupFormed}, owner=${info.isGroupOwner}")
                                 if (info.groupFormed && info.isGroupOwner == requireLocalOwner) {
                                     info.groupOwnerAddress?.let { trySend(DirectGroup(it, info.isGroupOwner)) }
                                 }
@@ -135,12 +195,24 @@ internal class AndroidWifiDirect(context: Context) : Closeable {
                         }
                     }
                     val receiver = object : BroadcastReceiver() {
-                        override fun onReceive(context: Context, intent: Intent) = request()
+                        override fun onReceive(context: Context, intent: Intent) {
+                            report("connection changed callback")
+                            request()
+                        }
                     }
                     ContextCompat.registerReceiver(app, receiver,
                         IntentFilter(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION), ContextCompat.RECEIVER_EXPORTED)
                     try {
-                        initiate(wifi, channel)
+                        try {
+                            initiate(wifi, channel)
+                        } catch (failure: TransportException) {
+                            if (failure.reason != TransportFailure.BUSY) throw failure
+                            report("framework BUSY; retrying once after stopping discovery")
+                            stopDiscovery(wifi, channel)
+                            delay(400)
+                            initiate(wifi, channel)
+                        }
+                        ownsNegotiation = true
                         request()
                         awaitClose()
                     } finally {
@@ -151,10 +223,12 @@ internal class AndroidWifiDirect(context: Context) : Closeable {
             success = true
             result
         } finally {
-            if (!success) {
-                runCatching { wifi.cancelConnect(channel, null) }
-                runCatching { wifi.removeGroup(channel, null) }
-                ownsNegotiation = false
+            if (!success && ownsNegotiation) {
+                withContext(NonCancellable) {
+                    runCatching { awaitAction("cancelConnect") { wifi.cancelConnect(channel, it) } }
+                    runCatching { awaitAction("removeGroup") { wifi.removeGroup(channel, it) } }
+                    ownsNegotiation = false
+                }
             }
         }
     }
@@ -169,38 +243,76 @@ internal class AndroidWifiDirect(context: Context) : Closeable {
         return wifi to channel
     }
 
+    suspend fun disconnect() = negotiation.withLock {
+        val wifi = manager ?: return@withLock
+        val channel = synchronized(this) { radio } ?: return@withLock
+        if (discoveryRequested) runCatching { stopDiscovery(wifi, channel) }
+        if (ownsNegotiation) {
+            runCatching { awaitAction("cancelConnect") { wifi.cancelConnect(channel, it) } }
+            runCatching { awaitAction("removeGroup") { wifi.removeGroup(channel, it) } }
+            ownsNegotiation = false
+        }
+        close()
+    }
+
     @Synchronized
     override fun close() {
+        if (closed) return
         closed = true
         radio?.let { channel ->
-            runCatching { manager?.stopPeerDiscovery(channel, null) }
-            if (ownsNegotiation) {
-                runCatching { manager?.cancelConnect(channel, null) }
-                runCatching { manager?.removeGroup(channel, null) }
+            if (discoveryRequested) runCatching {
+                report("stopPeerDiscovery: requested during close")
+                manager?.stopPeerDiscovery(channel, cleanupCallback("stopPeerDiscovery"))
             }
-            if (Build.VERSION.SDK_INT >= 27) channel.close()
+            if (ownsNegotiation) {
+                runCatching { manager?.cancelConnect(channel, cleanupCallback("cancelConnect")) }
+                runCatching { manager?.removeGroup(channel, cleanupCallback("removeGroup")) }
+                report("group cleanup queued during close")
+            }
+            if (Build.VERSION.SDK_INT >= 27) runCatching { channel.close() }
+                .onFailure { report("channel close failed: ${it.javaClass.simpleName}") }
         }
         radio = null
     }
 
-    private suspend fun awaitAction(start: (WifiP2pManager.ActionListener) -> Unit) {
+    private fun cleanupCallback(action: String) = object : WifiP2pManager.ActionListener {
+        override fun onSuccess() { report("$action: success") }
+        override fun onFailure(reason: Int) { report("$action: failed ($reason)") }
+    }
+
+    private suspend fun stopDiscovery(wifi: WifiP2pManager, channel: WifiP2pManager.Channel) {
+        awaitAction("stopPeerDiscovery") { wifi.stopPeerDiscovery(channel, it) }
+        discoveryRequested = false
+    }
+
+    private suspend fun awaitAction(action: String, start: (WifiP2pManager.ActionListener) -> Unit) {
+        report("$action: requested")
         val completed = withTimeoutOrNull(5_000) {
             suspendCancellableCoroutine { result ->
                 try {
                     start(object : WifiP2pManager.ActionListener {
-                        override fun onSuccess() { if (result.isActive) result.resume(true) }
+                        override fun onSuccess() {
+                            report("$action: success")
+                            if (result.isActive) result.resume(true)
+                        }
                         override fun onFailure(reason: Int) {
+                            report("$action: failed ($reason)")
                             val failure = if (reason == WifiP2pManager.BUSY) TransportFailure.BUSY
                                 else TransportFailure.UNAVAILABLE
                             if (result.isActive) result.resumeWithException(TransportException(failure))
                         }
                     })
+                } catch (failure: SecurityException) {
+                    result.resumeWithException(TransportException(TransportFailure.PERMISSION, failure))
                 } catch (failure: TransportException) {
                     result.resumeWithException(failure)
                 }
             }
         }
-        if (completed == null) throw TransportException(TransportFailure.TIMEOUT)
+        if (completed == null) {
+            report("$action: callback timed out")
+            throw TransportException(TransportFailure.TIMEOUT)
+        }
     }
 
     companion object {

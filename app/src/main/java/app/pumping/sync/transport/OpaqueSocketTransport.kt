@@ -66,16 +66,16 @@ internal class OpaqueSocketTransport(private val deadlineMillis: Int = 5_000) : 
     private val transfers = ThreadPoolExecutor(4, 4, 0, MILLISECONDS, ArrayBlockingQueue(4))
     private var closed = false
 
-    fun route(kind: RouteKind, host: String, port: Int): OpaqueRoute {
+    fun route(kind: RouteKind, host: String, port: Int, connected: (InetAddress) -> Unit = {}): OpaqueRoute {
         require(kind != RouteKind.ARQS && host.isNotBlank() && port in 1..65535)
         return object : OpaqueRoute {
             override val kind = kind
             override suspend fun exchange(message: ByteArray) =
-                this@OpaqueSocketTransport.exchange(host, port, message)
+                this@OpaqueSocketTransport.exchange(host, port, message, connected)
         }
     }
 
-    private suspend fun exchange(host: String, port: Int, message: ByteArray): ByteArray {
+    private suspend fun exchange(host: String, port: Int, message: ByteArray, connected: (InetAddress) -> Unit): ByteArray {
         OpaqueFrame.validateLength(message.size)
         return suspendCancellableCoroutine { continuation ->
             val socket = Socket()
@@ -93,6 +93,7 @@ internal class OpaqueSocketTransport(private val deadlineMillis: Int = 5_000) : 
                     try {
                         if (!continuation.isActive) return@Runnable
                         socket.connect(InetSocketAddress(host, port), deadlineMillis)
+                        connected(socket.inetAddress)
                         OpaqueFrame.write(DataOutputStream(socket.getOutputStream()), message)
                         val response = OpaqueFrame.read(DataInputStream(socket.getInputStream()))
                         if (finished.compareAndSet(false, true)) continuation.resume(response)
