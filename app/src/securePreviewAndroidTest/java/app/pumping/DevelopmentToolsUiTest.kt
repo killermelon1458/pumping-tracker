@@ -23,11 +23,11 @@ class DevelopmentToolsUiTest {
     private fun open(label: String, title: String) {
         compose.onNodeWithText(label).performScrollTo().performClick()
         compose.waitUntil(10_000) {
-            compose.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText(title).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
         pressBack()
         compose.waitUntil(10_000) {
-            compose.onAllNodesWithText("Development tools").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText("Development tools").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
     }
 }
