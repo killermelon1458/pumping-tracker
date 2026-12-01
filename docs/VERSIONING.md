@@ -88,6 +88,7 @@ Version| Version code
 1.6.2-dev| 29 (Direct sequencing and cross-device diagnostics)
 1.6.3-dev| 30 (local diagnostics and engineering connection analytics)
 1.6.4-dev| 31 (synthetic two-QR pairing and secure LAN preview)
+1.6.5-dev| 32 (direct QR approval, dark theme and synthetic LAN scheduling)
 
 Development and beta builds of the same revision may share a version code because their Android application IDs differ.
 

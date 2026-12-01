@@ -1,6 +1,8 @@
 package app.pumping.sync.transport
 
 import app.pumping.PumpingApp
+import app.pumping.ui.PumpingTheme
+import androidx.compose.foundation.isSystemInDarkTheme
 import app.pumping.observability.*
 import android.Manifest
 import android.content.ClipData
@@ -39,7 +41,7 @@ import kotlinx.coroutines.flow.first
 class TransportLabActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme { Surface { TransportLab(this) } } }
+        setContent { PumpingTheme(isSystemInDarkTheme()) { Surface(Modifier.fillMaxSize()) { TransportLab(this) } } }
     }
 
 }

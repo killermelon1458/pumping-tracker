@@ -56,7 +56,9 @@ class SecurePreviewDeviceTest {
                         output("fingerprint", preview.fingerprint())
                     }
                     "respond", "complete" -> {
-                        val result = preview.approve(preview.inspect(input("incoming")), input("compared"))
+                        val artifact = preview.inspect(input("incoming"))
+                        assertEquals(input("compared"), artifact.peerIdentityId.toHex())
+                        val result = preview.approvePhysicallyScanned(artifact)
                         output("fingerprint", preview.fingerprint())
                         result.response?.let { output("artifact", it) }
                     }
@@ -145,12 +147,26 @@ class SecurePreviewDeviceTest {
         var b = SecurePreview.open(context, slotB)
         try {
             assertNotEquals(a.fingerprint(), b.fingerprint())
-            val invitation = b.inspect(decodePairingQr(a.invitation()))
-            assertTrue(runCatching { b.approve(invitation, b.fingerprint()) }.isFailure)
-            val response = b.approve(invitation, a.fingerprint())
-            val scannedResponse = a.inspect(decodePairingQr(requireNotNull(response.response)))
-            assertTrue(runCatching { a.approve(scannedResponse, a.fingerprint()) }.isFailure)
-            val relationship = a.approve(scannedResponse, b.fingerprint()).relationship
+            val invitationText = a.invitation()
+            val tampered = invitationText.toCharArray().also { chars ->
+                val i = chars.lastIndex - 8
+                chars[i] = if (chars[i] == 'A') 'B' else 'A'
+            }.concatToString()
+            assertTrue(runCatching { b.inspect(decodePairingQr(tampered)) }.isFailure)
+            val invitation = b.inspect(decodePairingQr(invitationText))
+            assertEquals(a.fingerprint(), invitation.peerIdentityId.toHex())
+            val response = b.approvePhysicallyScanned(invitation)
+            val originalFingerprint = a.fingerprint()
+            a.close()
+            b.close()
+            a = SecurePreview.open(context, slotA)
+            b = SecurePreview.open(context, slotB)
+            assertEquals(originalFingerprint, a.fingerprint())
+            val retry = b.approvePhysicallyScanned(b.inspect(decodePairingQr(invitationText)))
+            assertEquals(response.response, retry.response)
+            val scannedResponse = a.inspect(decodePairingQr(requireNotNull(retry.response)))
+            assertEquals(b.fingerprint(), scannedResponse.peerIdentityId.toHex())
+            val relationship = a.approvePhysicallyScanned(scannedResponse).relationship
             assertEquals(response.relationship, relationship)
             a.seed()
             val operation = a.groups().single()

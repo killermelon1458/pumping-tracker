@@ -58,8 +58,8 @@ internal class SecurePreview private constructor(
     fun fingerprint(): String = e2ee.identityId.toHex()
     fun invitation() = e2ee.createInvitation().text()
     fun inspect(text: String) = e2ee.inspect(text)
-    fun approve(artifact: InspectedArtifact, comparedFingerprint: String): PairingResult {
-        require(artifact.peerIdentityId.toHex() == comparedFingerprint)
+    /** Call only after explicit approval of a direct out-of-band scan of the intended peer. */
+    fun approvePhysicallyScanned(artifact: InspectedArtifact): PairingResult {
         val approval = PairingApproval.of(artifact.peerIdentityId)
         return when (artifact) {
             is InspectedInvitation -> e2ee.acceptInvitation(artifact, approval).let {
