@@ -46,6 +46,15 @@ internal object BleRendezvous {
         return byteArrayOf(VERSION, (psm ushr 8).toByte(), psm.toByte()) + token
     }
 
+    /** A wake beacon carries PSM 0: "a peer has work for you", with no listener behind it. */
+    fun encodeBeacon(token: ByteArray): ByteArray {
+        require(token.size == 4)
+        return byteArrayOf(VERSION, 0, 0) + token
+    }
+
+    fun isBeacon(data: ByteArray?): Boolean = data != null && data.size == 7 && data[0] == VERSION &&
+        data[1] == 0.toByte() && data[2] == 0.toByte()
+
     /** Returns null for anything that is not a well-formed version-1 hint. */
     fun decode(data: ByteArray?): Pair<Int, ByteArray>? {
         if (data == null || data.size != 7 || data[0] != VERSION) return null
@@ -71,6 +80,7 @@ internal class BleAdvertiser(context: Context) : Closeable {
     private var callback: AdvertiseCallback? = null
 
     /** Suspends until the controller confirms advertising, or throws a classified failure. */
+    /** psm = 0 advertises a wake beacon instead of a listener hint. */
     suspend fun start(psm: Int, token: ByteArray, lowLatency: Boolean = true) {
         check(callback == null) { "Already advertising" }
         val le = try {
@@ -87,7 +97,8 @@ internal class BleAdvertiser(context: Context) : Closeable {
         val data = AdvertiseData.Builder().setIncludeDeviceName(false).setIncludeTxPowerLevel(false)
             .addServiceUuid(BleRendezvous.SERVICE).build()
         val response = AdvertiseData.Builder().setIncludeDeviceName(false).setIncludeTxPowerLevel(false)
-            .addServiceData(BleRendezvous.SERVICE, BleRendezvous.encode(psm, token)).build()
+            .addServiceData(BleRendezvous.SERVICE,
+                if (psm == 0) BleRendezvous.encodeBeacon(token) else BleRendezvous.encode(psm, token)).build()
         val started = withTimeoutOrNull(5_000) {
             suspendCancellableCoroutine<Unit> { result ->
                 val cb = object : AdvertiseCallback() {

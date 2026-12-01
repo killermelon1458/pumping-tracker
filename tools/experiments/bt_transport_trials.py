@@ -27,6 +27,7 @@ BT_TEST = "app.pumping.BluetoothTransportFixtureTest#fixture"
 PREVIEW_TEST = "app.pumping.SecurePreviewDeviceTest#twoDeviceFixture"
 ENVELOPE_TEST = "app.pumping.EnvelopeSizeMeasurementTest"
 P2P_TEST = "app.pumping.WifiDirectProbeTest#probe"
+WAKE_TEST = "app.pumping.BleWakeFixtureTest#wake"
 TAGS = ("BT_", "ENVELOPE", "SYNTHETIC_LATENCY", "P2P_RESULT")
 
 
@@ -250,6 +251,72 @@ def p2p_trial(rig, server, client, extras, host):
     return ok
 
 
+def device_offset_ms(rig, device):
+    """Device wall clock minus host wall clock, in ms (USB round trip bounds the error)."""
+    before = time.time() * 1000
+    value = int(rig.adb(device, "shell", "date", "+%s%3N").strip())
+    after = time.time() * 1000
+    return value - (before + after) / 2, (after - before) / 2
+
+
+def wake_trial(rig, advertiser, scanner, scenario, window):
+    rig.instrument(scanner, WAKE_TEST, {"wake-mode": "register"}, 60)
+    time.sleep(2)
+    try:
+        alive = rig.adb(scanner, "shell", "pidof", PACKAGE).strip()
+    except subprocess.CalledProcessError:
+        alive = b""
+    if scenario == "forcestop":
+        rig.adb(scanner, "shell", "am", "force-stop", PACKAGE)
+    wakefulness = re.search(rb"mWakefulness=(\w+)", rig.adb(scanner, "shell", "dumpsys", "power")).group(1).decode()
+    idle = rig.adb(scanner, "shell", "dumpsys", "deviceidle", "get", "deep").decode().strip()
+    offset, error = device_offset_ms(rig, scanner)
+    process, lines, reader = rig.background(advertiser, BT_TEST, {"bt-mode": "server", "bt-seconds": window + 10,
+                                                                 "bt-adv": "lowlatency"})
+    ready = time.time() * 1000 + offset
+    time.sleep(window)
+    stop_host(rig, advertiser)
+    rig.finish(advertiser, process, lines, reader, timeout=30)
+    ok, text = rig.instrument(scanner, WAKE_TEST, {"wake-mode": "read"}, 60)
+    records = []
+    for line in text.splitlines():
+        if line.strip().startswith("BT_WAKE "):
+            records = json.loads(line.strip()[8:]).get("records", records)
+    first = int(records[0].split()[0]) if records else None
+    rig.record(scanner, "WAKE_RESULT", {
+        "scenario": scenario, "processAliveBeforeAdvertising": bool(alive), "wakefulness": wakefulness, "deepIdle": idle,
+        "woken": bool(records), "deliveries": len(records),
+        "latencyMs": round(first - ready) if first else None, "clockErrorMs": round(error)})
+    rig.instrument(scanner, WAKE_TEST, {"wake-mode": "unregister"}, 60)
+    return bool(records)
+
+
+def wakesync_trial(rig, sender, receiver, records):
+    """Receiver is process-dead with an OS-owned BLE scan; the sender's beacon wakes it to accept a sync."""
+    slot, _ = pair(rig, sender, receiver)
+    rig.instrument(receiver, WAKE_TEST, {"wake-mode": "register", "wake-slot": slot}, 60)
+    time.sleep(2)
+    try:
+        alive = bool(rig.adb(receiver, "shell", "pidof", PACKAGE).strip())
+    except subprocess.CalledProcessError:
+        alive = False
+    wakefulness = re.search(rb"mWakefulness=(\w+)", rig.adb(receiver, "shell", "dumpsys", "power")).group(1).decode()
+    idle = rig.adb(receiver, "shell", "dumpsys", "deviceidle", "get", "deep").decode().strip()
+    ok, _ = rig.instrument(sender, BT_TEST, {"bt-mode": "wake-send", "bt-slot": slot, "bt-records": records,
+                                             **rig.extras}, 180)
+    time.sleep(6)  # receiver quiet period and teardown
+    _, text = rig.instrument(receiver, WAKE_TEST, {"wake-mode": "read"}, 60)
+    log = []
+    for line in text.splitlines():
+        if line.strip().startswith("BT_WAKE "):
+            log = json.loads(line.strip()[8:]).get("records", log)
+    rig.instrument(receiver, BT_TEST, {"bt-mode": "secure-verify", "bt-slot": slot}, 60)
+    rig.instrument(receiver, WAKE_TEST, {"wake-mode": "unregister"}, 60)
+    rig.record(receiver, "WAKE_SYNC_RESULT", {"senderOk": ok, "processAliveBefore": alive, "wakefulness": wakefulness,
+                                              "deepIdle": idle, "receiverLog": [" ".join(l.split()[2:]) for l in log]})
+    return ok
+
+
 def stop_host(rig, device):
     rig.adb(device, "shell", "run-as", PACKAGE, "touch", "files/bt-stop")
 
@@ -319,7 +386,11 @@ def direct_trial(rig, sender, receiver):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["install", "caps", "envelope", "raw", "secure", "direct", "p2p"])
+    parser.add_argument("command", choices=["install", "caps", "envelope", "raw", "secure", "direct", "p2p", "wake", "wakesync"])
+    parser.add_argument("--wake-scenario", choices=["dead", "forcestop"], default="dead")
+    parser.add_argument("--wake-window", type=int, default=45)
+    parser.add_argument("--force-idle", action="store_true",
+                        help="Simulate Doze on the client with dumpsys deviceidle force-idle; always unforced")
     parser.add_argument("--stay-awake", action="store_true",
                         help="Temporarily keep the client awake on USB power and wake it; original setting restored")
     parser.add_argument("--p2p-host", action="store_true", help="Server holds a P2P group while the client probes")
@@ -372,12 +443,32 @@ def main():
         elif args.command == "envelope":
             rig.instrument(args.client, ENVELOPE_TEST, {}, 180)
         else:
-            if args.command != "p2p":
+            if args.command not in ("p2p", "wake", "wakesync"):
                 wake(rig, devices)
             results = []
             for _ in range(args.repeat):
                 if args.command == "raw":
                     results.append(raw_trial(rig, args.server, args.client, dict(extras)))
+                elif args.command == "wakesync":
+                    if args.force_idle:
+                        rig.adb(args.client, "shell", "dumpsys", "deviceidle", "force-idle")
+                        reserve(f"| {now()} | transport | {args.client} | deviceidle force-idle (simulated Doze) | device state change |")
+                    try:
+                        results.append(wakesync_trial(rig, args.server, args.client, args.records))
+                    finally:
+                        if args.force_idle:
+                            rig.adb(args.client, "shell", "dumpsys", "deviceidle", "unforce")
+                            reserve(f"| {now()} | transport | {args.client} | deviceidle unforce | device state restored |")
+                elif args.command == "wake":
+                    if args.force_idle:
+                        rig.adb(args.client, "shell", "dumpsys", "deviceidle", "force-idle")
+                        reserve(f"| {now()} | transport | {args.client} | deviceidle force-idle (simulated Doze) | device state change |")
+                    try:
+                        results.append(wake_trial(rig, args.server, args.client, args.wake_scenario, args.wake_window))
+                    finally:
+                        if args.force_idle:
+                            rig.adb(args.client, "shell", "dumpsys", "deviceidle", "unforce")
+                            reserve(f"| {now()} | transport | {args.client} | deviceidle unforce | device state restored |")
                 elif args.command == "p2p":
                     if args.stay_awake:
                         with StayAwake(rig, args.client):

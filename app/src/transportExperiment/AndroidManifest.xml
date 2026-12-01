@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <application>
+        <receiver android:name="app.pumping.sync.transport.bt.BleWakeReceiver" android:exported="false" />
         <activity android:name="app.pumping.sync.transport.bt.BluetoothLabActivity"
             android:label="Pumping Bluetooth Lab" android:exported="true">
             <intent-filter>

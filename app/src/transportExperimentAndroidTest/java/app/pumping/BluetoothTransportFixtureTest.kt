@@ -81,6 +81,7 @@ class BluetoothTransportFixtureTest {
             }
             }
             "secure-send" -> secureSend()
+            "wake-send" -> wakeSend()
             "secure-verify" -> SecurePreview.open(context, arg("bt-slot", "bt"), {}).use { preview ->
                 emit("BT_SECURE_VERIFY", JSONObject().put("counts", preview.counts())
                     .put("pending", preview.pending(preview.activeRelationship()).size))
@@ -175,6 +176,34 @@ class BluetoothTransportFixtureTest {
                     .put("medianKiBps", rates.getOrNull(rates.size / 2) ?: JSONObject.NULL))
             }
         }
+    }
+
+    /**
+     * Sender side of wake-then-sync: commit synthetic records, advertise a wake beacon, wait for the
+     * woken receiver's listener hint, then push the records with authenticated receipts.
+     */
+    private suspend fun wakeSend() = SecurePreview.open(context, arg("bt-slot", "bt"), {}).use { preview ->
+        repeat(arg("bt-records", "1").toInt()) { preview.seed() }
+        val peer = preview.activeRelationship()
+        val start = SystemClock.elapsedRealtime()
+        val hint = BleAdvertiser(context).use { beacon ->
+            beacon.start(0, BleRendezvous.newToken())
+            withTimeout(arg("bt-wake-ms", "30000").toLong()) {
+                bleScan(context).first()
+            }
+        }
+        emit("BT_WAKE_SYNC", JSONObject().put("phase", "listener-found").put("ms", hint.seenElapsedMs - start))
+        BluetoothRoute(context, hint.device, channel, hint.psm, tuning = tuning, metric = ::metric).use { bt ->
+            val route = object : OpaqueRoute {
+                override val kind = RouteKind.WIFI_DIRECT // fixture-only placeholder; see secureSend
+                override suspend fun exchange(message: ByteArray) = bt.exchange(message, replyBudget = 4_096)
+            }
+            preview.probe(peer, route)
+            preview.pending(peer).forEach { preview.send(peer, it, route) }
+        }
+        emit("BT_WAKE_SYNC", JSONObject().put("phase", "done").put("pending", preview.pending(peer).size)
+            .put("beaconToLastReceiptMs", SystemClock.elapsedRealtime() - start))
+        check(preview.pending(peer).isEmpty())
     }
 
     /** Authenticated E2EE delivery of isolated synthetic preview records over BLE L2CAP. */
