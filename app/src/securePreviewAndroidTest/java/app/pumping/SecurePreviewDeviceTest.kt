@@ -197,6 +197,29 @@ class SecurePreviewDeviceTest {
                 a.send(relationship, group, loop)
             }
             assertEquals("1 pumps · 1 feeds · 1 bags", b.counts())
+            a.editSyntheticSession()
+            val edited = a.pending(relationship).single()
+            val editWire = a.prepare(relationship, edited)
+            val initialSubmission = a.submission("fixture-edit", editWire)
+            assertTrue(runCatching {
+                b.relayReceive(relationship, editWire) { error("Synthetic relay cannot queue the return receipt") }
+            }.isFailure)
+            assertEquals(edited.id, a.pending(relationship).single().id)
+            a.close()
+            b.close()
+            a = SecurePreview.open(context, slotA)
+            b = SecurePreview.open(context, slotB)
+            val sameSubmission = a.submission("fixture-edit", a.prepare(relationship, edited))
+            assertEquals(initialSubmission.first, sameSubmission.first)
+            assertTrue(initialSubmission.second.contentEquals(sameSubmission.second))
+            assertTrue(b.relayReceive(relationship, editWire) { receipt ->
+                assertTrue(a.relayReceive(relationship, receipt) { error("Receipt must not generate a receipt") })
+            })
+            assertTrue(a.pending(relationship).isEmpty())
+            a.deleteSyntheticSession()
+            a.send(relationship, a.pending(relationship).single(), loop)
+            assertEquals("0 pumps · 1 feeds · 1 bags", b.counts())
+
         } finally {
             a.close()
             b.close()

@@ -141,6 +141,10 @@ android {
         sourceSets.getByName("debug").manifest.srcFile("src/securePreview/AndroidManifest.xml")
         sourceSets.getByName("androidTest").kotlin.directories += "src/securePreviewAndroidTest/java"
     }
+    if (arqsRepository != null && securePreviewRepo != null) {
+        sourceSets.getByName("debug").kotlin.directories += "src/secureRelay/java"
+        sourceSets.getByName("androidTest").kotlin.directories += "src/secureRelayAndroidTest/java"
+    }
     if (arqsRepository != null) {
         sourceSets.getByName("debug").kotlin.directories += "src/arqsTransport/java"
         sourceSets.getByName("testDebug").kotlin.directories += "src/arqsTransportTest/java"

@@ -55,7 +55,8 @@ class SecurePreviewActivity : ComponentActivity() {
                 var offered by remember { mutableStateOf<String?>(null) }
                 var scanned by remember { mutableStateOf<InspectedArtifact?>(null) }
                 var comparison by remember { mutableStateOf("") }
-                var host by remember { mutableStateOf("") }
+                var automatic by remember { mutableStateOf(PreviewSyncJob.destination(this@SecurePreviewActivity) != null) }
+                var host by remember { mutableStateOf(PreviewSyncJob.destination(this@SecurePreviewActivity).orEmpty()) }
                 var status by remember { mutableStateOf("Opening synthetic database…") }
                 var busy by remember { mutableStateOf(false) }
                 var count by remember { mutableStateOf("") }
@@ -98,6 +99,7 @@ class SecurePreviewActivity : ComponentActivity() {
                     val watcher = LifecycleEventObserver { _, event ->
                         when (event) {
                             Lifecycle.Event.ON_START -> {
+                                PreviewSyncJob.trigger(this@SecurePreviewActivity)
                                 if (preview != null && transport == null) {
                                     transport = OpaqueSocketTransport(observe = observer)
                                 }
@@ -148,11 +150,11 @@ class SecurePreviewActivity : ComponentActivity() {
                         TextButton(onClick = { offered = null }) { Text("Hide QR") }
                     }
                     Text(count)
-                    Button(onClick = { task { it.seed(); status = "Synthetic session added." } }, enabled = enabled) {
+                    Button(onClick = { task { it.seed(); PreviewSyncJob.trigger(this@SecurePreviewActivity); status = "Synthetic session added." } }, enabled = enabled) {
                         Text("Add synthetic session")
                     }
                     Button(onClick = {
-                        task { it.seedFeedingAndStash(); status = "Synthetic feed and stash withdrawal added." }
+                        task { it.seedFeedingAndStash(); PreviewSyncJob.trigger(this@SecurePreviewActivity); status = "Synthetic feed and stash withdrawal added." }
                     }, enabled = enabled) { Text("Add synthetic feed and stash") }
                     OutlinedTextField(host, { host = it }, label = { Text("Peer Wi-Fi IP address") }, singleLine = true)
                     Button(onClick = {
@@ -172,13 +174,23 @@ class SecurePreviewActivity : ComponentActivity() {
                         listener = null
                         status = "Listener stopped."
                     }, enabled = listener != null) { Text("Stop listening") }
+                    TextButton(onClick = {
+                        val destination = host.trim()
+                        task { replica ->
+                            if (!automatic) withContext(Dispatchers.IO) { replica.activeRelationship() }
+                            PreviewSyncJob.configure(this@SecurePreviewActivity, if (automatic) null else destination)
+                            automatic = !automatic
+                        }
+                    }, enabled = enabled && (automatic || host.isNotBlank())) {
+                        Text(if (automatic) "Disable automatic LAN send" else "Enable automatic LAN send")
+                    }
                     Button(onClick = {
                         task { replica ->
                             val address = host.trim()
                             require(address.isNotEmpty())
                             val route = requireNotNull(transport).route(RouteKind.IP, address, PORT)
                             val relationship = withContext(Dispatchers.IO) { replica.activeRelationship() }
-                            replica.outgoing().forEach { replica.send(relationship, it, route) }
+                            replica.pending(relationship).forEach { replica.send(relationship, it, route) }
                             count = replica.counts()
                             status = "Authenticated application receipts received."
                         }

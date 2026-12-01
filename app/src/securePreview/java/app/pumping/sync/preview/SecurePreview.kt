@@ -20,6 +20,7 @@ import app.pumping.sync.installSyncTriggers
 import app.pumping.sync.transport.OpaqueRoute
 import java.io.Closeable
 import java.io.File
+import java.util.UUID
 import java.util.concurrent.Callable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -32,6 +33,8 @@ import us.voidpoint.arqs.e2ee.InspectedInvitation
 import us.voidpoint.arqs.e2ee.InspectedResponse
 import us.voidpoint.arqs.e2ee.PairingApproval
 import us.voidpoint.arqs.e2ee.ReceiveOutcome
+import us.voidpoint.arqs.e2ee.OpenResult
+import us.voidpoint.arqs.e2ee.VerifiedMessage
 import us.voidpoint.arqs.e2ee.RelationshipId
 import us.voidpoint.arqs.e2ee.android.AndroidE2ee
 import us.voidpoint.arqs.e2ee.android.AndroidE2eeClock
@@ -83,6 +86,13 @@ internal class SecurePreview private constructor(
         )
     }
 
+    suspend fun editSyntheticSession() {
+        val session = repository.dao.allSessions().single()
+        repository.saveSession(session.copy(volume = session.volume + 1_000))
+    }
+
+    suspend fun deleteSyntheticSession() = repository.deleteSession(repository.dao.allSessions().single().id)
+
     suspend fun counts(): String = "${sessionCount()} pumps · " +
         "${room.feedingDao().allFeedings().size} feeds · ${repository.dao.allBags().size} bags"
 
@@ -94,12 +104,12 @@ internal class SecurePreview private constructor(
     }
     suspend fun sessionCount(): Int = repository.dao.allSessions().size
 
-    suspend fun send(peer: RelationshipId, group: SyncGroup, route: OpaqueRoute) = withContext(Dispatchers.IO) {
+    suspend fun prepare(peer: RelationshipId, group: SyncGroup): ByteArray = withContext(Dispatchers.IO) {
         require(group.dataset == DATASET && group.kind != "checkpoint")
         // Only groups in this isolated Room file may leave it.
         require(room.syncDao().group(group.id) == group)
         val peerKey = peer.toHex()
-        val envelope = storedEnvelope(peerKey, group.id) ?: run {
+        storedEnvelope(peerKey, group.id) ?: run {
             val sealed = e2ee.seal(peer, encodeGroup(group)).envelopeBytes()
             room.runInTransaction(Callable {
                 require(queueSize("preview_outbox") < 64 || storedEnvelope(peerKey, group.id) != null)
@@ -107,22 +117,84 @@ internal class SecurePreview private constructor(
                 requireNotNull(storedEnvelope(peerKey, group.id))
             })
         }
-        val response = e2ee.open(route.exchange(envelope)).verifiedMessage ?: error("Unverified application receipt")
+    }
+
+    suspend fun send(peer: RelationshipId, group: SyncGroup, route: OpaqueRoute) = withContext(Dispatchers.IO) {
+        val response = e2ee.open(route.exchange(prepare(peer, group))).verifiedMessage ?: error("Unverified application receipt")
         require(response.relationshipId == peer)
+        acceptReceipt(response, group)
+    }
+
+    private fun acceptReceipt(response: VerifiedMessage, group: SyncGroup) {
         val receipt = decode(response.payload())
         require(receipt.getString("type") == "receipt" && receipt.getString("id") == group.id &&
             receipt.getString("digest") == group.digest)
         val accepted = e2ee.acceptVerified(response) { _, _ ->
-            sql().execSQL("DELETE FROM preview_outbox WHERE peer=? AND operation=?", arrayOf(peerKey, group.id))
+            sql().execSQL("DELETE FROM preview_outbox WHERE peer=? AND operation=?", arrayOf(response.relationshipId.toHex(), group.id))
+            sql().execSQL(
+                "DELETE FROM preview_submissions WHERE substr(id,1,length(?))=? AND substr(id,-length(?))=?",
+                arrayOf("operation:${response.relationshipId.toHex()}:", "operation:${response.relationshipId.toHex()}:",
+                    ":${group.id}", ":${group.id}"),
+            )
+            sql().execSQL("INSERT OR IGNORE INTO preview_confirmed VALUES (?, ?)", arrayOf(response.relationshipId.toHex(), group.id))
         }
         require(accepted.outcome == ReceiveOutcome.ACCEPTED || accepted.outcome == ReceiveOutcome.DUPLICATE)
     }
 
+    suspend fun pending(peer: RelationshipId): List<SyncGroup> = withContext(Dispatchers.IO) {
+        val confirmed = sql().query("SELECT operation FROM preview_confirmed WHERE peer=?", arrayOf(peer.toHex()))
+            .use { cursor -> buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) } }
+        outgoing().filter { it.id !in confirmed }
+    }
+
+    /** The caller retains relay custody on any exception, including a failed reply submission. */
+    suspend fun relayReceive(peer: RelationshipId, envelope: ByteArray, reply: suspend (ByteArray) -> Unit): Boolean =
+        withContext(Dispatchers.IO) {
+            val open = e2ee.open(envelope)
+            when (open.status) {
+                OpenResult.Status.PERMANENT_REJECT -> return@withContext true
+                // Preview routes require pairing first. Leave unverified deferred ciphertext at the relay.
+                OpenResult.Status.PAIRING_DEFERRED, OpenResult.Status.TRANSIENT,
+                OpenResult.Status.IDENTITY_UNAVAILABLE -> return@withContext false
+                OpenResult.Status.VERIFIED -> Unit
+            }
+            val verified = requireNotNull(open.verifiedMessage)
+            if (verified.relationshipId != peer) return@withContext true
+            val body = try {
+                decode(verified.payload())
+            } catch (_: IllegalArgumentException) {
+                return@withContext true
+            } catch (_: org.json.JSONException) {
+                return@withContext true
+            }
+            when (body.optString("type")) {
+                "receipt" -> {
+                    val group = room.syncDao().group(body.optString("id"))
+                    if (group != null && body.optString("digest") == group.digest) acceptReceipt(verified, group)
+                }
+                "group" -> {
+                    val group = try {
+                        decodeGroup(body)
+                    } catch (_: org.json.JSONException) {
+                        return@withContext true
+                    }
+                    if (group.dataset != DATASET || group.kind == "checkpoint") return@withContext true
+                    val delivery = acceptVerified(verified, group)
+                    // Keep the server copy until apply and the return envelope's relay submission succeed.
+                    reply(applyAndReply(delivery))
+                }
+            }
+            true
+        }
+
     suspend fun receive(envelope: ByteArray): ByteArray = withContext(Dispatchers.IO) {
-        val delivery = accept(envelope)
+        applyAndReply(accept(envelope))
+    }
+
+    private suspend fun applyAndReply(delivery: AcceptedDelivery): ByteArray {
         apply(delivery.relationship.toHex(), delivery.message, delivery.operation)
         val group = delivery.operation
-        e2ee.seal(delivery.relationship, JSONObject().put("type", "receipt").put("id", group.id)
+        return e2ee.seal(delivery.relationship, JSONObject().put("type", "receipt").put("id", group.id)
             .put("digest", group.digest).toString().encodeToByteArray()).envelopeBytes()
     }
 
@@ -130,6 +202,10 @@ internal class SecurePreview private constructor(
         val opened = e2ee.open(envelope).verifiedMessage ?: error("Unverified preview message")
         val group = decodeGroup(decode(opened.payload()))
         require(group.dataset == DATASET && group.kind != "checkpoint")
+        acceptVerified(opened, group)
+    }
+
+    private fun acceptVerified(opened: VerifiedMessage, group: SyncGroup): AcceptedDelivery {
         val message = opened.messageId.toHex()
         val peer = opened.relationshipId.toHex()
         val accepted = e2ee.acceptVerified(opened) { _, _ ->
@@ -143,7 +219,7 @@ internal class SecurePreview private constructor(
         }
         observe(ObservationEvent(Observation.SECURE_ACCEPTANCE, result))
         require(result != ResultCode.FAILURE)
-        AcceptedDelivery(opened.relationshipId, message, group, accepted.outcome)
+        return AcceptedDelivery(opened.relationshipId, message, group, accepted.outcome)
     }
 
     suspend fun recoverInbox() = withContext(Dispatchers.IO) {
@@ -153,6 +229,23 @@ internal class SecurePreview private constructor(
             }
         }
         pending.forEach { (peer, message, bytes) -> apply(peer, message, decodeGroup(decode(bytes))) }
+    }
+
+    suspend fun submission(key: String, wire: ByteArray): Pair<UUID, ByteArray> = withContext(Dispatchers.IO) {
+        room.runInTransaction(Callable {
+            val previous = sql().query("SELECT packet,wire FROM preview_submissions WHERE id=?", arrayOf(key))
+                .use { if (it.moveToFirst()) UUID.fromString(it.getString(0)) to it.getBlob(1) else null }
+            previous ?: run {
+                require(queueSize("preview_submissions") < 64)
+                val id = UUID.randomUUID()
+                sql().execSQL("INSERT INTO preview_submissions VALUES (?,?,?)", arrayOf(key, id.toString(), wire))
+                id to wire
+            }
+        })
+    }
+
+    suspend fun submitted(key: String, id: UUID) = withContext(Dispatchers.IO) {
+        sql().execSQL("DELETE FROM preview_submissions WHERE id=? AND packet=?", arrayOf(key, id.toString()))
     }
 
     private fun queueSize(table: String): Int = sql().query("SELECT count(*) FROM $table").use {
@@ -200,6 +293,8 @@ internal class SecurePreview private constructor(
                 try {
                     val database = room.openHelper.writableDatabase
                     database.execSQL("PRAGMA synchronous=FULL")
+                    database.execSQL("CREATE TABLE IF NOT EXISTS preview_confirmed (peer TEXT NOT NULL, operation TEXT NOT NULL, PRIMARY KEY(peer,operation))")
+                    database.execSQL("CREATE TABLE IF NOT EXISTS preview_submissions (id TEXT PRIMARY KEY NOT NULL, packet TEXT NOT NULL, wire BLOB NOT NULL)")
                     database.query("PRAGMA synchronous").use { check(it.moveToFirst() && it.getInt(0) == 2) }
                     val store = SupportSqliteStores.create(database, object : TransactionRunner {
                         override fun <T> runInTransaction(body: Callable<T>): T = room.runInTransaction(body)
