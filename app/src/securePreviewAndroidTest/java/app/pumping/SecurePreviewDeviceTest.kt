@@ -15,6 +15,7 @@ import app.pumping.sync.transport.AndroidIpDiscovery
 import app.pumping.sync.preview.SecurePreview
 import app.pumping.sync.preview.pairingQr
 import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
@@ -177,7 +178,9 @@ class SecurePreviewDeviceTest {
                 val i = chars.lastIndex - 8
                 chars[i] = if (chars[i] == 'A') 'B' else 'A'
             }.concatToString()
-            assertTrue(runCatching { b.inspect(decodePairingQr(tampered)) }.isFailure)
+            val scannedTampered = decodePairingQr(tampered)
+            assertEquals(tampered, scannedTampered)
+            assertTrue(runCatching { b.inspect(scannedTampered) }.isFailure)
             val card = PairingCard(invitationText, "pumping-preview-0123456789abcdef",
                 listOf("192.0.2.10", "2001:db8::1"), 38493)
             val scannedCard = PairingCard.decode(decodePairingQr(card.encode()))
@@ -288,7 +291,8 @@ class SecurePreviewDeviceTest {
             val pixels = IntArray(bitmap.width * bitmap.height)
             bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
             val source = RGBLuminanceSource(bitmap.width, bitmap.height, pixels)
-            QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source))).text
+            QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source)),
+                mapOf(DecodeHintType.TRY_HARDER to true)).text
         } finally {
             bitmap.recycle()
         }

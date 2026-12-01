@@ -70,7 +70,9 @@ internal class ArqsCarrier(
 
     /** The caller may acknowledge only after the normative acceptance or custody condition. */
     suspend fun acknowledge(deliveryId: UUID, disposition: AckStatus) =
-        client.ackDelivery(deliveryId, disposition)
+        measure(Observation.RELAY_ACK, null, { ResultCode.SUCCESS }) {
+            client.ackDelivery(deliveryId, disposition)
+        }
 
     override fun close() = client.close()
 

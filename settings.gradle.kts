@@ -13,8 +13,8 @@ dependencyResolutionManagement {
             exclusiveContent {
                 forRepository { maven { url = uri(root) } }
                 filter {
-                    includeVersion("us.voidpoint.arqs", "arqs-e2ee-core", "0.1.0-dev")
-                    includeVersion("us.voidpoint.arqs", "arqs-e2ee-android", "0.1.0-dev")
+                    includeVersion("us.voidpoint.arqs", "arqs-e2ee-core", "0.2.0-dev.2")
+                    includeVersion("us.voidpoint.arqs", "arqs-e2ee-android", "0.2.0-dev.2")
                 }
             }
         }

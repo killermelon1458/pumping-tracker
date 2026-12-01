@@ -52,6 +52,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.channels.Channel
 import us.voidpoint.arqs.e2ee.InspectedArtifact
 import us.voidpoint.arqs.e2ee.InspectedInvitation
 
@@ -59,8 +61,15 @@ internal fun pairingQr(text: String): Bitmap =
     BarcodeEncoder().encodeBitmap(text, BarcodeFormat.QR_CODE, 640, 640)
 
 class SecurePreviewActivity : ComponentActivity() {
+    internal companion object {
+        // Instrumentation can open a disposable replica without touching the operator's preview.
+        internal var instrumentationRelaySlot: String? = null
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val fixtureSlot = instrumentationRelaySlot
+        val slot = fixtureSlot ?: "device"
         val observer = (application as PumpingApp).observability::connection
         setContent {
             PumpingTheme(isSystemInDarkTheme()) {
@@ -79,10 +88,19 @@ class SecurePreviewActivity : ComponentActivity() {
                         }
                     }
                     val transportSettings = remember { getSharedPreferences("preview-lan", MODE_PRIVATE) }
-                    var lanEnabled by remember { mutableStateOf(transportSettings.getBoolean("enabled", true)) }
-                    fun makeCard(artifact: String): String =
-                        if (lanEnabled) PairingCard.forListener(this@SecurePreviewActivity, artifact, service, PREVIEW_PORT).encode()
-                        else PairingCard(artifact, "", emptyList(), 0).encode()
+                    var lanEnabled by remember { mutableStateOf(fixtureSlot == null && transportSettings.getBoolean("enabled", true)) }
+                    val relay = remember { previewRelay(this@SecurePreviewActivity, observer, slot) }
+                    var relayEnabled by remember { mutableStateOf(relay?.enabled() == true) }
+                    var relayServer by remember { mutableStateOf("") }
+                    var relayStatus by remember { mutableStateOf("") }
+                    var relayCustody by remember { mutableIntStateOf(0) }
+                    val relayWake = remember { Channel<Unit>(Channel.CONFLATED) }
+                    var foreground by remember { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
+                    fun makeCard(artifact: String, relayHint: RelayHint? = null): String {
+                        val card = if (lanEnabled) PairingCard.forListener(this@SecurePreviewActivity, artifact, service, PREVIEW_PORT)
+                            else PairingCard(artifact, "", emptyList(), 0)
+                        return card.copy(relay = relayHint).encode()
+                    }
                     var update by remember { mutableIntStateOf(0) }
                     var scheduledAt by remember { mutableLongStateOf(0L) }
                     var pendingCount by remember { mutableIntStateOf(0) }
@@ -93,6 +111,11 @@ class SecurePreviewActivity : ComponentActivity() {
                     fun schedule() {
                         scheduledAt = syncClock()
                         update++
+                        relayWake.trySend(Unit)
+                    }
+                    fun scheduleAfterMutation() {
+                        if (lanEnabled) PreviewSyncJob.trigger(this@SecurePreviewActivity)
+                        schedule()
                     }
                     var scannedCard by remember { mutableStateOf<PairingCard?>(null) }
                     var replace by remember { mutableStateOf<us.voidpoint.arqs.e2ee.RelationshipId?>(null) }
@@ -101,7 +124,7 @@ class SecurePreviewActivity : ComponentActivity() {
                     var manualData by remember { mutableStateOf("") }
                     var advanced by remember { mutableStateOf(false) }
                     var lanStatus by remember { mutableStateOf("Waiting for pairing") }
-                    var offered by rememberSaveable { mutableStateOf<String?>(null) }
+                    var offered by remember { mutableStateOf<String?>(null) }
                     var scanned by remember { mutableStateOf<InspectedArtifact?>(null) }
                     var showFingerprint by rememberSaveable { mutableStateOf(false) }
                     var qrInstruction by rememberSaveable { mutableStateOf("") }
@@ -131,7 +154,7 @@ class SecurePreviewActivity : ComponentActivity() {
 
                     LaunchedEffect(Unit) {
                         try {
-                            val opened = SecurePreview.open(this@SecurePreviewActivity, observe = observer)
+                            val opened = SecurePreview.open(this@SecurePreviewActivity, slot, observer)
                             preview = opened
                             if (lanEnabled && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                                 transport = OpaqueSocketTransport(observe = observer)
@@ -149,12 +172,14 @@ class SecurePreviewActivity : ComponentActivity() {
                         val watcher = LifecycleEventObserver { _, event ->
                             when (event) {
                                 Lifecycle.Event.ON_START -> {
-                                    PreviewSyncJob.trigger(this@SecurePreviewActivity)
+                                    foreground = true
+                                    if (lanEnabled) PreviewSyncJob.trigger(this@SecurePreviewActivity)
                                     if (lanEnabled && preview != null && transport == null) {
                                         transport = OpaqueSocketTransport(observe = observer)
                                     }
                                 }
                                 Lifecycle.Event.ON_STOP -> {
+                                    foreground = false
                                     transport?.close()
                                     transport = null
                                     if (listener != null) status = "Listener stopped in the background."
@@ -260,6 +285,32 @@ class SecurePreviewActivity : ComponentActivity() {
                         }
                     }
 
+                    LaunchedEffect(relayEnabled, foreground, replica, lanEnabled) {
+                        if (!relayEnabled || !foreground || replica == null || relay == null) return@LaunchedEffect
+                        while (true) {
+                            try {
+                                val relationship = withContext(Dispatchers.IO) { replica.activeRelationshipOrNull() }
+                                val before = if (!lanEnabled && relationship != null) replica.pending(relationship).size else 0
+                                relayStatus = if (relay.cycle(replica)) "ARQS relay checked. Application receipts clear pending sends."
+                                    else "ARQS enabled. Pair the devices to enroll the relay route."
+                                relayCustody = if (relationship == null) 0 else replica.relayCustodyCount(relationship)
+                                count = replica.counts()
+                                if (!lanEnabled && relationship != null) {
+                                    pendingCount = replica.pending(relationship).size
+                                    if (pendingCount < before) {
+                                        receipts += before - pendingCount
+                                        lastConnected = "ARQS · ${LocalTime.now().withNano(0)}"
+                                    }
+                                }
+                            } catch (cancel: CancellationException) {
+                                throw cancel
+                            } catch (_: Exception) {
+                                relayStatus = "ARQS route unavailable. Check the relay and retry pairing or wait for the next check."
+                            }
+                            withTimeoutOrNull(8_000) { relayWake.receive() }
+                        }
+                    }
+
                     fun inspectCard(text: String, fromExternalSource: Boolean) {
                         task {
                             try {
@@ -290,7 +341,8 @@ class SecurePreviewActivity : ComponentActivity() {
                         Text("Synthetic synchronization", style = MaterialTheme.typography.headlineSmall)
                         Text("Use only these generated records. Pair while both test devices are physically present.")
                         Text(status)
-                        Text(lanStatus)
+                        if (lanEnabled) Text(lanStatus)
+                        if (relayEnabled) Text(relayStatus)
                         preview?.let { replica ->
                             TextButton(onClick = { showFingerprint = !showFingerprint }) {
                                 Text(if (showFingerprint) "Hide this device fingerprint" else "Show this device fingerprint")
@@ -300,7 +352,15 @@ class SecurePreviewActivity : ComponentActivity() {
                         Button(onClick = {
                             task {
                                 val artifact = withContext(Dispatchers.IO) { it.invitation() }
-                                offered = makeCard(artifact)
+                                val hint = try {
+                                    relay?.invite()
+                                } catch (cancel: CancellationException) {
+                                    throw cancel
+                                } catch (_: Exception) {
+                                    relayStatus = "Could not create an ARQS link invitation. Check the relay and generate a new invitation to retry."
+                                    null
+                                }
+                                offered = makeCard(artifact, hint)
                                 qrInstruction = "On the other device, tap Scan pairing QR and scan this invitation directly from this screen."
                                 status = "Waiting for the other device to show its response QR."
                             }
@@ -315,26 +375,53 @@ class SecurePreviewActivity : ComponentActivity() {
                             val image = remember(code) { pairingQr(code).asImageBitmap() }
                             Image(image, "Pairing QR", Modifier.size(300.dp))
                             TextButton(onClick = {
-                                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Pumping pairing data", code))
+                                val manualCard = PairingCard.decode(code).let { it.copy(relay = it.relay?.copy(code = null)) }.encode()
+                                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Pumping pairing data", manualCard))
                                 status = "Pairing data copied. Verify fingerprints separately if exchanging it externally."
                             }) { Text("Copy pairing data") }
                             TextButton(onClick = { offered = null }) { Text("Hide QR") }
                         }
                         Text(count)
-                        Button(onClick = { task { it.seed(); PreviewSyncJob.trigger(this@SecurePreviewActivity); schedule(); status = "Synthetic session added." } }, enabled = enabled) {
+                        Button(onClick = { task { it.seed(); scheduleAfterMutation(); status = "Synthetic session added." } }, enabled = enabled) {
                             Text("Add synthetic session")
                         }
                         Button(onClick = {
-                            task { it.seedFeedingAndStash(); PreviewSyncJob.trigger(this@SecurePreviewActivity); schedule(); status = "Synthetic feed and stash withdrawal added." }
+                            task { it.seedFeedingAndStash(); scheduleAfterMutation(); status = "Synthetic feed and stash withdrawal added." }
                         }, enabled = enabled) { Text("Add synthetic feed and stash") }
                         TextButton(onClick = { advanced = !advanced }) { Text("Connection options") }
                         if (advanced) {
-                            Text(if (lanEnabled) "Automatic selection · LAN/IP available" else "All transports disabled")
-                            Text(if (activeLan && lanEnabled) "Last authenticated transport · LAN/IP" else "Last authenticated transport · none")
+                            Text(when {
+                                lanEnabled && relayEnabled -> "LAN/IP and ARQS enabled"
+                                relayEnabled -> "ARQS only"
+                                lanEnabled -> "LAN/IP only"
+                                else -> "All transports disabled"
+                            })
+                            val authenticatedPath = when {
+                                lastConnected?.startsWith("ARQS") == true -> "ARQS"
+                                activeLan && lanEnabled -> "LAN/IP"
+                                else -> "none"
+                            }
+                            Text("Last authenticated transport · $authenticatedPath")
                             Text("Pending operations · $pendingCount · Authenticated receipts this screen · $receipts")
                             Text("Last successful exchange · ${lastConnected ?: "None"}")
                             Text("Interrupted authenticated routes this screen · $failureCount")
-                            Text("Wi-Fi Direct and ARQS are not available in this coordinator. Google Nearby is not implemented.")
+                            Text("Wi-Fi Direct and Google Nearby are unavailable in this preview.")
+                            if (relay != null) {
+                                Text("ARQS HTTPS relay · ${if (relayEnabled) "enabled" else "disabled"}")
+                                if (relayEnabled) Text("Relay custody · $relayCustody awaiting application receipts")
+                                if (!relayEnabled) OutlinedTextField(relayServer, { relayServer = it },
+                                    label = { Text("Authorized HTTPS relay origin") }, singleLine = true)
+                                TextButton(onClick = {
+                                    task {
+                                        if (relayEnabled) relay.disable() else relay.enable(relayServer)
+                                        relayEnabled = relay.enabled()
+                                        offered = null
+                                        schedule()
+                                    }
+                                }, enabled = enabled && (relayEnabled || relayServer.isNotBlank())) {
+                                    Text(if (relayEnabled) "Disable ARQS" else "Register synthetic device and enable ARQS")
+                                }
+                            }
                             TextButton(onClick = {
                                 lanEnabled = !lanEnabled
                                 transportSettings.edit().putBoolean("enabled", lanEnabled).apply()
@@ -384,10 +471,17 @@ class SecurePreviewActivity : ComponentActivity() {
                                 task { replica ->
                                     try {
                                         val paired = withContext(Dispatchers.IO) { replica.approvePhysicallyScanned(artifact, replace) }
-                                        replica.rememberPeerRoute(paired.relationship, requireNotNull(scannedCard))
-                                        offered = paired.response?.let {
-                                            makeCard(it)
+                                        val card = requireNotNull(scannedCard)
+                                        replica.rememberPeerRoute(paired.relationship, card)
+                                        val relayHint = try {
+                                            relay?.approve(paired.relationship, card.relay, paired.response != null)
+                                        } catch (cancel: CancellationException) {
+                                            throw cancel
+                                        } catch (_: Exception) {
+                                            relayStatus = "Identity was approved. ARQS enrollment failed. Verify both devices enabled the same relay and scan again."
+                                            null
                                         }
+                                        offered = paired.response?.let { makeCard(it, relayHint) }
                                         cachedRoute = null
                                         schedule()
                                         qrInstruction = "On the device that made the invitation, tap Scan pairing QR and scan this response directly from this screen."

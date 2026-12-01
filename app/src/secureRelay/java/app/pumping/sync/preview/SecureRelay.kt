@@ -20,6 +20,7 @@ internal class SecureRelay(
     private val remote: UUID,
     private val peer: RelationshipId,
     private val observe: (ObservationEvent) -> Unit = {},
+    private val afterCustody: () -> Unit = {},
 ) {
     private val serial = Mutex()
 
@@ -50,8 +51,12 @@ internal class SecureRelay(
                     result = ResultCode.PENDING
                 }
             }
-            for (operation in preview.pending(peer).take(2)) {
-                submit("operation:${peer.toHex()}:$local:$remote:${operation.id}", preview.prepare(peer, operation))
+            var sent = 0
+            for (operation in preview.pending(peer)) {
+                val key = "operation:${peer.toHex()}:$local:$remote:${operation.id}"
+                if (!preview.relayRetryDue(key, System.currentTimeMillis())) continue
+                submit(key, preview.prepare(peer, operation), trackCustody = true)
+                if (++sent == 2) break
             }
         } catch (cancel: CancellationException) {
             result = ResultCode.CANCELLED
@@ -65,11 +70,12 @@ internal class SecureRelay(
         }
     }
 
-    private suspend fun submit(key: String, bytes: ByteArray) {
+    private suspend fun submit(key: String, bytes: ByteArray, trackCustody: Boolean = false) {
         val (packet, wire) = preview.submission(key, bytes)
         // A failed or ambiguous HTTP request leaves the exact packet ID and ciphertext for retry.
         val queued = carrier.send(local, remote, packet, wire)
         require(queued.packetId == packet && queued.result in setOf("accepted", "duplicate"))
-        preview.submitted(key, packet)
+        afterCustody()
+        preview.submitted(key, packet, if (trackCustody) System.currentTimeMillis() else null)
     }
 }

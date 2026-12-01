@@ -71,23 +71,23 @@ if (arqsRepository != null) {
     }
 }
 
-// Experimental transport and Keystore integration use the frozen upstream Revision 3 preview.
+// Experimental transport and Keystore integration use the frozen upstream V1 review checkpoint.
 val securePreviewRepo = providers.gradleProperty("pumpingSecurePreviewRepository").orNull
 if (securePreviewRepo != null) {
     val pinned = mapOf(
-        "core.jar" to "e741e70ab2fdacbcb960ebd00f9f9386b4b340e6c0975d7b1188dac37fb123f0",
-        "core.pom" to "1b0d56d9973f1ecd0a5f292269031d097896cb272008fa1fece729cdd412da15",
-        "core.module" to "52a48ff54cedc5786baccda1f80f6fb37e4ace16102c5631969550e48c7e0688",
-        "android.aar" to "e7a17d2bddb0a8dff9178d2e5dc1763a18b7e2dfa9725a95e81a5f85988fcf4d",
-        "android.pom" to "7b93055c81869da64b80d6c83105c6f4a19895b688554824c4cb2a86714f63d2",
-        "android.module" to "89dc7c1321bbbe1ea721dfe26ed45466e9dabe7df87aa3354016c6b36c22d4d0",
+        "core.jar" to "9d543eab5dd20c2d6172e960a1bbf097176b976cdda5d60e76b3431f3f9e7edc",
+        "core.pom" to "88f7990417d34e1b3d2ef8809e1b1bced9551737b1998da1e3d4334d38c6a279",
+        "core.module" to "05f41d76fb63d5892bdb44c35bcceb500daf90cc7b0e65a893f95a8db5f1dbb6",
+        "android.aar" to "395d5ec115b9fe0fc1fd86872130bc23407afe6ef76342a47808e0a281618498",
+        "android.pom" to "28944eed2105f3061e49876a965ed07004844557d02cc7d9a99ac95fddb119bb",
+        "android.module" to "0699f5637886d79cec2d9dc0802b66958c283fadf1f92dc03e90b20b015abd27",
     )
     for ((key, digest) in pinned) {
         val module = "arqs-e2ee-${key.substringBefore('.')}"
-        val input = file(securePreviewRepo).resolve("us/voidpoint/arqs/$module/0.1.0-dev/$module-0.1.0-dev.${key.substringAfter('.')}")
+        val input = file(securePreviewRepo).resolve("us/voidpoint/arqs/$module/0.2.0-dev.2/$module-0.2.0-dev.2.${key.substringAfter('.')}")
         require(input.isFile && MessageDigest.getInstance("SHA-256").digest(input.readBytes())
             .joinToString("") { "%02x".format(it) } == digest) {
-            "Secure preview requires the pinned ARQS E2EE checkpoint 3130f17."
+            "Secure preview requires the pinned ARQS E2EE checkpoint cf002c5."
         }
     }
 }
@@ -144,6 +144,8 @@ android {
     if (arqsRepository != null && securePreviewRepo != null) {
         sourceSets.getByName("debug").kotlin.directories += "src/secureRelay/java"
         sourceSets.getByName("androidTest").kotlin.directories += "src/secureRelayAndroidTest/java"
+    } else if (securePreviewRepo != null) {
+        sourceSets.getByName("debug").kotlin.directories += "src/noSecureRelay/java"
     }
     if (arqsRepository != null) {
         sourceSets.getByName("debug").kotlin.directories += "src/arqsTransport/java"
@@ -182,7 +184,7 @@ dependencies {
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     if (securePreviewRepo != null) {
-        debugImplementation("us.voidpoint.arqs:arqs-e2ee-android:0.1.0-dev")
+        debugImplementation("us.voidpoint.arqs:arqs-e2ee-android:0.2.0-dev.2")
         debugImplementation("com.journeyapps:zxing-android-embedded:4.3.0")
         modules {
             module("com.google.crypto.tink:tink") {

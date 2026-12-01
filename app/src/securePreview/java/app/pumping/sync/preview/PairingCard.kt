@@ -3,6 +3,8 @@ package app.pumping.sync.preview
 import android.content.Context
 import android.net.ConnectivityManager
 import java.net.InetAddress
+import java.net.URI
+import java.util.UUID
 import android.net.NetworkCapabilities
 import org.json.JSONArray
 import org.json.JSONObject
@@ -13,9 +15,13 @@ internal data class PairingCard(
     val service: String,
     val addresses: List<String>,
     val port: Int,
+    val relay: RelayHint? = null,
 ) {
     fun encode(): String = JSONObject().put("p", 1).put("e", artifact).put("n", service)
-        .put("a", JSONArray(addresses)).put("t", port).toString()
+        .put("a", JSONArray(addresses)).put("t", port).also { card ->
+            relay?.let { card.put("r", JSONObject().put("s", it.server).put("e", it.endpoint.toString())
+                .put("c", it.code ?: JSONObject.NULL)) }
+        }.toString()
 
     companion object {
         private val serviceName = Regex("pumping-preview-[a-f0-9]{16}")
@@ -42,7 +48,12 @@ internal data class PairingCard(
                 val ip = InetAddress.getByName(raw)
                 require(!ip.isAnyLocalAddress && !ip.isMulticastAddress && !ip.isLoopbackAddress && !ip.isLinkLocalAddress)
                 raw
-            }.distinct(), port)
+            }.distinct(), port, json.optJSONObject("r")?.let {
+                RelayHint(relayOrigin(it.getString("s")), UUID.fromString(it.getString("e")),
+                    if (it.isNull("c")) null else it.getString("c").also { code ->
+                        require(code.matches(Regex("[A-Za-z0-9-]{4,64}")))
+                    })
+            })
         }
 
         fun forListener(context: Context, artifact: String, service: String, port: Int): PairingCard {
@@ -56,4 +67,18 @@ internal data class PairingCard(
             return PairingCard(artifact, service, addresses, port)
         }
     }
+}
+
+internal data class RelayHint(val server: String, val endpoint: UUID, val code: String?) {
+    override fun toString() = "RelayHint(<redacted>)"
+}
+
+internal fun relayOrigin(raw: String): String {
+    require(raw.length in 1..200)
+    val address = URI(raw.trim())
+    require(address.scheme.equals("https", true) && address.host != null && address.userInfo == null &&
+        address.rawQuery == null && address.rawFragment == null && address.path in listOf("", "/") &&
+        (address.port == -1 || address.port in 1..65535))
+    return URI("https", null, address.host.lowercase(java.util.Locale.ROOT),
+        if (address.port == 443) -1 else address.port, null, null, null).toString()
 }

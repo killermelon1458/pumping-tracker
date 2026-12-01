@@ -52,8 +52,10 @@ internal class SecurePreview private constructor(
     private val repository = Repository(room, observe = observe)
     private fun sql(): SupportSQLiteDatabase = room.openHelper.writableDatabase
 
-    fun activeRelationship() = e2ee.relationships()
-        .single { it.state == us.voidpoint.arqs.e2ee.store.RelationshipState.ACTIVE }.relationshipId
+    fun activeRelationshipOrNull() = e2ee.relationships()
+        .singleOrNull { it.state == us.voidpoint.arqs.e2ee.store.RelationshipState.ACTIVE }?.relationshipId
+
+    fun activeRelationship() = requireNotNull(activeRelationshipOrNull()) { "No single active preview relationship" }
 
     fun fingerprint(): String = e2ee.identityId.toHex()
     fun invitation() = e2ee.createInvitation().text()
@@ -157,6 +159,11 @@ internal class SecurePreview private constructor(
                 arrayOf("operation:${response.relationshipId.toHex()}:", "operation:${response.relationshipId.toHex()}:",
                     ":${group.id}", ":${group.id}"),
             )
+            sql().execSQL(
+                "DELETE FROM preview_relay_custody WHERE substr(id,1,length(?))=? AND substr(id,-length(?))=?",
+                arrayOf("operation:${response.relationshipId.toHex()}:", "operation:${response.relationshipId.toHex()}:",
+                    ":${group.id}", ":${group.id}"),
+            )
             sql().execSQL("INSERT OR IGNORE INTO preview_confirmed VALUES (?, ?)", arrayOf(response.relationshipId.toHex(), group.id))
         }
         require(accepted.outcome == ReceiveOutcome.ACCEPTED || accepted.outcome == ReceiveOutcome.DUPLICATE)
@@ -222,7 +229,7 @@ internal class SecurePreview private constructor(
 
     suspend fun rememberPeerRoute(peer: RelationshipId, card: PairingCard) = withContext(Dispatchers.IO) {
         // Retain only routing hints. Public invitation/response data stays with the library.
-        val hints = card.copy(artifact = "route").encode()
+        val hints = card.copy(artifact = "route", relay = null).encode()
         sql().execSQL("INSERT OR REPLACE INTO preview_peer_route VALUES (?,?)", arrayOf(peer.toHex(), hints))
     }
 
@@ -301,8 +308,28 @@ internal class SecurePreview private constructor(
         })
     }
 
-    suspend fun submitted(key: String, id: UUID) = withContext(Dispatchers.IO) {
-        sql().execSQL("DELETE FROM preview_submissions WHERE id=? AND packet=?", arrayOf(key, id.toString()))
+    suspend fun relayRetryDue(key: String, now: Long): Boolean = withContext(Dispatchers.IO) {
+        sql().query("SELECT queued_at FROM preview_relay_custody WHERE id=?", arrayOf(key)).use {
+            !it.moveToFirst() || now - it.getLong(0) !in 0L until 60_000L
+        }
+    }
+
+    suspend fun relayCustodyCount(peer: RelationshipId): Int = withContext(Dispatchers.IO) {
+        val prefix = "operation:${peer.toHex()}:"
+        sql().query("SELECT count(*) FROM preview_relay_custody WHERE substr(id,1,length(?))=?",
+            arrayOf(prefix, prefix)).use { cursor ->
+            check(cursor.moveToFirst())
+            cursor.getInt(0)
+        }
+    }
+
+    suspend fun submitted(key: String, id: UUID, acceptedAt: Long? = null) = withContext(Dispatchers.IO) {
+        room.runInTransaction {
+            sql().execSQL("DELETE FROM preview_submissions WHERE id=? AND packet=?", arrayOf(key, id.toString()))
+            if (acceptedAt != null) {
+                sql().execSQL("INSERT OR REPLACE INTO preview_relay_custody VALUES (?,?)", arrayOf<Any>(key, acceptedAt))
+            }
+        }
     }
 
     private fun queueSize(table: String): Int = sql().query("SELECT count(*) FROM $table").use {
@@ -355,6 +382,7 @@ internal class SecurePreview private constructor(
                     database.execSQL("PRAGMA synchronous=FULL")
                     database.execSQL("CREATE TABLE IF NOT EXISTS preview_confirmed (peer TEXT NOT NULL, operation TEXT NOT NULL, PRIMARY KEY(peer,operation))")
                     database.execSQL("CREATE TABLE IF NOT EXISTS preview_submissions (id TEXT PRIMARY KEY NOT NULL, packet TEXT NOT NULL, wire BLOB NOT NULL)")
+                    database.execSQL("CREATE TABLE IF NOT EXISTS preview_relay_custody (id TEXT PRIMARY KEY NOT NULL, queued_at INTEGER NOT NULL)")
                     database.execSQL("CREATE TABLE IF NOT EXISTS preview_peer_route (peer TEXT PRIMARY KEY NOT NULL, hints TEXT NOT NULL)")
                     database.query("PRAGMA synchronous").use { check(it.moveToFirst() && it.getInt(0) == 2) }
                     val store = SupportSqliteStores.create(database, object : TransactionRunner {

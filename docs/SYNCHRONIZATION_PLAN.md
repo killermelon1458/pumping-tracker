@@ -1,6 +1,6 @@
 # Pumping Tracker — Synchronization Architecture and Implementation Plan
 
-**Status:** Architecture agreed in principle; Stage A approved with owner refinements; Stage B accepted by the owner; Stage C integration awaits the independent E2EE artifact
+**Status:** Architecture agreed in principle; Stage A approved with owner refinements; Stage B accepted by the owner; Stage C synthetic integration uses the pinned independent V1 review artifact. Production qualification is pending
 
 **Baseline:** Published 1.5.5 Stable (code 24); Stage A audits completed 1.5.6-dev (code 25), source `3d48cd634cbfb8a2e9316511d039ba5e7ec7b423`, including independent input-unit preferences.
 
@@ -12,6 +12,7 @@
 
 **Owner acceptance checkpoint:** 1.6.6-dev unified QR and automatic LAN workflow passed on the owner’s S24 pair. [Latency follow-up and transport verification](sync/TRANSPORT_VERIFICATION.md#owner-acceptance-of-166-dev).
 **Unified pairing amendment:** [Pairing container and verification](sync/STAGE_C_E2EE_INTEGRATION.md#unified-pairing-container-development-revision-166). Normal QR pairing includes authorized routing hints and starts authenticated synchronization automatically. Manual artifact exchange requires independent peer verification.
+**Operational ARQS preview:** [Static V1 dependency, QR route enrollment and signed-envelope delivery](sync/STAGE_C_E2EE_INTEGRATION.md#operational-arqs-preview-and-static-v1-review-pin). The debug-only relay is independently selectable and works on synthetic data. Production and real tracking data remain excluded.
 **Approved 1.6 observability and connectivity amendment:** [Owner requirements and acceptance evidence](sync/SYNC_OBSERVABILITY_AND_CONNECTIVITY_PLAN.md). This addendum sets product and privacy gates for diagnostics, engineering analytics, optional Google Nearby Connections and automatic/background connectivity. The stage mapping below is dependency-driven. The accepted Stage B baseline and independent E2EE contract continue to govern their respective boundaries.
 
 ## 1. Objective and scope
@@ -94,7 +95,7 @@ Pair once at the application level; enable individual connection methods as need
 
 A QR containing one public key authenticates that key to the scanner if scanned from the intended device; it does not automatically authenticate the scanner to the presenter. A correctly implemented mutual exchange prevents network-only key substitution under the assumed trust model, but does not make all MITM scenarios impossible (e.g., replaced QR, compromised device, leaked invitation, or maliciously approved peer). Treat the QR as security-sensitive and expire or consume it after use.
 
-**ARQS enrollment:** Initial application trust requires physical out-of-band QR pairing with mutual cryptographic authentication. The approved Revision 3 preview uses a two-artifact offline exchange with physical authentication of both artifacts. Remote-only initial pairing is out of scope. ARQS Generate/Enter link codes establish routing only. Enrollment of that route must authenticate using the already pinned durable application identity. The selected initial profile is `hpke-ed25519.v1`, with no forward secrecy against later recipient key compromise. Verify the independently developed library, lifecycle and transaction integration before deploying it.
+**ARQS enrollment:** Initial application trust requires physical out-of-band QR pairing with mutual cryptographic authentication. The approved static V1 review checkpoint keeps the two-artifact offline exchange with physical authentication of both artifacts. Remote-only initial pairing is out of scope. ARQS Generate/Enter link codes establish routing only. Enrollment of that route must authenticate using the already pinned durable application identity. The selected initial profile is `hpke-ed25519.v1`, with no forward secrecy against later recipient key compromise. Verify the independently developed library, lifecycle and transaction integration before deploying it.
 
 ### 4.3 Secure message contract
 
