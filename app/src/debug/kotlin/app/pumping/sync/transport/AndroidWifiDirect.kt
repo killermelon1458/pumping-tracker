@@ -93,11 +93,13 @@ internal class AndroidWifiDirect(context: Context, private val report: (String) 
             }, ContextCompat.RECEIVER_EXPORTED)
         try {
             discoveryRequested = true
-            awaitAction("discoverPeers") {
-                try {
-                    wifi.discoverPeers(channel, it)
-                } catch (failure: SecurityException) {
-                    throw TransportException(TransportFailure.PERMISSION, failure)
+            retryAfterOnDemandEnable("discoverPeers") {
+                awaitAction("discoverPeers") {
+                    try {
+                        wifi.discoverPeers(channel, it)
+                    } catch (failure: SecurityException) {
+                        throw TransportException(TransportFailure.PERMISSION, failure)
+                    }
                 }
             }
             awaitClose()
@@ -233,10 +235,20 @@ internal class AndroidWifiDirect(context: Context, private val report: (String) 
                         try {
                             initiate(wifi, channel)
                         } catch (failure: TransportException) {
-                            if (failure.reason != TransportFailure.BUSY) throw failure
-                            report("framework BUSY; retrying once after stopping discovery")
-                            stopDiscovery(wifi, channel)
-                            delay(400)
+                            when {
+                                failure.reason == TransportFailure.BUSY -> {
+                                    report("framework BUSY; retrying once after stopping discovery")
+                                    stopDiscovery(wifi, channel)
+                                    delay(400)
+                                }
+                                failure.isUnspecifiedP2pError() -> {
+                                    // Preflight found no group, so a group that forms late from the first
+                                    // request is ours to remove if the retry fails.
+                                    ownsNegotiation = true
+                                    awaitOnDemandEnable("group request")
+                                }
+                                else -> throw failure
+                            }
                             initiate(wifi, channel)
                         }
                         ownsNegotiation = true
@@ -332,7 +344,7 @@ internal class AndroidWifiDirect(context: Context, private val report: (String) 
                             report("$action: failed ($reason; $explanation)")
                             val failure = if (reason == WifiP2pManager.BUSY) TransportFailure.BUSY
                                 else TransportFailure.UNAVAILABLE
-                            if (result.isActive) result.resumeWithException(TransportException(failure))
+                            if (result.isActive) result.resumeWithException(TransportException(failure, P2pActionFailure(reason)))
                         }
                     })
                 } catch (failure: SecurityException) {
@@ -348,8 +360,56 @@ internal class AndroidWifiDirect(context: Context, private val report: (String) 
         }
     }
 
+    /**
+     * Samsung (observed on API 32 and 34) keeps P2P disabled until an app request arrives, enables it on
+     * demand and idle-shuts it down later. The first request can then fail with the unspecified ERROR (0)
+     * while the framework is still enabling. Wait for the enabled state and retry exactly once.
+     */
+    private suspend fun retryAfterOnDemandEnable(action: String, block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (failure: TransportException) {
+            if (!failure.isUnspecifiedP2pError()) throw failure
+            awaitOnDemandEnable(action)
+            block()
+        }
+    }
+
+    private suspend fun awaitOnDemandEnable(action: String) {
+        report("$action: unspecified ERROR; waiting for P2P enabled before one retry")
+        val start = System.nanoTime()
+        val enabled = withTimeoutOrNull(5_000) {
+            callbackFlow {
+                val receiver = object : BroadcastReceiver() {
+                    override fun onReceive(context: Context, intent: Intent) {
+                        trySend(intent.getIntExtra(WifiP2pManager.EXTRA_WIFI_STATE, -1))
+                    }
+                }
+                ContextCompat.registerReceiver(app, receiver,
+                    IntentFilter(WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION), ContextCompat.RECEIVER_EXPORTED)
+                awaitClose { app.unregisterReceiver(receiver) }
+            }.first { state ->
+                report("p2p state: " + when (state) {
+                    WifiP2pManager.WIFI_P2P_STATE_ENABLED -> "enabled"
+                    WifiP2pManager.WIFI_P2P_STATE_DISABLED -> "disabled"
+                    else -> "unknown"
+                })
+                state == WifiP2pManager.WIFI_P2P_STATE_ENABLED
+            }
+        } != null
+        // The sticky state can already read enabled while the supplicant interface is still settling.
+        delay(750)
+        report("$action: retrying after ${(System.nanoTime() - start) / 1_000_000} ms; enabled=$enabled")
+    }
+
     companion object {
         fun requiredPermission(): String = if (Build.VERSION.SDK_INT >= 33)
             Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
     }
 }
+
+/** Platform ActionListener failure code, kept as a cause for classification. Not shown to users. */
+internal class P2pActionFailure(val code: Int) : Exception("p2p action failed: $code")
+
+internal fun TransportException.isUnspecifiedP2pError(): Boolean =
+    (cause as? P2pActionFailure)?.code == WifiP2pManager.ERROR

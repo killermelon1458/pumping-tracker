@@ -71,6 +71,12 @@ if (arqsRepository != null) {
     }
 }
 
+// Independent transport experiments: an isolated, opt-in application identity that never
+// replaces the official debug install, allocates no version code, and skips official staging.
+val transportExperiment = providers.gradleProperty("pumpingTransportExperiment").orNull?.also {
+    require(it.matches(Regex("[a-z0-9]{1,16}"))) { "pumpingTransportExperiment must be 1-16 lowercase letters/digits." }
+}
+
 // Experimental transport and Keystore integration use the frozen upstream V1 review checkpoint.
 val securePreviewRepo = providers.gradleProperty("pumpingSecurePreviewRepository").orNull
 if (securePreviewRepo != null) {
@@ -114,8 +120,8 @@ android {
     }
     buildTypes {
         getByName("debug") {
-            applicationIdSuffix = ".debug"
-            versionNameSuffix = "-dev"
+            applicationIdSuffix = if (transportExperiment == null) ".debug" else ".debug.xport"
+            versionNameSuffix = if (transportExperiment == null) "-dev" else "-dev+xport.$transportExperiment"
             buildConfigField("boolean", "CONNECTION_ANALYTICS", "true")
             isDebuggable = true
             signingConfig = signingConfigs.getByName("debug")
@@ -146,6 +152,11 @@ android {
         sourceSets.getByName("androidTest").kotlin.directories += "src/secureRelayAndroidTest/java"
     } else if (securePreviewRepo != null) {
         sourceSets.getByName("debug").kotlin.directories += "src/noSecureRelay/java"
+    }
+    if (transportExperiment != null) {
+        require(securePreviewRepo != null) { "Transport experiments require -PpumpingSecurePreviewRepository." }
+        sourceSets.getByName("debug").kotlin.directories += "src/transportExperiment/java"
+        sourceSets.getByName("androidTest").kotlin.directories += "src/transportExperimentAndroidTest/java"
     }
     if (arqsRepository != null) {
         sourceSets.getByName("debug").kotlin.directories += "src/arqsTransport/java"
@@ -209,6 +220,10 @@ tasks.configureEach {
 
 // Staging is part of assemble, and consumes AGP's completed APK artifact (not a guessed path).
 androidComponents.onVariants { variant ->
+    if (transportExperiment != null && variant.buildType == "debug") {
+        // Overlay the experiment's permissions and launcher; the secure preview manifest stays untouched.
+        variant.sources.manifests.addStaticManifestFile("src/transportExperiment/AndroidManifest.xml")
+    }
     val capitalized = variant.name.replaceFirstChar { it.uppercase() }
     val apkDirectory = variant.artifacts.get(SingleArtifact.APK)
     val loader = variant.artifacts.getBuiltArtifactsLoader()
@@ -250,6 +265,7 @@ androidComponents.onVariants { variant ->
         }
     }
     tasks.configureEach {
-        if (name == "assemble$capitalized") dependsOn(stage)
+        // Experimental identities are never staged as official dev-builds/<version>/ artifacts.
+        if (name == "assemble$capitalized" && transportExperiment == null) dependsOn(stage)
     }
 }
