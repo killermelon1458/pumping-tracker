@@ -138,6 +138,7 @@ android {
     testOptions { unitTests.isIncludeAndroidResources = true }
     if (securePreviewRepo != null) {
         sourceSets.getByName("debug").kotlin.directories += "src/securePreview/java"
+        sourceSets.getByName("debug").manifest.srcFile("src/securePreview/AndroidManifest.xml")
         sourceSets.getByName("androidTest").kotlin.directories += "src/securePreviewAndroidTest/java"
     }
     if (arqsRepository != null) {
@@ -178,6 +179,7 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     if (securePreviewRepo != null) {
         debugImplementation("us.voidpoint.arqs:arqs-e2ee-android:0.1.0-dev")
+        debugImplementation("com.journeyapps:zxing-android-embedded:4.3.0")
         modules {
             module("com.google.crypto.tink:tink") {
                 replacedBy("com.google.crypto.tink:tink-android", "Android E2EE must use the Android Tink provider")

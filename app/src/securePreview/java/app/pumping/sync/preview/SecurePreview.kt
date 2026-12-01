@@ -5,9 +5,13 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
 import app.pumping.R
+import app.pumping.data.Allocation
+import app.pumping.data.Feeding
+import app.pumping.data.FeedingWithdrawalRequest
 import app.pumping.data.PumpDatabase
 import app.pumping.data.Repository
 import app.pumping.data.Session
+import app.pumping.data.saveFeeding
 import app.pumping.observability.Observation
 import app.pumping.observability.ObservationEvent
 import app.pumping.observability.ResultCode
@@ -69,7 +73,25 @@ internal class SecurePreview private constructor(
         repository.saveSession(Session(start = now - 60_000, end = now, activeSeconds = 60, volume = 25_000))
     }
 
+    suspend fun seedFeedingAndStash() {
+        val now = System.currentTimeMillis()
+        repository.addBag(Allocation(100_000, "Fridge", 4), now)
+        val bag = repository.dao.allBags().last()
+        repository.saveFeeding(
+            Feeding(start = now, total = 30_000),
+            listOf(FeedingWithdrawalRequest(bagId = bag.id, amount = 40_000)),
+        )
+    }
+
+    suspend fun counts(): String = "${sessionCount()} pumps · " +
+        "${room.feedingDao().allFeedings().size} feeds · ${repository.dao.allBags().size} bags"
+
     suspend fun groups(): List<SyncGroup> = repository.sync.groups()
+
+    suspend fun outgoing(): List<SyncGroup> {
+        val local = repository.sync.localState()
+        return groups().filter { it.origin == "${local.replica}/${local.epoch}" }.sortedBy { it.sequence }
+    }
     suspend fun sessionCount(): Int = repository.dao.allSessions().size
 
     suspend fun send(peer: RelationshipId, group: SyncGroup, route: OpaqueRoute) = withContext(Dispatchers.IO) {

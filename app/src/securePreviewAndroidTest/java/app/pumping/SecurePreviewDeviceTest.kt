@@ -10,6 +10,11 @@ import androidx.test.core.app.ActivityScenario
 import app.pumping.sync.transport.TransportLabActivity
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pumping.sync.preview.SecurePreview
+import app.pumping.sync.preview.pairingQr
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.qrcode.QRCodeReader
 import app.pumping.sync.transport.OpaqueRoute
 import app.pumping.sync.transport.OpaqueSocketTransport
 import app.pumping.sync.transport.RouteKind
@@ -140,9 +145,12 @@ class SecurePreviewDeviceTest {
         var b = SecurePreview.open(context, slotB)
         try {
             assertNotEquals(a.fingerprint(), b.fingerprint())
-            val invitation = b.inspect(a.invitation())
+            val invitation = b.inspect(decodePairingQr(a.invitation()))
+            assertTrue(runCatching { b.approve(invitation, b.fingerprint()) }.isFailure)
             val response = b.approve(invitation, a.fingerprint())
-            val relationship = a.approve(a.inspect(requireNotNull(response.response)), b.fingerprint()).relationship
+            val scannedResponse = a.inspect(decodePairingQr(requireNotNull(response.response)))
+            assertTrue(runCatching { a.approve(scannedResponse, a.fingerprint()) }.isFailure)
+            val relationship = a.approve(scannedResponse, b.fingerprint()).relationship
             assertEquals(response.relationship, relationship)
             a.seed()
             val operation = a.groups().single()
@@ -179,9 +187,32 @@ class SecurePreviewDeviceTest {
             }
             assertEquals(1, b.sessionCount())
             assertEquals(0, b.groups().count { it.id != operation.id })
+            a.seedFeedingAndStash()
+            val loop = object : OpaqueRoute {
+                override val kind = RouteKind.IP
+                override suspend fun exchange(message: ByteArray) = b.receive(message)
+            }
+            for (group in a.outgoing().filter { it.id != operation.id }) {
+                a.send(relationship, group, loop)
+                a.send(relationship, group, loop)
+            }
+            assertEquals("1 pumps · 1 feeds · 1 bags", b.counts())
         } finally {
             a.close()
             b.close()
         }
     }
+
+    private fun decodePairingQr(artifact: String): String {
+        val bitmap = pairingQr(artifact)
+        return try {
+            val pixels = IntArray(bitmap.width * bitmap.height)
+            bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+            val source = RGBLuminanceSource(bitmap.width, bitmap.height, pixels)
+            QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source))).text
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
 }
