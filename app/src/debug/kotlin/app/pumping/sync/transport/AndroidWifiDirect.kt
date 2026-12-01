@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.net.wifi.WifiManager
 import android.net.wifi.p2p.WifiP2pConfig
 import android.net.wifi.p2p.WifiP2pManager
+import android.net.wifi.p2p.WifiP2pDevice
 import android.net.wifi.p2p.WifiP2pInfo
 import android.os.Build
 import androidx.core.content.ContextCompat
@@ -31,7 +32,18 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-internal data class WifiPeerHint(val address: String, val name: String)
+internal data class WifiPeerHint(val address: String, val name: String, val status: Int, val groupOwner: Boolean) {
+    val statusName: String get() = when (status) {
+        WifiP2pDevice.AVAILABLE -> "available"
+        WifiP2pDevice.INVITED -> "invited"
+        WifiP2pDevice.CONNECTED -> "connected"
+        WifiP2pDevice.FAILED -> "failed"
+        WifiP2pDevice.UNAVAILABLE -> "unavailable"
+        else -> "unknown"
+    }
+}
+
+private fun WifiP2pDevice.hint() = WifiPeerHint(deviceAddress, deviceName, status, isGroupOwner)
 internal data class DirectGroup(val ownerAddress: InetAddress, val localOwner: Boolean)
 
 /** Foreground-scoped radio negotiation. The selected MAC and owner address are untrusted hints. */
@@ -68,7 +80,7 @@ internal class AndroidWifiDirect(context: Context, private val report: (String) 
                 }
                 try {
                     wifi.requestPeers(channel) { peers ->
-                        trySend(peers.deviceList.take(32).map { WifiPeerHint(it.deviceAddress, it.deviceName) })
+                        trySend(peers.deviceList.take(32).map { it.hint() })
                     }
                 } catch (failure: SecurityException) {
                     close(TransportException(TransportFailure.PERMISSION, failure))
@@ -143,6 +155,21 @@ internal class AndroidWifiDirect(context: Context, private val report: (String) 
     suspend fun connect(peer: WifiPeerHint): DirectGroup {
         require(peer.address.matches(Regex("(?i)[0-9a-f]{2}(:[0-9a-f]{2}){5}")))
         return groupAfter(requireLocalOwner = false) { wifi, channel ->
+            val current = withTimeoutOrNull(3_000) {
+                suspendCancellableCoroutine<List<WifiPeerHint>> { result ->
+                    try {
+                        wifi.requestPeers(channel) { peers ->
+                            if (result.isActive) result.resume(peers.deviceList.map { it.hint() })
+                        }
+                    } catch (failure: SecurityException) {
+                        result.resumeWithException(TransportException(TransportFailure.PERMISSION, failure))
+                    }
+                }
+            } ?: throw TransportException(TransportFailure.TIMEOUT)
+            val selected = current.singleOrNull { it.address.equals(peer.address, ignoreCase = true) }
+            report("selected peer in framework cache: ${selected != null}; peers=${current.size}; " +
+                "status=${selected?.statusName ?: "missing"}; advertised owner=${selected?.groupOwner ?: false}")
+            if (selected == null) throw TransportException(TransportFailure.UNAVAILABLE)
             @Suppress("DEPRECATION")
             val config = WifiP2pConfig().apply {
                 deviceAddress = peer.address
@@ -296,7 +323,13 @@ internal class AndroidWifiDirect(context: Context, private val report: (String) 
                             if (result.isActive) result.resume(true)
                         }
                         override fun onFailure(reason: Int) {
-                            report("$action: failed ($reason)")
+                            val explanation = when (reason) {
+                                WifiP2pManager.ERROR -> "platform reported an unspecified failure"
+                                WifiP2pManager.P2P_UNSUPPORTED -> "P2P unsupported"
+                                WifiP2pManager.BUSY -> "platform busy"
+                                else -> "unclassified platform failure"
+                            }
+                            report("$action: failed ($reason; $explanation)")
                             val failure = if (reason == WifiP2pManager.BUSY) TransportFailure.BUSY
                                 else TransportFailure.UNAVAILABLE
                             if (result.isActive) result.resumeWithException(TransportException(failure))

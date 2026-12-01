@@ -1,6 +1,8 @@
 # Stage C consumer contract
 
-The owner selected ARQS E2EE Convention V1 Revision 2 for Pumping. The supplied baseline archive is `ARQS_E2EE_V1_Revision_2.zip` (SHA-256 `aee0c7f76108ef677ac99e2e269f3e3de9ba759834529331274a1f6c11e9e445`). Its `PROTOCOL_V1.md` governs security and wire behavior, `IMPLEMENTATION_PLAN.md` defines library validation, and `ARQS_INTEGRATION.md` governs the optional ARQS carrier. This supersedes the provisional profile, pairing and ownership recommendations in the Stage A and reusable E2EE drafts. The Pumping logical sync protocol remains a separate application payload design.
+The owner authorized the independent ARQS E2EE Convention V1 Draft Revision 3 development checkpoint `3130f1716e4eb760e2e707aea59177ece42897ad` (`checkpoint/rev3-dev-preview`) for synthetic integration. Read the checkpoint's `docs/PROTOCOL_V1.md`, `IMPLEMENTATION_PLAN.md`, `VALIDATION.md`, `FINDINGS.md`, and `ARQS_INTEGRATION.md`. The Revision 2 archive remains historical. The Pumping logical sync protocol remains a separate application payload.
+
+Revision 3 keeps the wire format, derivations, identifiers and profile. It adds pre-deferral validation and relationship-ID tombstone checks, explicitly enforces the inner payload limit, and makes ARQS acknowledgements uniform at completed custody. Follow the library outcome and never treat unverified inner content as application data. The six awaiting-approval findings (SPEC-18, SPEC-06b, PY-F06b, PY-F08, K-07, KR-R8) remain open upstream. Upstream reports 40 cross-language scenarios and independent strict key validation; these are upstream results. This preview is neither an audited nor a frozen production profile.
 
 ## Independent library and Android requirements
 
@@ -12,8 +14,8 @@ Use durable application-specific keys and the two-artifact offline invitation an
 
 - Authentication produces an immutable verified handle. In one transaction, recheck that the relationship remains active, resolve the relationship and message ID replay key with the signed digest, insert the acceptance record and persist the complete application inbox entry or atomic business changes. Report durable success only after commit. Identical replay returns the committed result, and different content under the same ID is rejected. Temporary failures roll back both writes. Room-backed inbox and replay adapters can use the same database transaction. If storage is split, integration requires a reviewed equivalent crash-consistent protocol.
 - If acceptance stages an inbox entry, apply its business group separately using the engine's durable group receipt and operation ID. A transport ACK, encrypted-message acceptance and business application are distinct. A different encrypted-message ID can still carry a previously accepted business operation. Keep application retries and cross-transport deduplication independent of carrier IDs. Recover safely from interruption before commit, after commit and before acknowledgement, and between inbox staging and business application.
-- Keep replay records for the lifetime of the active relationship. Only permanent revocation with a durable terminal tombstone permits replay-record removal under Revision 2. Journal checkpoints and backup restores cannot compact or roll back replay records. Exclude private keys, protected keysets, trust, invitations, clock and replay state, security inbox metadata and transport credentials from native backups and Android automatic cloud and device-transfer rules. A new installation pairs again.
-- For ARQS, use the normative carrier header values, canonical standard Base64 for the binary envelope, empty data/meta, and authenticated HTTPS. Respect the actual relay packet budget including encoding overhead. ACK `handled` only after durable acceptance or verified duplicate. Deferred inputs require bounded durable ciphertext quarantine before ACK `received`. Temporary storage failures retain custody or leave the delivery queued. ARQS upstream remains read-only to Pumping and production integration still requires the separately hardened, reviewed client artifact.
+- Keep replay records for the lifetime of the active relationship. Only permanent revocation with a durable terminal tombstone permits replay-record removal under the current profile. Journal checkpoints and backup restores cannot compact or roll back replay records. Exclude private keys, protected keysets, trust, invitations, clock and replay state, security inbox metadata and transport credentials from native backups and Android automatic cloud and device-transfer rules. A new installation pairs again.
+- For ARQS, use the normative carrier header values, canonical standard Base64 for the binary envelope, empty data/meta, and authenticated HTTPS. Respect the actual relay packet budget including encoding overhead. Every completed E2EE custody disposition uses only `received`, including durably accepted/duplicate, permanently rejected, and durably quarantined deferral. Keep unresolved transient deliveries queued and stop on terminal identity loss. An authenticated application receipt carries business success separately from relay custody. ARQS upstream remains read-only to Pumping and production integration still requires the separately hardened, reviewed client artifact.
 
 ## Integration entry and verification
 
@@ -36,4 +38,36 @@ java --class-path "$HOME/git/arqs-e2ee/kotlin/e2ee-cli/build/install/e2ee-cli/li
   tools/experiments/E2eeConsumerSmoke.java "$(mktemp -d)"
 ```
 
-The smoke covers interrupted inbox rollback, retry after reopening durable storage, and duplicate suppression after a second reopen. It has no Android dependencies and its test store/protector are fixture-only. Android artifacts, key storage, a durable shared transaction, and secure transport integration remain gated. This host experiment does not qualify the independent library for production.
+The smoke covers interrupted inbox rollback, retry after reopening durable storage, and duplicate suppression after a second reopen. It has no Android dependencies and its test store/protector are fixture-only. The host smoke is historical. Android and secure transport qualification are tracked separately below. This host experiment does not qualify the independent library for production.
+
+## Frozen local artifact and experimental application boundary
+
+The opt-in debug dependency is `-PpumpingSecurePreviewRepository=/path/to/repository`. Build the upstream Android publication from an archive of the exact commit above. The toolchain for this local preview used the installed compile SDK 37 through an init-script `androidComponents.finalizeDsl` override because the upstream build defaults to base API 36 and the host has API 36.1 and 37. This changes no checked-in upstream source. The matching SDK 37 and build-tools 36.1.0 are required to recreate the pinned local artifacts. The build checks AAR, JAR, POM and Gradle module SHA-256 before resolving the two `0.1.0-dev` coordinates. The debug-only dependency avoids packaging the preview into release code. The app uses upstream Android Tink and adapter consumer rules. Minified execution is a later validation gate.
+
+To recreate an opt-in fixture build from the same host toolchain:
+
+```sh
+root="$PWD"
+upstream=/home/obtuse/git/arqs-e2ee
+revision=3130f1716e4eb760e2e707aea59177ece42897ad
+source="$root/dev-builds/sync-stage-cd-work/e2ee-$revision"
+mkdir -p "$source"
+git -C "$upstream" archive "$revision" | tar -x -C "$source"
+ANDROID_HOME="$root/.android-sdk" "$source/kotlin/gradlew" -p "$source/kotlin/android" \
+  --offline -I "$root/tools/experiments/e2ee_preview_sdk37.init.gradle" \
+  publishAllPublicationsToArqsLocalRepository
+repo="$source/kotlin/android/build/local-maven"
+./gradlew --offline "-PpumpingSecurePreviewRepository=$repo" :app:packageDebug :app:packageDebugAndroidTest
+```
+
+Use individual serial-targeted development installs for the two Android test APKs. Run `python3 tools/experiments/secure_preview_lan.py <sender> <receiver>` over existing Wi-Fi for IPv4, with `--ipv6` for IPv6 or `--direct` for native P2P. The harness checks for ADB tunnels and USB tethering and validates a Wi-Fi route for LAN. USB carries the test commands and public test pairing artifacts. The actual application operation and encrypted application receipt go through Android TCP. The USB-controlled fixture is not validation of a user-facing physical QR flow. The preview instrumentation never opens existing household records.
+
+The experimental Room file lives under the no-backup directory, uses real Room schema, triggers, Repository and SyncEngine, and is isolated from the normal Pumping file. It can seed synthetic rows only. No backup, import, or production repository supplies payloads. Keystore wraps the durable identity using a distinct preview namespace. The preview requires SQLite FULL synchronization and checks security-state backup exclusions at open. Room owns the blocking transaction shared by the adapter replay record and the bounded inbox insert. Application replay/receipt and protected replay storage have separate lifetimes. The coordinator stores exact ciphertext before exchange and clears it only when an authenticated business receipt commits. Recoverable application apply follows security acceptance and uses the existing idempotent engine. The fixed synthetic dataset is a preview fixture; physical QR pairing and secure application dataset admission are required before real dataset linking.
+
+The preview's missing gates include user-facing physical QR flow, external route enrollment, checkpoint authorization/replay checks, fault injection across process death, power-loss durability and end-to-end backup/restore testing, and the normative Revision 3 ARQS custody integration. No public E2EE or real tracking data transfer is authorized.
+
+### Isolated integration checkpoint
+
+- The encrypted outbox/Room acceptance case passed on API 32, 34 and 36. The receiver commits replay and an application inbox, then the test interrupts before applying. Reopen retains both identities, recover the inbox, and resend the byte-identical ciphertext over TCP. Receiver reports duplicate and the application history still contains exactly one synthetic session. SQLite FULL and the adapter backup-rule check ran at each open. This exercises close/reopen and a lost reply. It leaves actual power interruption, forced process-kill injection and backup/restore qualification open.
+- The separate two-device fixture established test relationships through the two library artifacts, using USB as the test control plane. Encrypted operation and business receipt succeeded over physical IPv4 from API 32 to 34 and IPv6 from API 34 to 32. Both devices reopened and verified a single synthetic record in separate instrumentation invocations. No ADB forwarding, reverse tunnel or USB tethering provided the data path. Pairing UX and household data remain unavailable.
+- The preview package and instrumentation APK built; 558 debug unit and 25 Python tooling tests passed. Debug/release lint passed with zero errors and 16/14 warnings. This is an internal test checkpoint. The historical 1.6.3-dev APK is preserved. A versioned owner-testing build still requires the physical two-QR UI and a complete synthetic sync workflow.

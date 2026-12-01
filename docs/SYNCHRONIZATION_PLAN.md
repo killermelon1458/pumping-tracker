@@ -92,7 +92,7 @@ Pair once at the application level; enable individual connection methods as need
 
 A QR containing one public key authenticates that key to the scanner if scanned from the intended device; it does not automatically authenticate the scanner to the presenter. A correctly implemented mutual exchange prevents network-only key substitution under the assumed trust model, but does not make all MITM scenarios impossible (e.g., replaced QR, compromised device, leaked invitation, or maliciously approved peer). Treat the QR as security-sensitive and expire or consume it after use.
 
-**ARQS enrollment:** Initial application trust requires physical out-of-band QR pairing with mutual cryptographic authentication. Revision 2 uses a two-artifact offline exchange with physical authentication of both artifacts. Remote-only initial pairing is out of scope. ARQS Generate/Enter link codes establish routing only. Enrollment of that route must authenticate using the already pinned durable application identity. The selected initial profile is Revision 2 `hpke-ed25519.v1`, with no forward secrecy against later recipient key compromise. Verify the independently developed library, lifecycle and transaction integration before deploying it.
+**ARQS enrollment:** Initial application trust requires physical out-of-band QR pairing with mutual cryptographic authentication. The approved Revision 3 preview uses a two-artifact offline exchange with physical authentication of both artifacts. Remote-only initial pairing is out of scope. ARQS Generate/Enter link codes establish routing only. Enrollment of that route must authenticate using the already pinned durable application identity. The selected initial profile is `hpke-ed25519.v1`, with no forward secrecy against later recipient key compromise. Verify the independently developed library, lifecycle and transaction integration before deploying it.
 
 ### 4.3 Secure message contract
 
@@ -237,7 +237,7 @@ Stages are technical validation boundaries, not forced separate releases. Combin
 
 ### Stage C — Secure pairing and first usable local vertical slice
 
-**Mandatory deliverables:** direct deployment of a pinned independent JVM core and Android adapter, reference to the upstream Revision 2 specification and evidence, and [consumer integration verification](sync/STAGE_C_E2EE_INTEGRATION.md).
+**Mandatory deliverables:** direct deployment of a pinned independent JVM core and Android adapter, reference to the approved upstream specification and evidence, and [consumer integration verification](sync/STAGE_C_E2EE_INTEGRATION.md).
 
 **Work:** Integrate the library for durable identities and authenticated message protection. Implement app-specific offline QR pairing UI, transactional security-state adapters, scoped peer authorization, a minimal coordinator and a real local transport. Choose Nearby or IP first based on feasibility, but the no-network Nearby requirement is mandatory before calling local sync complete. Implement the minimum usable synchronization screen, pairing, status and manual/foreground sync. Integrate with the tested engine rather than creating a second data path.
 
@@ -311,7 +311,7 @@ Use synthetic or explicitly approved non-private test data. Prefer deterministic
 
 ## 13. Required decisions before implementation is finalized
 
-The Stage C review verifies the pinned library and Revision 2 conformance evidence and validates persistence, key lifecycle and the recoverable replay-to-application-commit seam.
+The Stage C review verifies the pinned library and current profile conformance evidence and validates persistence, key lifecycle and the recoverable replay-to-application-commit seam.
 
 The following are unresolved implementation choices, not permission to weaken the agreed requirements:
 
@@ -341,7 +341,7 @@ These decisions supersede conflicting proposals in the Stage A audit/draft.
 
 - **D1:** Offline writes with explicit inventory holds; preserve intake independently. Unified structural and semantic conflict review detects same-type possible duplicate Pump/Feeding records, timed overlaps, duplicate withdrawals, colliding bag labels and possible duplicate bags. Heuristics only nominate; never merge/sum silently. Document/test thresholds. A compact unresolved-count banner opens centralized Profile → Synchronization review. Offer appropriate suggestions and manual correction. Duplicate merges default to earliest event, allow alternatives and preserve nonconflicting notes. Keep Both is durable, shared and keyed to unchanged record content. Inventory Keep Both completes only with a valid resulting ledger. Linked changes/resolutions are atomic; concurrent resolutions are conflicts too.
 - **D2:** Duplicate numeric physical bag labels are allowed, with stable origin-qualified disambiguation. No silent renumbering. Merge same physical bag, keep distinct bags or correct details explicitly; reconcile all dependent movements/withdrawal snapshots by stable IDs.
-- **D3:** Physical QR establishes initial application trust. ARQS codes only enroll routing for an already trusted identity; no remote-only initial trust. Authenticated transport-independent E2EE, replay protection and durable identity verification are mandatory. The later Revision 2 amendment selects `hpke-ed25519.v1` and the independent library. Artifact and integration verification remain gated. Draft logical JSON is not a secure wire protocol.
+- **D3:** Physical QR establishes initial application trust. ARQS codes only enroll routing for an already trusted identity; no remote-only initial trust. Authenticated transport-independent E2EE, replay protection and durable identity verification are mandatory. The later independent E2EE amendment selects `hpke-ed25519.v1` and the independent library. Artifact and integration verification remain gated. Draft logical JSON is not a secure wire protocol.
 - **D4:** No automatic deletion-wins for concurrent delete/edit. Ordinary causal deletes propagate and deletion suppression persists. Accepted imports enter shared history with durable import-event identity/provenance. Preview new/duplicate/conflicting/deletion-restoration records and shared effects; require explicit linked-dataset import approval. Do not create permanently unsynchronized records inside shared history. Replace requires explicit dataset separation or an approved restore/rejoin path.
 - **D5:** Initial scope is coherent all tracking data: Pumping, Feeding, Stash, dependent profiles and applicable child/Journey data. Units, layouts, device preferences, credentials, drafts/timers and execution state remain local. Reminder synchronization remains a future extension after its refactor.
 - **D6:** Native infrastructure-free Nearby and IP/LAN/Tailscale are approved; no ARQS or Play Services requirement for local sync. The official ARQS checkout remains read-only. Its response hardening is a separate task; production integration waits for a reviewed bounded client artifact, without blocking engine/local work. No duplicate HTTP client or ineffective post-response workaround.

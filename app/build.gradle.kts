@@ -71,6 +71,27 @@ if (arqsRepository != null) {
     }
 }
 
+// Experimental transport and Keystore integration use the frozen upstream Revision 3 preview.
+val securePreviewRepo = providers.gradleProperty("pumpingSecurePreviewRepository").orNull
+if (securePreviewRepo != null) {
+    val pinned = mapOf(
+        "core.jar" to "e741e70ab2fdacbcb960ebd00f9f9386b4b340e6c0975d7b1188dac37fb123f0",
+        "core.pom" to "1b0d56d9973f1ecd0a5f292269031d097896cb272008fa1fece729cdd412da15",
+        "core.module" to "52a48ff54cedc5786baccda1f80f6fb37e4ace16102c5631969550e48c7e0688",
+        "android.aar" to "e7a17d2bddb0a8dff9178d2e5dc1763a18b7e2dfa9725a95e81a5f85988fcf4d",
+        "android.pom" to "7b93055c81869da64b80d6c83105c6f4a19895b688554824c4cb2a86714f63d2",
+        "android.module" to "89dc7c1321bbbe1ea721dfe26ed45466e9dabe7df87aa3354016c6b36c22d4d0",
+    )
+    for ((key, digest) in pinned) {
+        val module = "arqs-e2ee-${key.substringBefore('.')}"
+        val input = file(securePreviewRepo).resolve("us/voidpoint/arqs/$module/0.1.0-dev/$module-0.1.0-dev.${key.substringAfter('.')}")
+        require(input.isFile && MessageDigest.getInstance("SHA-256").digest(input.readBytes())
+            .joinToString("") { "%02x".format(it) } == digest) {
+            "Secure preview requires the pinned ARQS E2EE checkpoint 3130f17."
+        }
+    }
+}
+
 android {
     namespace = "app.pumping"
     compileSdk = 37
@@ -115,6 +136,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     testOptions { unitTests.isIncludeAndroidResources = true }
+    if (securePreviewRepo != null) {
+        sourceSets.getByName("debug").kotlin.directories += "src/securePreview/java"
+        sourceSets.getByName("androidTest").kotlin.directories += "src/securePreviewAndroidTest/java"
+    }
     if (arqsRepository != null) {
         sourceSets.getByName("debug").kotlin.directories += "src/arqsTransport/java"
         sourceSets.getByName("testDebug").kotlin.directories += "src/arqsTransportTest/java"
@@ -151,6 +176,14 @@ dependencies {
     androidTestImplementation(platform("androidx.compose:compose-bom:2025.08.01"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+    if (securePreviewRepo != null) {
+        debugImplementation("us.voidpoint.arqs:arqs-e2ee-android:0.1.0-dev")
+        modules {
+            module("com.google.crypto.tink:tink") {
+                replacedBy("com.google.crypto.tink:tink-android", "Android E2EE must use the Android Tink provider")
+            }
+        }
+    }
     if (arqsRepository != null) {
         debugImplementation("us.voidpoint.arqs:arqs-kotlin:0.1.1")
         add("testDebugImplementation", "com.squareup.okhttp3:mockwebserver:4.12.0")

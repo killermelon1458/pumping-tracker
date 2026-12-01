@@ -1,0 +1,187 @@
+package app.pumping
+
+import android.net.wifi.p2p.WifiP2pManager
+import android.os.Build
+import app.pumping.sync.transport.AndroidWifiDirect
+import kotlin.coroutines.resume
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.suspendCancellableCoroutine
+import androidx.test.core.app.ActivityScenario
+import app.pumping.sync.transport.TransportLabActivity
+import androidx.test.platform.app.InstrumentationRegistry
+import app.pumping.sync.preview.SecurePreview
+import app.pumping.sync.transport.OpaqueRoute
+import app.pumping.sync.transport.OpaqueSocketTransport
+import app.pumping.sync.transport.RouteKind
+import java.io.File
+import java.net.InetAddress
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeout
+import java.util.UUID
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.Assume.assumeTrue
+
+/** Only this synthetic test runner creates the two isolated preview replicas. */
+class SecurePreviewDeviceTest {
+    /** USB supplies public pairing fixtures and test commands. TCP carries the sealed operation and receipt. */
+    @Test fun twoDeviceFixture() = runBlocking<Unit> {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val args = InstrumentationRegistry.getArguments()
+        val action = args.getString("previewAction")
+        assumeTrue(action != null)
+        val slot = requireNotNull(args.getString("previewSlot"))
+        val folder = File(instrumentation.targetContext.filesDir, "secure-preview-fixtures/$slot").apply { mkdirs() }
+        fun input(name: String) = File(folder, name).readText().trim()
+        fun output(name: String, value: String) {
+            File(folder, "$name.partial").apply { writeText(value) }
+                .also { check(it.renameTo(File(folder, name))) }
+        }
+        val context = instrumentation.targetContext
+        val observe = (context.applicationContext as PumpingApp).observability::connection
+        val foreground = if (action?.startsWith("direct-") == true) ActivityScenario.launch(TransportLabActivity::class.java) else null
+        try {
+            SecurePreview.open(context, slot, observe).use { preview ->
+                when (action) {
+                    "invite" -> {
+                        output("artifact", preview.invitation())
+                        output("fingerprint", preview.fingerprint())
+                    }
+                    "respond", "complete" -> {
+                        val result = preview.approve(preview.inspect(input("incoming")), input("compared"))
+                        output("fingerprint", preview.fingerprint())
+                        result.response?.let { output("artifact", it) }
+                    }
+                    "host", "direct-host" -> {
+                        val direct = if (action == "direct-host") AndroidWifiDirect(instrumentation.targetContext) {
+                            android.util.Log.i("PumpingDirectFixture", it)
+                        } else null
+                        try {
+                            val received = CompletableDeferred<Unit>()
+                            OpaqueSocketTransport(observe = observe).use { transport ->
+                                val ip = direct?.host()?.ownerAddress
+                                    ?: InetAddress.getByName(requireNotNull(args.getString("previewHost")))
+                                transport.listen(ip, 0) { envelope ->
+                                    runBlocking { preview.receive(envelope) }.also { received.complete(Unit) }
+                                }.use { listener ->
+                                    if (direct != null) {
+                                        check(Build.VERSION.SDK_INT >= 29)
+                                        val context = instrumentation.targetContext
+                                        val p2p = requireNotNull(context.getSystemService(WifiP2pManager::class.java))
+                                        val channel = requireNotNull(p2p.initialize(context, context.mainLooper, null))
+                                        try {
+                                            val name = withTimeout(5_000) {
+                                                suspendCancellableCoroutine<String> { cont ->
+                                                    p2p.requestDeviceInfo(channel) {
+                                                        if (cont.isActive) cont.resume(it?.deviceName.orEmpty())
+                                                    }
+                                                }
+                                            }
+                                            require(name.isNotBlank()) { "No local P2P name for fixture peer selection" }
+                                            output("peer", name)
+                                        } finally {
+                                            channel.close()
+                                        }
+                                    }
+                                    output("port", listener.port.toString())
+                                    withTimeout(60_000) { received.await() }
+                                    assertEquals(1, preview.sessionCount())
+                                    // Permit the transport worker to flush its completed reply before closing.
+                                    kotlinx.coroutines.delay(800)
+                                }
+                            }
+                        } finally {
+                            direct?.disconnect()
+                        }
+                    }
+                    "send", "direct-send" -> {
+                        assertEquals(0, preview.sessionCount())
+                        preview.seed()
+                        val direct = if (action == "direct-send") AndroidWifiDirect(instrumentation.targetContext) {
+                            android.util.Log.i("PumpingDirectFixture", it)
+                        } else null
+                        try {
+                            OpaqueSocketTransport(observe = observe).use { transport ->
+                                val host = if (direct != null) {
+                                    val target = input("peer")
+                                    val found = withTimeout(18_000) {
+                                        direct.discover().first { peers ->
+                                            peers.count { it.name == target } == 1
+                                        }
+                                    }.single { it.name == target }
+                                    requireNotNull(direct.connect(found).ownerAddress.hostAddress)
+                                } else requireNotNull(args.getString("previewHost"))
+                                val port = requireNotNull(args.getString("previewPort")).toInt()
+                                preview.send(preview.activeRelationship(), preview.groups().single(),
+                                    transport.route(if (direct != null) RouteKind.WIFI_DIRECT else RouteKind.IP, host, port))
+                            }
+                        } finally {
+                            direct?.disconnect()
+                        }
+                    }
+                    "verify" -> assertEquals(1, preview.sessionCount())
+                    else -> error("Unknown test fixture action")
+                }
+            }
+        } finally {
+            foreground?.close()
+        }
+    }
+
+    @Test fun encryptedRoomTransferRetriesExactBytesAfterReplyLossAndReopen() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        fun slot() = UUID.randomUUID().toString().replace("-", "").take(12)
+        val slotA = slot()
+        val slotB = slot()
+        var a = SecurePreview.open(context, slotA)
+        var b = SecurePreview.open(context, slotB)
+        try {
+            assertNotEquals(a.fingerprint(), b.fingerprint())
+            val invitation = b.inspect(a.invitation())
+            val response = b.approve(invitation, a.fingerprint())
+            val relationship = a.approve(a.inspect(requireNotNull(response.response)), b.fingerprint()).relationship
+            assertEquals(response.relationship, relationship)
+            a.seed()
+            val operation = a.groups().single()
+            var original: ByteArray? = null
+            val lostReply = object : OpaqueRoute {
+                override val kind = RouteKind.IP
+                override suspend fun exchange(message: ByteArray): ByteArray {
+                    original = message.copyOf()
+                    assertEquals(us.voidpoint.arqs.e2ee.ReceiveOutcome.ACCEPTED, b.accept(message).outcome)
+                    error("Simulated process interruption after acceptance")
+                }
+            }
+            assertTrue(runCatching { a.send(relationship, operation, lostReply) }.isFailure)
+            assertEquals(0, b.sessionCount())
+            val identityA = a.fingerprint()
+            val identityB = b.fingerprint()
+            a.close()
+            b.close()
+            a = SecurePreview.open(context, slotA)
+            b = SecurePreview.open(context, slotB)
+            assertEquals(identityA, a.fingerprint())
+            assertEquals(identityB, b.fingerprint())
+            b.recoverInbox()
+            assertEquals(1, b.sessionCount())
+            assertEquals(us.voidpoint.arqs.e2ee.ReceiveOutcome.DUPLICATE, b.accept(requireNotNull(original)).outcome)
+            OpaqueSocketTransport().use { transport ->
+                val loopback = InetAddress.getByName("127.0.0.1")
+                transport.listen(loopback, 0) { wire ->
+                    assertTrue(requireNotNull(original).contentEquals(wire))
+                    runBlocking { b.receive(wire) }
+                }.use { listener ->
+                    a.send(relationship, operation, transport.route(RouteKind.IP, "127.0.0.1", listener.port))
+                }
+            }
+            assertEquals(1, b.sessionCount())
+            assertEquals(0, b.groups().count { it.id != operation.id })
+        } finally {
+            a.close()
+            b.close()
+        }
+    }
+}

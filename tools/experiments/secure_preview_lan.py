@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Run the app's synthetic Android E2EE fixture on two dedicated USB-controlled devices."""
+import argparse
+import ipaddress
+import subprocess
+import time
+import uuid
+
+PACKAGE = "dev.killermelon1458.pumping.debug"
+RUNNER = PACKAGE + ".test/app.pumping.SyntheticTestRunner"
+TEST = "app.pumping.SecurePreviewDeviceTest#twoDeviceFixture"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("sender")
+    parser.add_argument("receiver")
+    parser.add_argument("--adb", default="/home/obtuse/Android/Sdk/platform-tools/adb")
+    transport_options = parser.add_mutually_exclusive_group()
+    transport_options.add_argument("--direct", action="store_true")
+    transport_options.add_argument("--ipv6", action="store_true")
+    arguments = parser.parse_args()
+    if arguments.sender == arguments.receiver:
+        parser.error("Select two distinct dedicated test devices")
+    devices = (arguments.sender, arguments.receiver)
+    slot = uuid.uuid4().hex[:12]
+    folder = "files/secure-preview-fixtures/" + slot
+
+    def adb(device, *args, **kwargs):
+        return subprocess.run([arguments.adb, "-s", device, *args], check=True,
+                              capture_output=True, timeout=20, **kwargs).stdout
+
+    def run_as(device, *args, **kwargs):
+        return adb(device, "exec-out", "run-as", PACKAGE, *args, **kwargs)
+
+    def command(device, action, *settings):
+        return [arguments.adb, "-s", device, "shell", "am", "instrument", "-w",
+                "-e", "class", TEST, "-e", "previewSlot", slot,
+                "-e", "previewAction", action, *settings, RUNNER]
+
+    def check(result, action):
+        if b"OK (1 test)" not in result:
+            raise RuntimeError(f"Synthetic instrumentation failed during {action}:\n{result.decode(errors='replace')}")
+
+    def action(device, name, *settings):
+        result = subprocess.run(command(device, name, *settings), stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, timeout=60, check=True)
+        check(result.stdout, name)
+
+    def write_fixture(device, name, value):
+        adb(device, "shell", "-T", "run-as", PACKAGE, "sh", "-c",
+            f"'cat > {folder}/{name}'", input=value)
+        if run_as(device, "cat", f"{folder}/{name}") != value:
+            raise RuntimeError("Public pairing fixture did not transfer intact")
+
+    def transfer(source, target):
+        run_as(target, "mkdir", "-p", folder)
+        for old, new in (("artifact", "incoming"), ("fingerprint", "compared")):
+            value = run_as(source, "cat", f"{folder}/{old}")
+            write_fixture(target, new, value)
+
+    for device in devices:
+        if adb(device, "reverse", "--list").strip() or adb(device, "forward", "--list").strip():
+            raise RuntimeError("Remove ADB tunnels before running wireless qualification")
+        if not adb(device, "shell", "getprop", "sys.usb.config").strip().endswith(b"adb"):
+            raise RuntimeError("Ensure both test devices are USB-connected for control only")
+        functions = adb(device, "shell", "getprop", "sys.usb.config").lower()
+        if b"rndis" in functions or b"ncm" in functions:
+            raise RuntimeError("USB tethering is active")
+
+    family = "-6" if arguments.ipv6 else "-4"
+
+    def wlan_ips(device):
+        scope = () if arguments.ipv6 else ("scope", "global")
+        rows = adb(device, "shell", "ip", family, "-o", "addr", "show", "dev", "wlan0", *scope).splitlines()
+        ips = [str(ipaddress.ip_interface(row.split()[3].decode()).ip) for row in rows
+               if b"tentative" not in row and b"deprecated" not in row]
+        if not ips:
+            raise RuntimeError("No usable Wi-Fi address for the selected family")
+        return ips
+
+    settings = []
+    if not arguments.direct:
+        sender_ips = wlan_ips(arguments.sender)
+        for host in wlan_ips(arguments.receiver):
+            if host in sender_ips:
+                continue
+            try:
+                link_local = ipaddress.ip_address(host).is_link_local
+                scope = ("oif", "wlan0") if link_local else ()
+                route = adb(arguments.sender, "shell", "ip", family, "route", "get", host, *scope).split()
+            except subprocess.CalledProcessError:
+                continue
+            if b"wlan0" in route and b"src" in route and route[route.index(b"src") + 1].decode() in sender_ips:
+                settings = ["-e", "previewHost", f"{host}%wlan0" if link_local else host]
+                break
+        if not settings:
+            raise RuntimeError("Sender is not routing the selected family through Wi-Fi")
+
+    action(arguments.sender, "invite")
+    transfer(arguments.sender, arguments.receiver)
+    action(arguments.receiver, "respond")
+    transfer(arguments.receiver, arguments.sender)
+    action(arguments.sender, "complete")
+    print("Two-artifact synthetic pairing fixture completed", flush=True)
+
+    process = subprocess.Popen(command(arguments.receiver, "direct-host" if arguments.direct else "host", *settings),
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        for _ in range(35):
+            try:
+                port = str(int(run_as(arguments.receiver, "cat", f"{folder}/port")))
+                break
+            except (subprocess.CalledProcessError, ValueError):
+                if process.poll() is not None:
+                    out, _ = process.communicate()
+                    check(out, "receiver startup")
+                    raise RuntimeError("Receiver exited without publishing a port")
+                time.sleep(1)
+        else:
+            raise RuntimeError("Receiver did not publish a listener port")
+        if arguments.direct:
+            name = run_as(arguments.receiver, "cat", f"{folder}/peer")
+            write_fixture(arguments.sender, "peer", name)
+        action(arguments.sender, "direct-send" if arguments.direct else "send",
+               *settings, "-e", "previewPort", port)
+        receiver_log, _ = process.communicate(timeout=15)
+        check(receiver_log, "receive")
+        for device in devices:
+            action(device, "verify")
+        transport = "Wi-Fi Direct" if arguments.direct else ("WLAN IPv6" if arguments.ipv6 else "WLAN IPv4")
+        print(f"Physical {transport} encrypted operation, receipt and process-restart persistence passed")
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=10)
+
+
+if __name__ == "__main__":
+    main()

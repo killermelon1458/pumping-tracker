@@ -1,0 +1,7 @@
+gradle.beforeProject { project ->
+    if (project.path == ':e2ee-android') {
+        project.pluginManager.withPlugin('com.android.library') {
+            project.extensions.getByName('androidComponents').finalizeDsl { android -> android.compileSdk = 37 }
+        }
+    }
+}

@@ -304,13 +304,13 @@ private fun TransportLab(activity: TransportLabActivity) {
         found.forEach { peer ->
             TextButton({
                 testing("Direct connection") {
-                    log("Wi-Fi Direct · selected peer #${found.indexOf(peer) + 1}")
+                    log("Wi-Fi Direct · selected peer #${found.indexOf(peer) + 1} · ${peer.statusName} · advertised owner=${peer.groupOwner}")
                     val group = direct.connect(peer)
                     owner = group.ownerAddress
                     route(RouteKind.WIFI_DIRECT, requireNotNull(group.ownerAddress.hostAddress), DIRECT_PORT)
                         .route.exchange(probe)
                 }
-            }, enabled = !directHost && owner == null) { Text("Connect to ${peer.name.ifBlank { "nearby device" }}") }
+            }, enabled = !directHost && owner == null) { Text("Connect to #${found.indexOf(peer) + 1} ${peer.name.ifBlank { "nearby device" }}") }
         }
         Button({
             testing("Direct reconnect") {
