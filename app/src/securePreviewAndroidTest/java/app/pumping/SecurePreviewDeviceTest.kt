@@ -9,6 +9,9 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import androidx.test.core.app.ActivityScenario
 import app.pumping.sync.transport.TransportLabActivity
 import androidx.test.platform.app.InstrumentationRegistry
+import app.pumping.sync.preview.PairingCard
+import app.pumping.sync.preview.PreviewLan
+import app.pumping.sync.transport.AndroidIpDiscovery
 import app.pumping.sync.preview.SecurePreview
 import app.pumping.sync.preview.pairingQr
 import com.google.zxing.BinaryBitmap
@@ -72,7 +75,11 @@ class SecurePreviewDeviceTest {
                                 val ip = direct?.host()?.ownerAddress
                                     ?: InetAddress.getByName(requireNotNull(args.getString("previewHost")))
                                 transport.listen(ip, 0) { envelope ->
-                                    runBlocking { preview.receive(envelope) }.also { received.complete(Unit) }
+                                    runBlocking {
+                                        preview.receive(envelope).also {
+                                            if (preview.sessionCount() == 1) received.complete(Unit)
+                                        }
+                                    }
                                 }.use { listener ->
                                     if (direct != null) {
                                         check(Build.VERSION.SDK_INT >= 29)
@@ -94,6 +101,9 @@ class SecurePreviewDeviceTest {
                                         }
                                     }
                                     output("port", listener.port.toString())
+                                    if (direct == null) output("route", PairingCard("test-route-only",
+                                        "pumping-preview-0123456789abcdef", listOf(ip.hostAddress!!.substringBefore('%')),
+                                        listener.port).encode())
                                     withTimeout(60_000) { received.await() }
                                     assertEquals(1, preview.sessionCount())
                                     // Permit the transport worker to flush its completed reply before closing.
@@ -112,18 +122,26 @@ class SecurePreviewDeviceTest {
                         } else null
                         try {
                             OpaqueSocketTransport(observe = observe).use { transport ->
-                                val host = if (direct != null) {
+                                val peer = preview.activeRelationship()
+                                val route = if (direct != null) {
                                     val target = input("peer")
                                     val found = withTimeout(18_000) {
-                                        direct.discover().first { peers ->
-                                            peers.count { it.name == target } == 1
-                                        }
+                                        direct.discover().first { peers -> peers.count { it.name == target } == 1 }
                                     }.single { it.name == target }
-                                    requireNotNull(direct.connect(found).ownerAddress.hostAddress)
-                                } else requireNotNull(args.getString("previewHost"))
-                                val port = requireNotNull(args.getString("previewPort")).toInt()
-                                preview.send(preview.activeRelationship(), preview.groups().single(),
-                                    transport.route(if (direct != null) RouteKind.WIFI_DIRECT else RouteKind.IP, host, port))
+                                    val host = requireNotNull(direct.connect(found).ownerAddress.hostAddress)
+                                    transport.route(RouteKind.WIFI_DIRECT, host, requireNotNull(args.getString("previewPort")).toInt())
+                                } else {
+                                    val host = requireNotNull(args.getString("previewHost"))
+                                    if ('%' in host) {
+                                        // This fixture already knows the explicitly scoped physical IPv6 route.
+                                        // Normal cards leave link-local IPv6 scoping to NSD.
+                                        transport.route(RouteKind.IP, host, requireNotNull(args.getString("previewPort")).toInt())
+                                            .also { preview.probe(peer, it) }
+                                    } else requireNotNull(PreviewLan(AndroidIpDiscovery(context)).connect(
+                                        preview, peer, PairingCard.decode(input("route")), null, transport,
+                                    ) {})
+                                }
+                                preview.send(peer, preview.groups().single(), route)
                             }
                         } finally {
                             direct?.disconnect()
@@ -153,7 +171,12 @@ class SecurePreviewDeviceTest {
                 chars[i] = if (chars[i] == 'A') 'B' else 'A'
             }.concatToString()
             assertTrue(runCatching { b.inspect(decodePairingQr(tampered)) }.isFailure)
-            val invitation = b.inspect(decodePairingQr(invitationText))
+            val card = PairingCard(invitationText, "pumping-preview-0123456789abcdef",
+                listOf("192.0.2.10", "2001:db8::1"), 38493)
+            val scannedCard = PairingCard.decode(decodePairingQr(card.encode()))
+            assertEquals(card, scannedCard)
+            assertTrue(runCatching { PairingCard.decode(card.copy(addresses = listOf("example.org")).encode()) }.isFailure)
+            val invitation = b.inspect(scannedCard.artifact)
             assertEquals(a.fingerprint(), invitation.peerIdentityId.toHex())
             val response = b.approvePhysicallyScanned(invitation)
             val originalFingerprint = a.fingerprint()
@@ -164,10 +187,13 @@ class SecurePreviewDeviceTest {
             assertEquals(originalFingerprint, a.fingerprint())
             val retry = b.approvePhysicallyScanned(b.inspect(decodePairingQr(invitationText)))
             assertEquals(response.response, retry.response)
-            val scannedResponse = a.inspect(decodePairingQr(requireNotNull(retry.response)))
+            val responseCard = PairingCard(requireNotNull(retry.response), "", emptyList(), 0)
+            assertEquals(responseCard, PairingCard.decode(responseCard.encode()))
+            val scannedResponse = a.inspect(PairingCard.decode(decodePairingQr(responseCard.encode())).artifact)
             assertEquals(b.fingerprint(), scannedResponse.peerIdentityId.toHex())
             val relationship = a.approvePhysicallyScanned(scannedResponse).relationship
             assertEquals(response.relationship, relationship)
+            b.rememberPeerRoute(relationship, scannedCard)
             a.seed()
             val operation = a.groups().single()
             var original: ByteArray? = null
@@ -189,16 +215,23 @@ class SecurePreviewDeviceTest {
             b = SecurePreview.open(context, slotB)
             assertEquals(identityA, a.fingerprint())
             assertEquals(identityB, b.fingerprint())
+            assertEquals(scannedCard.copy(artifact = "route"), b.peerRoute(relationship))
             b.recoverInbox()
             assertEquals(1, b.sessionCount())
             assertEquals(us.voidpoint.arqs.e2ee.ReceiveOutcome.DUPLICATE, b.accept(requireNotNull(original)).outcome)
             OpaqueSocketTransport().use { transport ->
                 val loopback = InetAddress.getByName("127.0.0.1")
                 transport.listen(loopback, 0) { wire ->
-                    assertTrue(requireNotNull(original).contentEquals(wire))
                     runBlocking { b.receive(wire) }
                 }.use { listener ->
-                    a.send(relationship, operation, transport.route(RouteKind.IP, "127.0.0.1", listener.port))
+                    val route = transport.route(RouteKind.IP, "127.0.0.1", listener.port)
+                    a.probe(relationship, route)
+                    a.send(relationship, operation, object : OpaqueRoute by route {
+                        override suspend fun exchange(message: ByteArray): ByteArray {
+                            assertTrue(requireNotNull(original).contentEquals(message))
+                            return route.exchange(message)
+                        }
+                    })
                 }
             }
             assertEquals(1, b.sessionCount())

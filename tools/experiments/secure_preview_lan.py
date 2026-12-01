@@ -122,6 +122,8 @@ def main():
         if arguments.direct:
             name = run_as(arguments.receiver, "cat", f"{folder}/peer")
             write_fixture(arguments.sender, "peer", name)
+        if not arguments.direct:
+            write_fixture(arguments.sender, "route", run_as(arguments.receiver, "cat", f"{folder}/route"))
         action(arguments.sender, "direct-send" if arguments.direct else "send",
                *settings, "-e", "previewPort", port)
         receiver_log, _ = process.communicate(timeout=15)

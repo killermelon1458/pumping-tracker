@@ -10,6 +10,7 @@
 
 **Stage A review package:** [Source-backed audit, threat model, decisions and ordering](sync/STAGE_A_AUDIT.md), [draft protocol](sync/PROTOCOL_V1_DRAFT.md) and synthetic fixtures. Stage A is approved subject to the binding decisions below. Stage B data and engine verification is complete and owner-accepted. Stage C integration and production qualification retain separate gates. This plan remains authoritative.
 
+**Unified pairing amendment:** [Pairing container and verification](sync/STAGE_C_E2EE_INTEGRATION.md#unified-pairing-container-development-revision-166). Normal QR pairing includes authorized routing hints and starts authenticated synchronization automatically. Manual artifact exchange requires independent peer verification.
 **Approved 1.6 observability and connectivity amendment:** [Owner requirements and acceptance evidence](sync/SYNC_OBSERVABILITY_AND_CONNECTIVITY_PLAN.md). This addendum sets product and privacy gates for diagnostics, engineering analytics, optional Google Nearby Connections and automatic/background connectivity. The stage mapping below is dependency-driven. The accepted Stage B baseline and independent E2EE contract continue to govern their respective boundaries.
 
 ## 1. Objective and scope

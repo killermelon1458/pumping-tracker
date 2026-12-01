@@ -1,6 +1,13 @@
 package app.pumping.sync.preview
 
 import android.graphics.Bitmap
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.compose.foundation.text.selection.SelectionContainer
+import app.pumping.sync.transport.AndroidIpDiscovery
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import java.util.UUID
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -31,7 +38,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import app.pumping.PumpingApp
 import app.pumping.ui.PumpingTheme
 import app.pumping.sync.transport.OpaqueSocketTransport
-import app.pumping.sync.transport.RouteKind
 import com.google.zxing.BarcodeFormat
 import com.journeyapps.barcodescanner.BarcodeEncoder
 import com.journeyapps.barcodescanner.ScanContract
@@ -58,6 +64,28 @@ class SecurePreviewActivity : ComponentActivity() {
                     var preview by remember { mutableStateOf<SecurePreview?>(null) }
                     var transport by remember { mutableStateOf<OpaqueSocketTransport?>(null) }
                     var listener by remember { mutableStateOf<OpaqueSocketTransport.Listener?>(null) }
+                    val discovery = remember { AndroidIpDiscovery(this@SecurePreviewActivity) }
+                    val lan = remember { PreviewLan(discovery) }
+                    val service = remember {
+                        val prefs = getSharedPreferences("preview-lan", MODE_PRIVATE)
+                        prefs.getString("service", null) ?: ("pumping-preview-" +
+                            UUID.randomUUID().toString().replace("-", "").take(16)).also {
+                            prefs.edit().putString("service", it).apply()
+                        }
+                    }
+                    val transportSettings = remember { getSharedPreferences("preview-lan", MODE_PRIVATE) }
+                    var lanEnabled by remember { mutableStateOf(transportSettings.getBoolean("enabled", true)) }
+                    fun makeCard(artifact: String): String =
+                        if (lanEnabled) PairingCard.forListener(this@SecurePreviewActivity, artifact, service, PREVIEW_PORT).encode()
+                        else PairingCard(artifact, "", emptyList(), 0).encode()
+                    var update by remember { mutableIntStateOf(0) }
+                    var scannedCard by remember { mutableStateOf<PairingCard?>(null) }
+                    var replace by remember { mutableStateOf<us.voidpoint.arqs.e2ee.RelationshipId?>(null) }
+                    var external by remember { mutableStateOf(false) }
+                    var manual by remember { mutableStateOf(false) }
+                    var manualData by remember { mutableStateOf("") }
+                    var advanced by remember { mutableStateOf(false) }
+                    var lanStatus by remember { mutableStateOf("Waiting for pairing") }
                     var offered by rememberSaveable { mutableStateOf<String?>(null) }
                     var scanned by remember { mutableStateOf<InspectedArtifact?>(null) }
                     var showFingerprint by rememberSaveable { mutableStateOf(false) }
@@ -90,7 +118,7 @@ class SecurePreviewActivity : ComponentActivity() {
                         try {
                             val opened = SecurePreview.open(this@SecurePreviewActivity, observe = observer)
                             preview = opened
-                            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                            if (lanEnabled && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                                 transport = OpaqueSocketTransport(observe = observer)
                             }
                             opened.recoverInbox()
@@ -102,12 +130,12 @@ class SecurePreviewActivity : ComponentActivity() {
                             status = "Synthetic security storage unavailable."
                         }
                     }
-                    DisposableEffect(Unit) {
+                    DisposableEffect(lanEnabled) {
                         val watcher = LifecycleEventObserver { _, event ->
                             when (event) {
                                 Lifecycle.Event.ON_START -> {
                                     PreviewSyncJob.trigger(this@SecurePreviewActivity)
-                                    if (preview != null && transport == null) {
+                                    if (lanEnabled && preview != null && transport == null) {
                                         transport = OpaqueSocketTransport(observe = observer)
                                     }
                                 }
@@ -124,32 +152,99 @@ class SecurePreviewActivity : ComponentActivity() {
                         onDispose {
                             lifecycle.removeObserver(watcher)
                             transport?.close()
-                            preview?.close()
+                            transport = null
+                        }
+                    }
+                    DisposableEffect(Unit) {
+                        onDispose { preview?.close() }
+                    }
+
+                    val live = transport
+                    val replica = preview
+                    LaunchedEffect(live, replica) {
+                        if (live == null || replica == null) return@LaunchedEffect
+                        try {
+                            val owned = withContext(Dispatchers.IO) {
+                                live.listen(null, PREVIEW_PORT) { packet ->
+                                    runBlocking { replica.receive(packet) }.also {
+                                        scope.launch { count = replica.counts() }
+                                    }
+                                }
+                            }
+                            listener = owned
+                            try {
+                                discovery.advertise(owned.port, service).collect { }
+                            } catch (cancel: CancellationException) {
+                                throw cancel
+                            } catch (_: Exception) {
+                                // Direct QR endpoints remain usable without discovery registration.
+                                kotlinx.coroutines.awaitCancellation()
+                            }
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            lanStatus = "Listener unavailable. Reopen this preview and retry."
+                        }
+                    }
+                    LaunchedEffect(live, replica, update) {
+                        if (live == null || replica == null) return@LaunchedEffect
+                        while (true) {
+                            try {
+                                val peer = withContext(Dispatchers.IO) { replica.activeRelationship() }
+                                val hints = replica.peerRoute(peer)
+                                lanStatus = "Identity approved on this device. Checking encrypted LAN…"
+                                val route = lan.connect(replica, peer, hints, host.trim().takeIf { it.isNotEmpty() }, live) {
+                                    lanStatus = "Identity approved. Looking for the peer on LAN…"
+                                }
+                                if (route == null) {
+                                    lanStatus = "Identity approved. Peer unavailable. Keep both previews open, or check LAN in connection options."
+                                } else {
+                                    lanStatus = "Authenticated connection. Synchronizing…"
+                                    val pending = replica.pending(peer)
+                                    pending.take(4).forEach { replica.send(peer, it, route) }
+                                    lanStatus = if (pending.size > 4) "Authenticated connection. More changes queued."
+                                        else "Authenticated connection. Local changes synchronized."
+                                }
+                            } catch (cancel: CancellationException) {
+                                throw cancel
+                            } catch (_: Exception) {
+                                lanStatus = "Waiting for pairing or synchronization retry."
+                            }
+                            delay(12_000)
+                        }
+                    }
+
+                    fun inspectCard(text: String, fromExternalSource: Boolean) {
+                        task {
+                            try {
+                                val card = PairingCard.decode(text.trim())
+                                val approval = withContext(Dispatchers.IO) {
+                                    val inspected = it.inspect(card.artifact)
+                                    inspected to it.previousPairing(inspected)
+                                }
+                                scanned = approval.first
+                                replace = approval.second
+                                scannedCard = card
+                                external = fromExternalSource
+                            } catch (cancel: CancellationException) {
+                                throw cancel
+                            } catch (_: Exception) {
+                                status = "Invalid or unsupported pairing data. Generate a new code in this version."
+                            }
                         }
                     }
 
                     val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
                         val text = result.contents
-                        if (text == null) {
-                            status = "Scan cancelled. Both devices can retry the same QR."
-                        } else {
-                            task {
-                                scanned = try {
-                                    withContext(Dispatchers.IO) { it.inspect(text) }
-                                } catch (cancel: CancellationException) {
-                                    throw cancel
-                                } catch (_: Exception) {
-                                    status = "This code could not be verified. Scan the pairing QR directly from the other device."
-                                    null
-                                }
-                            }
-                        }
+                        if (text == null) status = "Scan cancelled. Both devices can retry the same QR."
+                        else inspectCard(text, false)
                     }
                     val enabled = preview != null && !busy
                     Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp)) {
                         Text("Synthetic synchronization", style = MaterialTheme.typography.headlineSmall)
                         Text("Use only these generated records. Pair while both test devices are physically present.")
                         Text(status)
+                        Text(lanStatus)
                         preview?.let { replica ->
                             TextButton(onClick = { showFingerprint = !showFingerprint }) {
                                 Text(if (showFingerprint) "Hide this device fingerprint" else "Show this device fingerprint")
@@ -158,7 +253,8 @@ class SecurePreviewActivity : ComponentActivity() {
                         }
                         Button(onClick = {
                             task {
-                                offered = withContext(Dispatchers.IO) { it.invitation() }
+                                val artifact = withContext(Dispatchers.IO) { it.invitation() }
+                                offered = makeCard(artifact)
                                 qrInstruction = "On the other device, tap Scan pairing QR and scan this invitation directly from this screen."
                                 status = "Waiting for the other device to show its response QR."
                             }
@@ -167,63 +263,66 @@ class SecurePreviewActivity : ComponentActivity() {
                             scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
                                 .setBeepEnabled(false).setOrientationLocked(false))
                         }, enabled = enabled) { Text("Scan pairing QR") }
-                        offered?.let { code ->
+                        TextButton(onClick = { manual = true }, enabled = enabled) { Text("Enter pairing data manually") }
+                        offered?.takeIf { it.startsWith("{") }?.let { code ->
                             Text(qrInstruction)
                             val image = remember(code) { pairingQr(code).asImageBitmap() }
                             Image(image, "Pairing QR", Modifier.size(300.dp))
+                            TextButton(onClick = {
+                                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Pumping pairing data", code))
+                                status = "Pairing data copied. Verify fingerprints separately if exchanging it externally."
+                            }) { Text("Copy pairing data") }
                             TextButton(onClick = { offered = null }) { Text("Hide QR") }
                         }
                         Text(count)
-                        Button(onClick = { task { it.seed(); PreviewSyncJob.trigger(this@SecurePreviewActivity); status = "Synthetic session added." } }, enabled = enabled) {
+                        Button(onClick = { task { it.seed(); PreviewSyncJob.trigger(this@SecurePreviewActivity); update++; status = "Synthetic session added." } }, enabled = enabled) {
                             Text("Add synthetic session")
                         }
                         Button(onClick = {
-                            task { it.seedFeedingAndStash(); PreviewSyncJob.trigger(this@SecurePreviewActivity); status = "Synthetic feed and stash withdrawal added." }
+                            task { it.seedFeedingAndStash(); PreviewSyncJob.trigger(this@SecurePreviewActivity); update++; status = "Synthetic feed and stash withdrawal added." }
                         }, enabled = enabled) { Text("Add synthetic feed and stash") }
-                        OutlinedTextField(host, { host = it }, label = { Text("Peer Wi-Fi IP address") }, singleLine = true)
-                        Button(onClick = {
-                            task { replica ->
-                                listener = withContext(Dispatchers.IO) {
-                                    requireNotNull(transport).listen(null, PORT) { packet ->
-                                        runBlocking { replica.receive(packet) }.also {
-                                            scope.launch { count = replica.counts() }
-                                        }
-                                    }
+                        TextButton(onClick = { advanced = !advanced }) { Text("Connection options") }
+                        if (advanced) {
+                            TextButton(onClick = {
+                                lanEnabled = !lanEnabled
+                                transportSettings.edit().putBoolean("enabled", lanEnabled).apply()
+                                if (!lanEnabled) {
+                                    PreviewSyncJob.configure(this@SecurePreviewActivity, null)
+                                    automatic = false
+                                    lanStatus = "LAN disabled on this device."
                                 }
-                                status = "Listening on port $PORT"
+                                offered = null
+                            }) { Text(if (lanEnabled) "Disable LAN" else "Enable LAN") }
+                            OutlinedTextField(host, { host = it }, label = { Text("Fallback host only · port 38493") }, singleLine = true)
+                            TextButton(onClick = { update++ }) { Text("Retry connection") }
+                            TextButton(onClick = {
+                                task {
+                                    if (!automatic) withContext(Dispatchers.IO) { it.activeRelationship() }
+                                    PreviewSyncJob.configure(this@SecurePreviewActivity, if (automatic) null else host.trim())
+                                    automatic = !automatic
+                                }
+                            }, enabled = enabled && lanEnabled && (automatic || host.isNotBlank())) {
+                                Text(if (automatic) "Disable background LAN send" else "Enable background send to fallback host")
                             }
-                        }, enabled = enabled && listener == null) { Text("Listen for a paired device") }
-                        Button(onClick = {
-                            listener?.close()
-                            listener = null
-                            status = "Listener stopped."
-                        }, enabled = listener != null) { Text("Stop listening") }
-                        TextButton(onClick = {
-                            val destination = host.trim()
-                            task { replica ->
-                                if (!automatic) withContext(Dispatchers.IO) { replica.activeRelationship() }
-                                PreviewSyncJob.configure(this@SecurePreviewActivity, if (automatic) null else destination)
-                                automatic = !automatic
-                            }
-                        }, enabled = enabled && (automatic || host.isNotBlank())) {
-                            Text(if (automatic) "Disable automatic LAN send" else "Enable automatic LAN send")
                         }
-                        Button(onClick = {
-                            task { replica ->
-                                val address = host.trim()
-                                require(address.isNotEmpty())
-                                val route = requireNotNull(transport).route(RouteKind.IP, address, PORT)
-                                val relationship = withContext(Dispatchers.IO) { replica.activeRelationship() }
-                                replica.pending(relationship).forEach { replica.send(relationship, it, route) }
-                                count = replica.counts()
-                                status = "Authenticated application receipts received."
-                            }
-                        }, enabled = enabled && host.isNotBlank()) { Text("Send synthetic history") }
                     }
+                    if (manual) AlertDialog(
+                        onDismissRequest = { manual = false },
+                        title = { Text("Enter pairing data") },
+                        text = { OutlinedTextField(manualData, { manualData = it.take(1801) }, label = { Text("Invitation or response") }) },
+                        confirmButton = { TextButton(onClick = {
+                            manual = false
+                            inspectCard(manualData, true)
+                            manualData = ""
+                        }) { Text("Review data") } },
+                        dismissButton = { TextButton(onClick = { manual = false }) { Text("Cancel") } },
+                    )
                     scanned?.let { artifact ->
                         PairingApprovalDialog(
                             invitation = artifact is InspectedInvitation,
                             fingerprint = artifact.peerIdentityId.toHex(),
+                            external = external,
+                            replace = replace != null,
                             onCancel = {
                                 scanned = null
                                 status = "Pairing approval cancelled. Scan again when both devices are present."
@@ -232,8 +331,12 @@ class SecurePreviewActivity : ComponentActivity() {
                                 scanned = null
                                 task { replica ->
                                     try {
-                                        val paired = withContext(Dispatchers.IO) { replica.approvePhysicallyScanned(artifact) }
-                                        offered = paired.response
+                                        val paired = withContext(Dispatchers.IO) { replica.approvePhysicallyScanned(artifact, replace) }
+                                        replica.rememberPeerRoute(paired.relationship, requireNotNull(scannedCard))
+                                        offered = paired.response?.let {
+                                            makeCard(it)
+                                        }
+                                        update++
                                         qrInstruction = "On the device that made the invitation, tap Scan pairing QR and scan this response directly from this screen."
                                         status = if (paired.response != null) "Response ready. The other device still needs to approve it."
                                             else "Pairing complete. The devices can now exchange synthetic records."
@@ -251,7 +354,6 @@ class SecurePreviewActivity : ComponentActivity() {
         }
     }
 
-    private companion object { const val PORT = 38493 }
 }
 
 @Composable
@@ -260,23 +362,34 @@ internal fun PairingApprovalDialog(
     fingerprint: String,
     onCancel: () -> Unit,
     onApprove: () -> Unit,
+    external: Boolean = false,
+    replace: Boolean = false,
 ) {
-    var details by remember { mutableStateOf(false) }
+    var details by remember { mutableStateOf(external) }
+    var comparison by remember { mutableStateOf("") }
+    val matches = comparison.filterNot { it.isWhitespace() || it == ':' || it == '-' }.equals(fingerprint, true)
     AlertDialog(
         onDismissRequest = onCancel,
         title = { Text(if (invitation) "Approve invitation?" else "Approve response?") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Approve only if you scanned this code directly from the intended device’s screen while the device is with you. Cancel if the code came from a message, photo, or another source.")
+                if (external) {
+                    Text("Verify the full peer fingerprint in person or over a separate authenticated channel. Do not rely on a fingerprint sent with the pairing data.")
+                    OutlinedTextField(comparison, { comparison = it.take(160) }, label = { Text("Independently verified full fingerprint") })
+                    if (!matches) Text("Approval requires the complete matching fingerprint.")
+                } else Text("Approve only if you scanned this code directly from the intended device’s screen while the device is with you. Cancel if the code came from a message, photo, or another source.")
+                if (replace) Text("This device is already known. Approving a new exchange replaces its previous pairing on this device. Approving the same exchange retries it.")
                 Text(if (invitation) "After approving, show your response QR to the device that invited you."
                     else "Approval completes pairing for this invitation.")
                 TextButton(onClick = { details = !details }) {
                     Text(if (details) "Hide peer fingerprint" else "Show peer fingerprint")
                 }
-                if (details) Text(fingerprint)
+                if (details) SelectionContainer { Text(fingerprint) }
             }
         },
-        confirmButton = { TextButton(onClick = onApprove) { Text("I scanned it directly · Approve") } },
+        confirmButton = { TextButton(onClick = onApprove, enabled = !external || matches) {
+            Text(if (external) "Approve verified device" else "I scanned it directly · Approve")
+        } },
         dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
     )
 }

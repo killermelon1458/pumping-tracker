@@ -58,16 +58,25 @@ internal class SecurePreview private constructor(
     fun fingerprint(): String = e2ee.identityId.toHex()
     fun invitation() = e2ee.createInvitation().text()
     fun inspect(text: String) = e2ee.inspect(text)
-    /** Call only after explicit approval of a direct out-of-band scan of the intended peer. */
-    fun approvePhysicallyScanned(artifact: InspectedArtifact): PairingResult {
-        val approval = PairingApproval.of(artifact.peerIdentityId)
-        return when (artifact) {
+    fun previousPairing(artifact: InspectedArtifact): RelationshipId? =
+        e2ee.relationships().singleOrNull { it.state == us.voidpoint.arqs.e2ee.store.RelationshipState.ACTIVE &&
+            it.peerIdentityId == artifact.peerIdentityId }?.relationshipId
+
+    /** Call only after explicit approval of the externally authenticated identity. */
+    fun approvePhysicallyScanned(artifact: InspectedArtifact, replace: RelationshipId? = null): PairingResult {
+        fun approve(approval: PairingApproval): PairingResult = when (artifact) {
             is InspectedInvitation -> e2ee.acceptInvitation(artifact, approval).let {
                 PairingResult(it.relationshipId, it.responseText())
             }
             is InspectedResponse -> e2ee.completePairing(artifact, approval).let {
                 PairingResult(it.relationshipId, null)
             }
+        }
+        return try {
+            approve(PairingApproval.of(artifact.peerIdentityId))
+        } catch (failure: us.voidpoint.arqs.e2ee.E2eeException) {
+            if (replace == null || failure.category != us.voidpoint.arqs.e2ee.ErrorCategory.PAIRING_CONFLICT) throw failure
+            approve(PairingApproval.replacing(artifact.peerIdentityId, replace))
         }
     }
 
@@ -187,8 +196,42 @@ internal class SecurePreview private constructor(
             true
         }
 
+    suspend fun probe(peer: RelationshipId, route: OpaqueRoute) = withContext(Dispatchers.IO) {
+        val challenge = UUID.randomUUID().toString()
+        val wire = e2ee.seal(peer, control("connect", challenge)).envelopeBytes()
+        val response = requireNotNull(e2ee.open(route.exchange(wire)).verifiedMessage)
+        require(response.relationshipId == peer)
+        val body = decode(response.payload())
+        require(body.optString("type") == "connected" && body.optString("challenge") == challenge)
+    }
+
+    private fun control(type: String, challenge: String) =
+        JSONObject().put("type", type).put("challenge", challenge).toString().encodeToByteArray()
+
+    suspend fun rememberPeerRoute(peer: RelationshipId, card: PairingCard) = withContext(Dispatchers.IO) {
+        // Retain only routing hints. Public invitation/response data stays with the library.
+        val hints = card.copy(artifact = "route").encode()
+        sql().execSQL("INSERT OR REPLACE INTO preview_peer_route VALUES (?,?)", arrayOf(peer.toHex(), hints))
+    }
+
+    suspend fun peerRoute(peer: RelationshipId): PairingCard? = withContext(Dispatchers.IO) {
+        sql().query("SELECT hints FROM preview_peer_route WHERE peer=?", arrayOf(peer.toHex())).use {
+            if (it.moveToFirst()) PairingCard.decode(it.getString(0)) else null
+        }
+    }
+
     suspend fun receive(envelope: ByteArray): ByteArray = withContext(Dispatchers.IO) {
-        applyAndReply(accept(envelope))
+        val opened = requireNotNull(e2ee.open(envelope).verifiedMessage)
+        val body = decode(opened.payload())
+        if (body.optString("type") == "connect") {
+            val challenge = body.getString("challenge")
+            require(UUID.fromString(challenge).toString() == challenge)
+            e2ee.seal(opened.relationshipId, control("connected", challenge)).envelopeBytes()
+        } else {
+            val group = decodeGroup(body)
+            require(group.dataset == DATASET && group.kind != "checkpoint")
+            applyAndReply(acceptVerified(opened, group))
+        }
     }
 
     private suspend fun applyAndReply(delivery: AcceptedDelivery): ByteArray {
@@ -295,6 +338,7 @@ internal class SecurePreview private constructor(
                     database.execSQL("PRAGMA synchronous=FULL")
                     database.execSQL("CREATE TABLE IF NOT EXISTS preview_confirmed (peer TEXT NOT NULL, operation TEXT NOT NULL, PRIMARY KEY(peer,operation))")
                     database.execSQL("CREATE TABLE IF NOT EXISTS preview_submissions (id TEXT PRIMARY KEY NOT NULL, packet TEXT NOT NULL, wire BLOB NOT NULL)")
+                    database.execSQL("CREATE TABLE IF NOT EXISTS preview_peer_route (peer TEXT PRIMARY KEY NOT NULL, hints TEXT NOT NULL)")
                     database.query("PRAGMA synchronous").use { check(it.moveToFirst() && it.getInt(0) == 2) }
                     val store = SupportSqliteStores.create(database, object : TransactionRunner {
                         override fun <T> runInTransaction(body: Callable<T>): T = room.runInTransaction(body)
