@@ -157,6 +157,7 @@ android {
         require(securePreviewRepo != null) { "Transport experiments require -PpumpingSecurePreviewRepository." }
         sourceSets.getByName("debug").kotlin.directories += "src/transportExperiment/java"
         sourceSets.getByName("androidTest").kotlin.directories += "src/transportExperimentAndroidTest/java"
+        sourceSets.getByName("testDebug").kotlin.directories += "src/transportExperimentTest/java"
     }
     if (arqsRepository != null) {
         sourceSets.getByName("debug").kotlin.directories += "src/arqsTransport/java"
