@@ -81,11 +81,14 @@ internal class SecurePreview private constructor(
     }
 
     suspend fun seed() {
+        val started = syncClock()
         val now = System.currentTimeMillis()
         repository.saveSession(Session(start = now - 60_000, end = now, activeSeconds = 60, volume = 25_000))
+        observe.timing(Observation.PREVIEW_LOCAL_COMMIT, started)
     }
 
     suspend fun seedFeedingAndStash() {
+        val started = syncClock()
         val now = System.currentTimeMillis()
         repository.addBag(Allocation(100_000, "Fridge", 4), now)
         val bag = repository.dao.allBags().last()
@@ -93,6 +96,7 @@ internal class SecurePreview private constructor(
             Feeding(start = now, total = 30_000),
             listOf(FeedingWithdrawalRequest(bagId = bag.id, amount = 40_000)),
         )
+        observe.timing(Observation.PREVIEW_LOCAL_COMMIT, started)
     }
 
     suspend fun editSyntheticSession() {
@@ -129,9 +133,17 @@ internal class SecurePreview private constructor(
     }
 
     suspend fun send(peer: RelationshipId, group: SyncGroup, route: OpaqueRoute) = withContext(Dispatchers.IO) {
-        val response = e2ee.open(route.exchange(prepare(peer, group))).verifiedMessage ?: error("Unverified application receipt")
+        val preparing = syncClock()
+        val wire = prepare(peer, group)
+        observe.timing(Observation.PREVIEW_OUTBOX_READY, preparing)
+        val sending = syncClock()
+        val returned = route.exchange(wire)
+        observe.timing(Observation.PREVIEW_EXCHANGE, sending)
+        val receiving = syncClock()
+        val response = e2ee.open(returned).verifiedMessage ?: error("Unverified application receipt")
         require(response.relationshipId == peer)
         acceptReceipt(response, group)
+        observe.timing(Observation.PREVIEW_RECEIPT, receiving)
     }
 
     private fun acceptReceipt(response: VerifiedMessage, group: SyncGroup) {
@@ -221,7 +233,9 @@ internal class SecurePreview private constructor(
     }
 
     suspend fun receive(envelope: ByteArray): ByteArray = withContext(Dispatchers.IO) {
+        val receiving = syncClock()
         val opened = requireNotNull(e2ee.open(envelope).verifiedMessage)
+        observe.timing(Observation.PREVIEW_AUTHENTICATE, receiving)
         val body = decode(opened.payload())
         if (body.optString("type") == "connect") {
             val challenge = body.getString("challenge")
@@ -297,7 +311,10 @@ internal class SecurePreview private constructor(
     }
 
     private suspend fun apply(peer: String, message: String, group: SyncGroup) {
+        val applying = syncClock()
         val applied = repository.sync.receive(group)
+        observe.timing(Observation.PREVIEW_APPLY, applying,
+            if (applied.outcome == "applied") ResultCode.SUCCESS else ResultCode.PENDING)
         if (applied.outcome == "applied") {
             withContext(Dispatchers.IO) {
                 sql().execSQL("DELETE FROM preview_inbox WHERE peer=? AND message=?", arrayOf(peer, message))

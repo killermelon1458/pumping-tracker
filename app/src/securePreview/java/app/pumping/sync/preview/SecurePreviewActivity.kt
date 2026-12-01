@@ -36,6 +36,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import app.pumping.PumpingApp
+import app.pumping.observability.Observation
+import app.pumping.observability.ResultCode
+import app.pumping.sync.transport.OpaqueRoute
+import us.voidpoint.arqs.e2ee.RelationshipId
+import java.time.LocalTime
 import app.pumping.ui.PumpingTheme
 import app.pumping.sync.transport.OpaqueSocketTransport
 import com.google.zxing.BarcodeFormat
@@ -79,6 +84,16 @@ class SecurePreviewActivity : ComponentActivity() {
                         if (lanEnabled) PairingCard.forListener(this@SecurePreviewActivity, artifact, service, PREVIEW_PORT).encode()
                         else PairingCard(artifact, "", emptyList(), 0).encode()
                     var update by remember { mutableIntStateOf(0) }
+                    var scheduledAt by remember { mutableLongStateOf(0L) }
+                    var pendingCount by remember { mutableIntStateOf(0) }
+                    var receipts by remember { mutableIntStateOf(0) }
+                    var lastConnected by remember { mutableStateOf<String?>(null) }
+                    var activeLan by remember { mutableStateOf(false) }
+                    var failureCount by remember { mutableIntStateOf(0) }
+                    fun schedule() {
+                        scheduledAt = syncClock()
+                        update++
+                    }
                     var scannedCard by remember { mutableStateOf<PairingCard?>(null) }
                     var replace by remember { mutableStateOf<us.voidpoint.arqs.e2ee.RelationshipId?>(null) }
                     var external by remember { mutableStateOf(false) }
@@ -167,7 +182,11 @@ class SecurePreviewActivity : ComponentActivity() {
                             val owned = withContext(Dispatchers.IO) {
                                 live.listen(null, PREVIEW_PORT) { packet ->
                                     runBlocking { replica.receive(packet) }.also {
-                                        scope.launch { count = replica.counts() }
+                                        val applied = syncClock()
+                                        scope.launch {
+                                            count = replica.counts()
+                                            observer.timing(Observation.PREVIEW_UI_UPDATE, applied)
+                                        }
                                     }
                                 }
                             }
@@ -186,31 +205,58 @@ class SecurePreviewActivity : ComponentActivity() {
                             lanStatus = "Listener unavailable. Reopen this preview and retry."
                         }
                     }
+                    var cachedRoute by remember(live) { mutableStateOf<Pair<RelationshipId, OpaqueRoute>?>(null) }
                     LaunchedEffect(live, replica, update) {
                         if (live == null || replica == null) return@LaunchedEffect
+                        if (scheduledAt != 0L) {
+                            observer.timing(Observation.PREVIEW_SCHEDULE, scheduledAt)
+                            scheduledAt = 0L
+                        }
                         while (true) {
                             try {
                                 val peer = withContext(Dispatchers.IO) { replica.activeRelationship() }
-                                val hints = replica.peerRoute(peer)
-                                lanStatus = "Identity approved on this device. Checking encrypted LAN…"
-                                val route = lan.connect(replica, peer, hints, host.trim().takeIf { it.isNotEmpty() }, live) {
-                                    lanStatus = "Identity approved. Looking for the peer on LAN…"
+                                val pending = replica.pending(peer)
+                                pendingCount = pending.size
+                                var route = cachedRoute?.takeIf { it.first == peer }?.second
+                                if (route == null) {
+                                    activeLan = false
+                                    lanStatus = "Identity approved on this device. Checking encrypted LAN…"
+                                    val started = syncClock()
+                                    route = lan.connect(replica, peer, replica.peerRoute(peer),
+                                        host.trim().takeIf { it.isNotEmpty() }, live) {
+                                        lanStatus = "Identity approved. Looking for the peer on LAN…"
+                                    }
+                                    observer.timing(Observation.PREVIEW_CONNECT, started,
+                                        if (route == null) ResultCode.UNAVAILABLE else ResultCode.SUCCESS)
+                                    if (route != null) {
+                                        cachedRoute = peer to route
+                                        lastConnected = LocalTime.now().withNano(0).toString()
+                                    }
                                 }
                                 if (route == null) {
                                     lanStatus = "Identity approved. Peer unavailable. Keep both previews open, or check LAN in connection options."
-                                } else {
-                                    lanStatus = "Authenticated connection. Synchronizing…"
-                                    val pending = replica.pending(peer)
-                                    pending.take(4).forEach { replica.send(peer, it, route) }
-                                    lanStatus = if (pending.size > 4) "Authenticated connection. More changes queued."
-                                        else "Authenticated connection. Local changes synchronized."
+                                    delay(12_000)
+                                    continue
                                 }
+                                activeLan = true
+                                lanStatus = "Authenticated connection. Synchronizing…"
+                                for (group in pending.take(4)) {
+                                    replica.send(peer, group, route)
+                                    receipts++
+                                    pendingCount--
+                                    lastConnected = LocalTime.now().withNano(0).toString()
+                                }
+                                lanStatus = if (pendingCount > 0) "Authenticated connection. More changes queued."
+                                    else "LAN authenticated. Local changes synchronized."
                             } catch (cancel: CancellationException) {
                                 throw cancel
                             } catch (_: Exception) {
+                                if (cachedRoute != null) failureCount++
+                                cachedRoute = null
+                                activeLan = false
                                 lanStatus = "Waiting for pairing or synchronization retry."
                             }
-                            delay(12_000)
+                            delay(if (pendingCount > 0 && activeLan) 250 else 12_000)
                         }
                     }
 
@@ -275,14 +321,20 @@ class SecurePreviewActivity : ComponentActivity() {
                             TextButton(onClick = { offered = null }) { Text("Hide QR") }
                         }
                         Text(count)
-                        Button(onClick = { task { it.seed(); PreviewSyncJob.trigger(this@SecurePreviewActivity); update++; status = "Synthetic session added." } }, enabled = enabled) {
+                        Button(onClick = { task { it.seed(); PreviewSyncJob.trigger(this@SecurePreviewActivity); schedule(); status = "Synthetic session added." } }, enabled = enabled) {
                             Text("Add synthetic session")
                         }
                         Button(onClick = {
-                            task { it.seedFeedingAndStash(); PreviewSyncJob.trigger(this@SecurePreviewActivity); update++; status = "Synthetic feed and stash withdrawal added." }
+                            task { it.seedFeedingAndStash(); PreviewSyncJob.trigger(this@SecurePreviewActivity); schedule(); status = "Synthetic feed and stash withdrawal added." }
                         }, enabled = enabled) { Text("Add synthetic feed and stash") }
                         TextButton(onClick = { advanced = !advanced }) { Text("Connection options") }
                         if (advanced) {
+                            Text(if (lanEnabled) "Automatic selection · LAN/IP available" else "All transports disabled")
+                            Text(if (activeLan && lanEnabled) "Last authenticated transport · LAN/IP" else "Last authenticated transport · none")
+                            Text("Pending operations · $pendingCount · Authenticated receipts this screen · $receipts")
+                            Text("Last successful exchange · ${lastConnected ?: "None"}")
+                            Text("Interrupted authenticated routes this screen · $failureCount")
+                            Text("Wi-Fi Direct and ARQS are not available in this coordinator. Google Nearby is not implemented.")
                             TextButton(onClick = {
                                 lanEnabled = !lanEnabled
                                 transportSettings.edit().putBoolean("enabled", lanEnabled).apply()
@@ -294,7 +346,7 @@ class SecurePreviewActivity : ComponentActivity() {
                                 offered = null
                             }) { Text(if (lanEnabled) "Disable LAN" else "Enable LAN") }
                             OutlinedTextField(host, { host = it }, label = { Text("Fallback host only · port 38493") }, singleLine = true)
-                            TextButton(onClick = { update++ }) { Text("Retry connection") }
+                            TextButton(onClick = { cachedRoute = null; schedule() }) { Text("Retry connection") }
                             TextButton(onClick = {
                                 task {
                                     if (!automatic) withContext(Dispatchers.IO) { it.activeRelationship() }
@@ -336,7 +388,8 @@ class SecurePreviewActivity : ComponentActivity() {
                                         offered = paired.response?.let {
                                             makeCard(it)
                                         }
-                                        update++
+                                        cachedRoute = null
+                                        schedule()
                                         qrInstruction = "On the device that made the invitation, tap Scan pairing QR and scan this response directly from this screen."
                                         status = if (paired.response != null) "Response ready. The other device still needs to approve it."
                                             else "Pairing complete. The devices can now exchange synthetic records."

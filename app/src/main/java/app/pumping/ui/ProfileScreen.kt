@@ -1,5 +1,6 @@
 package app.pumping.ui
 
+import android.content.ComponentName
 import android.content.Intent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,6 +31,27 @@ fun ProfileScreen(
     ) {
         item { Heading("Profile") }
         item { ObservabilityControls(vm) }
+        if (BuildConfig.DEBUG) {
+            item {
+                val launchers = remember(context) {
+                    listOf(
+                        "Pumping Synthetic Sync" to "app.pumping.sync.preview.SecurePreviewActivity",
+                        "Pumping Transport Lab" to "app.pumping.sync.transport.TransportLabActivity",
+                    ).mapNotNull { (label, className) ->
+                        val component = ComponentName(context, className)
+                        val intent = Intent().setComponent(component)
+                        if (intent.resolveActivity(context.packageManager) != null) label to intent else null
+                    }
+                }
+                if (launchers.isNotEmpty()) CardBlock {
+                    Text("Development tools", style = MaterialTheme.typography.titleLarge)
+                    launchers.forEach { (label, intent) ->
+                        TextButton(onClick = { context.startActivity(intent) }) { Text(label) }
+                    }
+                }
+            }
+        }
+
         item {CardBlock {TextButton({open("sync")}){Text("Synchronization · conflict review")}}}
         item {
             CardBlock {

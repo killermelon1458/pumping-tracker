@@ -117,6 +117,7 @@ class SecurePreviewDeviceTest {
                     "send", "direct-send" -> {
                         assertEquals(0, preview.sessionCount())
                         preview.seed()
+                        val committed = android.os.SystemClock.elapsedRealtime()
                         val direct = if (action == "direct-send") AndroidWifiDirect(instrumentation.targetContext) {
                             android.util.Log.i("PumpingDirectFixture", it)
                         } else null
@@ -141,7 +142,13 @@ class SecurePreviewDeviceTest {
                                         preview, peer, PairingCard.decode(input("route")), null, transport,
                                     ) {})
                                 }
+                                val sending = android.os.SystemClock.elapsedRealtime()
                                 preview.send(peer, preview.groups().single(), route)
+                                instrumentation.sendStatus(2, android.os.Bundle().apply {
+                                    putString("stream", "\nSYNTHETIC_LATENCY commit-to-receipt-ms=" +
+                                        (android.os.SystemClock.elapsedRealtime() - committed) +
+                                        " send-to-receipt-ms=" + (android.os.SystemClock.elapsedRealtime() - sending) + "\n")
+                                })
                             }
                         } finally {
                             direct?.disconnect()

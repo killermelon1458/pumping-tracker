@@ -19,6 +19,7 @@ def main():
     transport_options = parser.add_mutually_exclusive_group()
     transport_options.add_argument("--direct", action="store_true")
     transport_options.add_argument("--ipv6", action="store_true")
+    parser.add_argument("--receiver-initiates", action="store_true")
     arguments = parser.parse_args()
     if arguments.sender == arguments.receiver:
         parser.error("Select two distinct dedicated test devices")
@@ -46,6 +47,9 @@ def main():
         result = subprocess.run(command(device, name, *settings), stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, timeout=60, check=True)
         check(result.stdout, name)
+        for line in result.stdout.decode(errors="replace").splitlines():
+            if line.startswith("SYNTHETIC_LATENCY "):
+                print(line, flush=True)
 
     def write_fixture(device, name, value):
         adb(device, "shell", "-T", "run-as", PACKAGE, "sh", "-c",
@@ -97,11 +101,12 @@ def main():
         if not settings:
             raise RuntimeError("Sender is not routing the selected family through Wi-Fi")
 
-    action(arguments.sender, "invite")
-    transfer(arguments.sender, arguments.receiver)
-    action(arguments.receiver, "respond")
-    transfer(arguments.receiver, arguments.sender)
-    action(arguments.sender, "complete")
+    initiator, responder = devices[::-1] if arguments.receiver_initiates else devices
+    action(initiator, "invite")
+    transfer(initiator, responder)
+    action(responder, "respond")
+    transfer(responder, initiator)
+    action(initiator, "complete")
     print("Two-artifact synthetic pairing fixture completed", flush=True)
 
     process = subprocess.Popen(command(arguments.receiver, "direct-host" if arguments.direct else "host", *settings),
