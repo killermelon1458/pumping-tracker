@@ -18,7 +18,7 @@ Owner of this file: the independent transport agent. The primary agent's work-st
 ## Completed (commits)
 - `d99c199`: experiment identity, BLE L2CAP transport, rendezvous, link tuner, Bluetooth Lab, fixtures (raw, E2EE, envelope sizes, P2P probes), Wi-Fi Direct diagnostics, lock-holding harness.
 - `1a30322`: BLE PendingIntent wake and wake-then-sync, harness commands for wake/wakesync/p2p with restored device-state changes, summary script.
-- The next commit adds logic unit tests and these docs.
+- `b0eb569`: logic unit tests and these docs. The next commit adds the Wi-Fi Aware adapter and fixture, and updates the docs.
 
 ## Verification performed
 - Default configuration (no experiment properties), after the `AndroidWifiDirect` change: 558 debug unit tests passed, 0 failed; `lintDebug` 0 errors / 14 warnings (`dev-builds/transport-work/default-verify.log`).
@@ -32,15 +32,20 @@ The temporary changes were Wi-Fi disable (coexistence), `stay_on_while_plugged_i
 - BLE goodput is about 26 KiB/s (30 KiB/s with Wi-Fi off); there is no BLE data path below API 29.
 - S21 wake→serving takes about 6 s against about 1.3 s on the tablet; not diagnosed.
 - The Tab S6 Wi-Fi Direct `ERROR` is unresolved. Testing it unlocked needs the owner.
-- The Bluetooth Lab UI has not yet been screenshot-verified in light and dark themes on a device.
+- The Wi-Fi Aware data path is unmeasured (blocked; see Blockers). Bluetooth Lab light/dark was verified on the emulator; the light status-bar icons have low contrast (inherited from the shared theme).
 - All evidence is USB-powered; there is no battery or reboot qualification.
 
 ## Abandoned approaches
 - Wi-Fi Direct on-demand-enable wait/retry as a fix: disproved (the retry also fails while the state reads enabled). The code is kept for diagnostics only.
 - Screen-on as the Wi-Fi Direct fix: disproved (12/12 tablet failures across screen states).
+- A uid-level location AppOps override as a stand-in for a foreground Aware app: ineffective, so it was removed. A show-when-locked activity: kept for unlocked devices, but it cannot pass a secure keyguard.
+
+## Blockers (owner action)
+- **An unlocked Tab S6 for a supervised session.** It is needed for Wi-Fi Aware (API 32 location is while-in-use, and the secure keyguard blocks a foreground stand-in) and for the last Wi-Fi Direct variable.
+- **Google Nearby:** approve fetching and adding `play-services-nearby` under the proposed isolated source set, or keep it excluded.
 
 ## Next steps
-1. Wi-Fi Aware feasibility: attach, publish/subscribe, NDP, and the existing TCP framing over the Aware network. This is the bounded higher-throughput router-independent candidate.
-2. Bluetooth Lab light/dark screenshot check (emulator, restoring the night mode afterwards).
-3. Google Nearby Connections: dependency, manifest and auto-initialisation audit, plus a consent-gated adapter design. Adding the Play Services dependency is a dependency-policy step; it will be documented before any code lands.
-4. Longer BLE soak and distance or obstruction trials if the owner wants field-like numbers.
+1. Primary-agent review of the contract and the BLE integration requirements (`RouteKind.BLUETOOTH`, coordinator use of `BluetoothRoute`).
+2. After the owner unlocks the tablet: Aware data-path throughput and E2EE delivery (fixture `aware` with `aware-foreground=true`), then the Wi-Fi Direct unlocked retest.
+3. Longer BLE soak, distance and obstruction trials, and battery-powered wake trials with the owner.
+4. Nearby implementation only after approval.

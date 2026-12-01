@@ -132,12 +132,34 @@ In all 9 runs the receiver reported 4 exchanges (probe + 3 groups), the sender `
 
 Total: 15/15 tablet P2P actions failed; the S21 succeeded in every attempt. **Untested variables:** the tablet unlocked (it has a secure keyguard and needs the owner's credential), the tablet with Wi-Fi enabled but not associated (no safe shell command on API 32), and device-name changes (not authorized). Router-independent Wi-Fi Direct communication was therefore **not established** for this device pair. Effort stopped at the bound; BLE provides the router-independent path for this pair.
 
+## Wi-Fi Aware (feasibility — blocked on owner action)
+
+`AndroidWifiAware` (API 29+, experiment source set) works as follows. It attaches, publishes or subscribes on `pumping-sync-x1` and exchanges a hello/ready message. The publisher then requests a PSK-protected responder data path carrying its TCP port, and the subscriber requests the initiator path. The subscriber reads the peer's link-local IPv6 address and port from `WifiAwareNetworkInfo`, and the existing `OpaqueSocketTransport` framing runs over that network. The PSK is a fixed protocol constant, not a secret.
+
+| Measured | Result |
+|---|---|
+| Feature, availability and characteristics | Both phones: available; max service name / specific info / match filter 255; cipher suites mask 1. The emulator has no Aware feature. |
+| S21 attach + publish | Succeeded |
+| Tab S6 (API 32) subscribe or publish | **Rejected:** `SecurityException: … does not have Coarse/Fine Location permission`, with both permissions granted |
+| Diagnosis | On API ≤ 32, Aware requires location access, which a user grants as "while using the app". The location AppOp is `MODE_IGNORED` unless the app is visible. The fixture process had importance 125 (instrumentation), and the owner's **secure keyguard** stays in focus even for a show-when-locked activity. A uid-level AppOps override was attempted, was ineffective (the permission policy resyncs it), was abandoned, and the mode was restored. |
+
+**Product finding (from the platform rule plus this observation):** on API ≤ 32, Wi-Fi Aware is usable only while the app is visible, so background or wake-up use is impractical there. API 33+ uses `NEARBY_WIFI_DEVICES` (`neverForLocation`) and is not affected. **Blocked:** a data-path trial needs the owner to unlock the Tab S6 during a supervised session. The same session would test the last untested Wi-Fi Direct variable.
+
+## Testing UI themes
+The Bluetooth Lab was captured on the API 36 emulator in light and dark mode (`dev-builds/transport-work/screens/`, local). Text and controls follow the Pumping palette and are legible in both. Minor: in light mode the status-bar icons are light-on-light. This looks inherited from the shared theme wrapper that the Transport Lab also uses; not changed here. The emulator's night mode was restored to `no`.
+
+## Google Nearby Connections (not started — decision required)
+Status: **no code and no dependency.** `play-services-nearby` is absent from the offline Gradle cache. Adding it means a network fetch of a closed-source Google dependency, which the repository instructions treat as a dependency-policy decision. Proposed boundary, if approved:
+- a separate opt-in source set (`nearbyTransport`) with `debugImplementation`/flavour-free inclusion, mirroring the ARQS pattern, so the default build keeps zero GMS classes;
+- an adapter object constructed only after device-local consent is read as `true`, with no `Nearby.getConnectionsClient()` call, binding or availability probe before that. On disable: `stopAllEndpoints()`, stop advertising and discovery, and fence late callbacks by session epoch;
+- qualification: a merged-manifest diff (GMS meta-data, providers, receivers, `InitializationProvider` entries), a call-count test proving zero client creation while disabled across cold start and reboot, and a controlled network observation, with the stated limit that closed-source Play Services behaviour and previously queued telemetry cannot be fully verified.
+
 ## Recommendations (current)
 
 1. **BLE L2CAP: recommended for inclusion as the infrastructure-free path on API 29+**, after the integration items below. Reasons: across all BLE trials to this point there were 47/47 discoveries and 118/118 connects. There were 374 successful exchanges, including 155 verified raw probe samples, 81 authenticated `SecurePreview` receipts and 27 wake-then-sync groups. The 9 non-successful exchanges were 8 deliberate fixture cancellations and 1 receiver shut down by the fixture bug described above. It works on both devices in both roles, it needs no bonding, it adds no dependency, and the latency for single operations (about 0.5 s send→receipt) suits incremental sync. Limitations: about 26 KiB/s goodput, no data path on API 26–28, and USB-powered evidence only.
 2. **Link tuning:** use `HIGH` + 2M PHY during active transfer only (about 1.8× throughput). Release the GATT client when the session ends.
 3. **BLE wake-up:** promising, but keep it a research feature behind an explicit setting until battery-powered and reboot behaviour are qualified.
-4. **Wi-Fi Direct:** do not rely on it for this device pair. Next: Wi-Fi Aware feasibility as the higher-throughput router-independent option.
+4. **Wi-Fi Direct:** do not rely on it for this device pair. **Wi-Fi Aware:** promising on API 33+, but foreground-only on API ≤ 32, and its data path is unmeasured until the owner unlocks the tablet for a session.
 5. **RFCOMM:** not implemented. API 31+ apps cannot read their own classic address, and BLE advertisements use random addresses, so RFCOMM rendezvous would need classic discovery (a user-visible discoverability prompt) or a persistent identifier. Revisit only for API 26–28 data paths.
 6. **GATT data transport:** not implemented. It is only justified for API 26–28, if those devices matter.
 

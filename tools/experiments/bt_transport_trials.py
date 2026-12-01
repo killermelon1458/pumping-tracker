@@ -28,7 +28,8 @@ PREVIEW_TEST = "app.pumping.SecurePreviewDeviceTest#twoDeviceFixture"
 ENVELOPE_TEST = "app.pumping.EnvelopeSizeMeasurementTest"
 P2P_TEST = "app.pumping.WifiDirectProbeTest#probe"
 WAKE_TEST = "app.pumping.BleWakeFixtureTest#wake"
-TAGS = ("BT_", "ENVELOPE", "SYNTHETIC_LATENCY", "P2P_RESULT")
+AWARE_TEST = "app.pumping.WifiAwareFixtureTest#fixture"
+TAGS = ("BT_", "ENVELOPE", "SYNTHETIC_LATENCY", "P2P_RESULT", "AWARE_")
 
 
 def now():
@@ -155,7 +156,9 @@ def install(rig, devices):
         sdk = int(rig.adb(device, "shell", "getprop", "ro.build.version.sdk").strip())
         grants = (["android.permission.BLUETOOTH_SCAN", "android.permission.BLUETOOTH_ADVERTISE",
                    "android.permission.BLUETOOTH_CONNECT"] if sdk >= 31 else ["android.permission.ACCESS_FINE_LOCATION"])
-        grants += ["android.permission.NEARBY_WIFI_DEVICES"] if sdk >= 33 else ["android.permission.ACCESS_FINE_LOCATION"]
+        # The platform dialog grants FINE and COARSE together; API 31-32 location checks require COARSE too.
+        grants += (["android.permission.NEARBY_WIFI_DEVICES"] if sdk >= 33 else
+                   ["android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION"])
         for permission in sorted(set(grants)):
             rig.adb(device, "shell", "pm", "grant", PACKAGE, permission)
         version = rig.adb(device, "shell", "dumpsys", "package", PACKAGE).decode()
@@ -317,6 +320,17 @@ def wakesync_trial(rig, sender, receiver, records):
     return ok
 
 
+def aware_trial(rig, server, client, extras):
+    process, lines, reader = rig.background(server, AWARE_TEST, {"aware-mode": "server",
+        **{k: v for k, v in extras.items() if k == "aware-foreground"}}, ready_tag="AWARE_READY")
+    try:
+        ok, _ = rig.instrument(client, AWARE_TEST, {"aware-mode": "client", **extras}, timeout=600)
+    finally:
+        stop_host(rig, server)
+        rig.finish(server, process, lines, reader, timeout=30)
+    return ok
+
+
 def stop_host(rig, device):
     rig.adb(device, "shell", "run-as", PACKAGE, "touch", "files/bt-stop")
 
@@ -386,7 +400,7 @@ def direct_trial(rig, sender, receiver):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["install", "caps", "envelope", "raw", "secure", "direct", "p2p", "wake", "wakesync"])
+    parser.add_argument("command", choices=["install", "caps", "envelope", "raw", "secure", "direct", "p2p", "wake", "wakesync", "aware"])
     parser.add_argument("--wake-scenario", choices=["dead", "forcestop"], default="dead")
     parser.add_argument("--wake-window", type=int, default=45)
     parser.add_argument("--force-idle", action="store_true",
@@ -449,6 +463,8 @@ def main():
             for _ in range(args.repeat):
                 if args.command == "raw":
                     results.append(raw_trial(rig, args.server, args.client, dict(extras)))
+                elif args.command == "aware":
+                    results.append(aware_trial(rig, args.server, args.client, dict(extras)))
                 elif args.command == "wakesync":
                     if args.force_idle:
                         rig.adb(args.client, "shell", "dumpsys", "deviceidle", "force-idle")
