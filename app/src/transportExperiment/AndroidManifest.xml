@@ -6,8 +6,23 @@
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- Re-register an enabled research wake scan after boot (first unlock) or an app upgrade. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <application>
         <receiver android:name="app.pumping.sync.transport.bt.BleWakeReceiver" android:exported="false" />
+        <!-- Unattended battery-qualification workload driver (inexact allow-while-idle alarms; bounded run). -->
+        <receiver android:name="app.pumping.sync.transport.session.BatteryLabReceiver" android:exported="false" />
+        <receiver android:name="app.pumping.sync.transport.bt.BleWakeRestoreReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <!-- Explicit-launch stand-in for "open the app": one bounded sync opportunity. Experiment builds only.
+             Guarded by DUMP so that only the shell (test control) can start it, not other apps. -->
+        <activity android:name="app.pumping.sync.transport.session.OpenSyncActivity"
+            android:label="Pumping Open Sync" android:exported="true" android:excludeFromRecents="true"
+            android:taskAffinity="" android:permission="android.permission.DUMP" />
         <activity android:name="app.pumping.sync.transport.bt.BluetoothLabActivity"
             android:label="Pumping Bluetooth Lab" android:exported="true">
             <intent-filter>

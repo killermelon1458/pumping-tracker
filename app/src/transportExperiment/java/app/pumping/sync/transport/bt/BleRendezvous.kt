@@ -55,12 +55,48 @@ internal object BleRendezvous {
     fun isBeacon(data: ByteArray?): Boolean = data != null && data.size == 7 && data[0] == VERSION &&
         data[1] == 0.toByte() && data[2] == 0.toByte()
 
-    /** Returns null for anything that is not a well-formed version-1 hint. */
-    fun decode(data: ByteArray?): Pair<Int, ByteArray>? {
-        if (data == null || data.size != 7 || data[0] != VERSION) return null
-        val psm = ((data[1].toInt() and 0xFF) shl 8) or (data[2].toInt() and 0xFF)
-        return if (psm == 0) null else psm to data.copyOfRange(3, 7)
+    /** Returns null for anything that is not a well-formed hint with a listener PSM (version 1 or 2). */
+    fun decode(data: ByteArray?): Pair<Int, ByteArray>? = parse(data)?.takeIf { it.psm != 0 }?.let { it.psm to it.token }
+
+    /**
+     * Version 2 sync request: [2][flags][PSM:2][token:4]. Flags say which listeners the initiator has
+     * opened for this request only: [FLAG_L2CAP] (PSM valid) and/or [FLAG_LAN] (the peer uses its stored
+     * pairing route). Flags are untrusted hints; they only select what the woken peer tries first.
+     */
+    fun encodeRequest(flags: Int, psm: Int, token: ByteArray): ByteArray {
+        require(flags in 1..0xFF && psm in 0..0xFFFF && token.size == 4)
+        require((flags and FLAG_L2CAP == 0) == (psm == 0))
+        return byteArrayOf(VERSION_2, flags.toByte(), (psm ushr 8).toByte(), psm.toByte()) + token
     }
+
+    fun parse(data: ByteArray?): Advert? = when {
+        data == null -> null
+        data.size == 7 && data[0] == VERSION -> Advert(1, if (data[1] == 0.toByte() && data[2] == 0.toByte()) 0 else FLAG_L2CAP,
+            ((data[1].toInt() and 0xFF) shl 8) or (data[2].toInt() and 0xFF), data.copyOfRange(3, 7))
+        data.size == 8 && data[0] == VERSION_2 -> {
+            val flags = data[1].toInt() and 0xFF
+            val psm = ((data[2].toInt() and 0xFF) shl 8) or (data[3].toInt() and 0xFF)
+            // Unknown flag bits or an inconsistent PSM make the hint malformed; drop it cheaply.
+            if (flags == 0 || flags and FLAG_MASK.inv() != 0 || (flags and FLAG_L2CAP == 0) != (psm == 0)) null
+            else Advert(2, flags, psm, data.copyOfRange(4, 8))
+        }
+        else -> null
+    }
+
+    data class Advert(val version: Int, val flags: Int, val psm: Int, val token: ByteArray) {
+        val tokenHex: String get() = token.joinToString("") { "%02x".format(it) }
+        val l2cap: Boolean get() = flags and FLAG_L2CAP != 0
+        val lan: Boolean get() = flags and FLAG_LAN != 0
+    }
+
+    const val VERSION_2: Byte = 2
+
+    /** Hardware-offloadable filter for version-2 requests: service data for the protocol UUID starting with 2. */
+    fun requestFilter(): ScanFilter = ScanFilter.Builder()
+        .setServiceData(SERVICE, byteArrayOf(VERSION_2), byteArrayOf(0xFF.toByte())).build()
+    const val FLAG_L2CAP = 1
+    const val FLAG_LAN = 2
+    private const val FLAG_MASK = FLAG_L2CAP or FLAG_LAN
 }
 
 internal data class BleHint(
@@ -81,7 +117,8 @@ internal class BleAdvertiser(context: Context) : Closeable {
 
     /** Suspends until the controller confirms advertising, or throws a classified failure. */
     /** psm = 0 advertises a wake beacon instead of a listener hint. */
-    suspend fun start(psm: Int, token: ByteArray, lowLatency: Boolean = true) {
+    /** [flags] non-null advertises a version-2 sync request instead of a version-1 hint. */
+    suspend fun start(psm: Int, token: ByteArray, lowLatency: Boolean = true, flags: Int? = null) {
         check(callback == null) { "Already advertising" }
         val le = try {
             adapter?.takeIf { it.isEnabled }?.bluetoothLeAdvertiser
@@ -91,14 +128,19 @@ internal class BleAdvertiser(context: Context) : Closeable {
         val settings = AdvertiseSettings.Builder()
             .setAdvertiseMode(if (lowLatency) AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY else AdvertiseSettings.ADVERTISE_MODE_LOW_POWER)
             .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
-            .setConnectable(true)
+            .setConnectable(psm != 0)
             .setTimeout(0) // Lifetime is bounded by the owning session, which always calls close().
             .build()
-        val data = AdvertiseData.Builder().setIncludeDeviceName(false).setIncludeTxPowerLevel(false)
-            .addServiceUuid(BleRendezvous.SERVICE).build()
-        val response = AdvertiseData.Builder().setIncludeDeviceName(false).setIncludeTxPowerLevel(false)
-            .addServiceData(BleRendezvous.SERVICE,
-                if (psm == 0) BleRendezvous.encodeBeacon(token) else BleRendezvous.encode(psm, token)).build()
+        // Version 2 puts the request in the primary packet (flags 3 + service data 26 = 29 of 31 bytes) so a
+        // hardware-filtered FIRST_MATCH delivery carries it even when no scan response was collected.
+        // Version 1 keeps the UUID in the primary packet and the hint in the scan response.
+        val data = AdvertiseData.Builder().setIncludeDeviceName(false).setIncludeTxPowerLevel(false).apply {
+            if (flags != null) addServiceData(BleRendezvous.SERVICE, BleRendezvous.encodeRequest(flags, psm, token))
+            else addServiceUuid(BleRendezvous.SERVICE)
+        }.build()
+        val response = if (flags != null) null else AdvertiseData.Builder().setIncludeDeviceName(false).setIncludeTxPowerLevel(false)
+            .addServiceData(BleRendezvous.SERVICE, if (psm == 0) BleRendezvous.encodeBeacon(token) else BleRendezvous.encode(psm, token))
+            .build()
         val started = withTimeoutOrNull(5_000) {
             suspendCancellableCoroutine<Unit> { result ->
                 val cb = object : AdvertiseCallback() {
@@ -158,13 +200,13 @@ internal fun bleScan(context: Context, lowLatency: Boolean = true): Flow<BleHint
             close(TransportException(reason, BleFailure("scan", errorCode)))
         }
     }
-    val filter = ScanFilter.Builder().setServiceUuid(BleRendezvous.SERVICE).build()
+    val filters = listOf(ScanFilter.Builder().setServiceUuid(BleRendezvous.SERVICE).build(), BleRendezvous.requestFilter())
     val settings = ScanSettings.Builder()
         .setScanMode(if (lowLatency) ScanSettings.SCAN_MODE_LOW_LATENCY else ScanSettings.SCAN_MODE_LOW_POWER)
         .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
         .build()
     try {
-        scanner.startScan(listOf(filter), settings, callback)
+        scanner.startScan(filters, settings, callback)
     } catch (failure: SecurityException) {
         throw TransportException(TransportFailure.PERMISSION, failure)
     }

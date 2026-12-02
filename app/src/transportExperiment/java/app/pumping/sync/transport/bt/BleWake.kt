@@ -2,34 +2,53 @@ package app.pumping.sync.transport.bt
 
 import android.app.PendingIntent
 import android.bluetooth.BluetoothManager
-import android.bluetooth.le.ScanFilter
+import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.PowerManager
+import android.os.Process
 import android.os.SystemClock
+import app.pumping.sync.preview.SecurePreview
+import app.pumping.sync.transport.OpaqueSocketTransport
+import app.pumping.sync.transport.RouteKind
+import app.pumping.sync.transport.session.Interrupt
+import app.pumping.sync.transport.session.SyncSessionClient
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 
 /**
- * Research only: an OS-owned filtered BLE scan that delivers matches to [BleWakeReceiver] through a
+ * Research only: an OS-owned filtered BLE scan delivers matches to [BleWakeReceiver] through a
  * PendingIntent, so a match can start the app process after ordinary process death. A match is an
- * untrusted hint. Without a configured synthetic slot the receiver only records timing. With one, a
- * wake beacon starts a bounded listener; the sender must still authenticate through E2EE.
- * Bounds: one registration, a low-power scan mode by default, and automatic unregistration after
- * [MAX_WAKES] deliveries.
+ * untrusted hint. The receiver passes it through [WakeGate] before any database, key or radio work.
+ *
+ * Configuration is a small JSON file (`wake-config.json`): the isolated synthetic slot, `enabled`, an
+ * optional one-shot test `interrupt`, and an optional transport preference. Disabling clears `enabled`
+ * first, so a delivery already queued in the platform is rejected, and then stops and cancels the scan.
  */
 internal object BleWake {
-    const val MAX_WAKES = 20
+    /** Safety net only; WakeGate is the real bound. */
+    const val MAX_WAKES = 500
     private const val REQUEST = 4711
-
-    fun log(context: Context) = File(context.noBackupFilesDir, "ble-wake.log")
-    /** When present, a wake beacon makes the receiver serve this isolated synthetic preview slot. */
-    fun slotFile(context: Context) = File(context.noBackupFilesDir, "ble-wake-slot")
+    const val ACTION = "app.pumping.sync.transport.bt.BLE_WAKE"
+    const val SESSION_BUDGET_MS = 20_000L
+    /** Legacy beacon-and-serve research path (version-1 beacon). */
     const val SERVE_WINDOW_MS = 25_000L
     const val QUIET_MS = 4_000L
+
+    fun log(context: Context) = File(context.noBackupFilesDir, "ble-wake.log")
+    fun configFile(context: Context) = File(context.noBackupFilesDir, "wake-config.json")
+    private fun gateFile(context: Context) = File(context.noBackupFilesDir, "wake-gate.json")
 
     @Synchronized fun append(context: Context, line: String) {
         val log = log(context)
@@ -37,85 +56,239 @@ internal object BleWake {
         if (count < 4 * MAX_WAKES) log.appendText("${System.currentTimeMillis()} ${SystemClock.elapsedRealtime()} $line\n")
     }
 
-    private fun intent(context: Context): PendingIntent {
-        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-            // The platform must fill in the scan results, so the PendingIntent is mutable. Explicit target.
-            (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
-        return PendingIntent.getBroadcast(context, REQUEST,
-            Intent(context, BleWakeReceiver::class.java).setAction(ACTION), flags)
+    fun config(context: Context): JSONObject? =
+        configFile(context).takeIf { it.exists() }?.let { runCatching { JSONObject(it.readText()) }.getOrNull() }
+
+    @Synchronized fun writeConfig(context: Context, config: JSONObject) {
+        val file = configFile(context)
+        val temp = File(file.parentFile, file.name + ".tmp")
+        temp.writeText(config.toString())
+        check(temp.renameTo(file))
     }
 
-    /** Returns the platform status code: 0 on success. */
-    fun register(context: Context, lowPower: Boolean = true): Int {
+    @Synchronized fun gate(context: Context): WakeGate = WakeGate.decode(gateFile(context).takeIf { it.exists() }?.readText())
+    @Synchronized fun saveGate(context: Context, gate: WakeGate) = gateFile(context).writeText(gate.encode())
+
+    private fun intent(context: Context, create: Boolean): PendingIntent? {
+        val flags = (if (create) PendingIntent.FLAG_UPDATE_CURRENT else PendingIntent.FLAG_NO_CREATE) or
+            // The platform must fill in the scan results, so the PendingIntent is mutable. Explicit target.
+            (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+        return PendingIntent.getBroadcast(context, REQUEST, Intent(context, BleWakeReceiver::class.java).setAction(ACTION), flags)
+    }
+
+    /** Returns the platform status code: 0 on success, -1 without a scanner. Clears the log when [freshLog]. */
+    fun register(context: Context, lowPower: Boolean = true, freshLog: Boolean = true): Int {
         val scanner = context.getSystemService(BluetoothManager::class.java)?.adapter?.bluetoothLeScanner ?: return -1
-        val filter = ScanFilter.Builder().setServiceUuid(BleRendezvous.SERVICE).build()
+        // Version-2 requests only. The legacy version-1 beacon (UUID + scan response) is no longer matched.
+        val filter = BleRendezvous.requestFilter()
         val settings = ScanSettings.Builder()
             .setScanMode(if (lowPower) ScanSettings.SCAN_MODE_LOW_POWER else ScanSettings.SCAN_MODE_BALANCED)
             .setCallbackType(ScanSettings.CALLBACK_TYPE_FIRST_MATCH)
             .build()
-        log(context).delete()
-        return scanner.startScan(listOf(filter), settings, intent(context))
+        if (freshLog) log(context).delete()
+        return scanner.startScan(listOf(filter), settings, intent(context, create = true)!!)
+    }
+
+    /** Enables wake assistance for [slot] and registers the scan. */
+    fun enable(context: Context, slot: String, extra: JSONObject = JSONObject(), lowPower: Boolean = true): Int {
+        writeConfig(context, JSONObject(extra.toString()).put("slot", slot).put("enabled", true))
+        gateFile(context).delete()
+        return register(context, lowPower)
+    }
+
+    /** Disable first (rejects queued deliveries), then stop and cancel the platform registration. */
+    fun disable(context: Context) {
+        config(context)?.let { writeConfig(context, it.put("enabled", false)) }
+        unregister(context)
     }
 
     fun unregister(context: Context) {
-        slotFile(context).delete()
-        runCatching {
-            context.getSystemService(BluetoothManager::class.java)?.adapter?.bluetoothLeScanner?.stopScan(intent(context))
-        }
+        val pending = intent(context, create = false) ?: return
+        runCatching { context.getSystemService(BluetoothManager::class.java)?.adapter?.bluetoothLeScanner?.stopScan(pending) }
+        pending.cancel()
     }
-
-    const val ACTION = "app.pumping.sync.transport.bt.BLE_WAKE"
 }
 
 class BleWakeReceiver : BroadcastReceiver() {
-    companion object { private val serving = java.util.concurrent.atomic.AtomicBoolean() }
+    companion object {
+        private val busy = AtomicBoolean()
+        private const val L2CAP_ATTEMPTS = 3
+    }
 
     override fun onReceive(context: Context, intent: Intent) {
+        val received = SystemClock.elapsedRealtime()
         val results: List<ScanResult> = if (Build.VERSION.SDK_INT >= 33)
-            intent.getParcelableArrayListExtra(android.bluetooth.le.BluetoothLeScanner.EXTRA_LIST_SCAN_RESULT, ScanResult::class.java).orEmpty()
-        else @Suppress("DEPRECATION") intent.getParcelableArrayListExtra<ScanResult>(
-            android.bluetooth.le.BluetoothLeScanner.EXTRA_LIST_SCAN_RESULT).orEmpty()
-        val hints = results.count { BleRendezvous.decode(it.scanRecord?.getServiceData(BleRendezvous.SERVICE)) != null }
-        val beacons = results.count { BleRendezvous.isBeacon(it.scanRecord?.getServiceData(BleRendezvous.SERVICE)) }
+            intent.getParcelableArrayListExtra(BluetoothLeScanner.EXTRA_LIST_SCAN_RESULT, ScanResult::class.java).orEmpty()
+        else @Suppress("DEPRECATION") intent.getParcelableArrayListExtra<ScanResult>(BluetoothLeScanner.EXTRA_LIST_SCAN_RESULT).orEmpty()
+        val adverts = results.mapNotNull { r -> BleRendezvous.parse(r.scanRecord?.getServiceData(BleRendezvous.SERVICE))?.let { r to it } }
+        val request = adverts.firstOrNull { it.second.version == 2 }
+        val beacon = adverts.firstOrNull { it.second.version == 1 && it.second.psm == 0 }
         val log = BleWake.log(context)
         val count = if (log.exists()) log.readLines().count { it.contains(" wake ") } else 0
-        // Wall clock is recorded only to compare with the host's advertising start time.
-        BleWake.append(context, "wake results=${results.size} hints=$hints beacons=$beacons " +
-            "error=${intent.getIntExtra(android.bluetooth.le.BluetoothLeScanner.EXTRA_ERROR_CODE, 0)}")
+        val power = context.getSystemService(PowerManager::class.java)
+        // Wall clock is recorded only to compare with the initiator's advertising start time.
+        BleWake.append(context, "wake results=${results.size} requests=${if (request != null) 1 else 0} " +
+            "beacons=${if (beacon != null) 1 else 0} error=${intent.getIntExtra(BluetoothLeScanner.EXTRA_ERROR_CODE, 0)} " +
+            "interactive=${power.isInteractive} idle=${power.isDeviceIdleMode} " +
+            "sinceProcessStartMs=${received - Process.getStartElapsedRealtime()}")
         if (count + 1 >= BleWake.MAX_WAKES) BleWake.unregister(context)
-        val slot = BleWake.slotFile(context).takeIf { it.exists() }?.readText()?.trim()
-        if (beacons > 0 && slot != null && serving.compareAndSet(false, true)) serve(context.applicationContext, slot, goAsync())
+        val config = BleWake.config(context)
+        val enabled = config?.optBoolean("enabled") == true
+        val slot = config?.optString("slot")?.takeIf { it.isNotBlank() }
+        val chosen = request ?: beacon ?: return
+        val decision = synchronized(BleWake) {
+            val gate = BleWake.gate(context)
+            gate.decide(enabled && slot != null, chosen.second.tokenHex, System.currentTimeMillis(), busy.get())
+                .also { BleWake.saveGate(context, gate) }
+        }
+        BleWake.append(context, "gate decision=$decision cpuMs=${Process.getElapsedCpuTime()} " +
+            "handledMs=${SystemClock.elapsedRealtime() - received} cpuset=${cpuset()}")
+        if (decision != WakeGate.Decision.ACCEPT || !busy.compareAndSet(false, true)) return
+        val pending = goAsync()
+        val app = context.applicationContext
+        if (request != null) connectBack(app, slot!!, config!!, request.first, request.second, received, pending)
+        else serve(app, slot!!, pending, received)
     }
 
     /**
-     * Bounded wake-then-serve: open the isolated synthetic slot, listen on L2CAP and advertise the PSM
-     * until the peer has been quiet for QUIET_MS after its last exchange, or SERVE_WINDOW_MS elapses.
-     * The broadcast's goAsync() keeps the process and a wakelock for this window only.
+     * Version-2 request: connect back to the initiator and run one bidirectional session. LAN is tried first
+     * when the request offers it and a stored pairing route exists; otherwise, or on failure, L2CAP is used.
+     * The broadcast's goAsync() bounds the work; nothing outlives SESSION_BUDGET_MS.
      */
-    private fun serve(context: Context, slot: String, pending: PendingResult) {
-        val started = SystemClock.elapsedRealtime()
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+    private fun connectBack(
+        context: Context, slot: String, config: JSONObject, result: ScanResult, advert: BleRendezvous.Advert,
+        received: Long, pending: PendingResult,
+    ) = CoroutineScope(Dispatchers.IO).launch {
+        var outcome = "SUCCESS"
+        var transport = "none"
+        var detail = ""
+        val failures = mutableListOf<String>()
+        val interrupt = runCatching { Interrupt.valueOf(config.optString("interrupt", "NONE")) }.getOrDefault(Interrupt.NONE)
+        if (interrupt != Interrupt.NONE) BleWake.writeConfig(context, JSONObject(config.toString()).put("interrupt", "NONE"))
+        val prefer = config.optString("prefer", "auto")
+        try {
+            withTimeout(BleWake.SESSION_BUDGET_MS) {
+                val profile = if (config.optBoolean("profileOpen")) profileOpen(context, slot) else ""
+                SecurePreview.open(context, slot, {}).use { preview ->
+                    val peer = preview.activeRelationship()
+                    val opened = SystemClock.elapsedRealtime() - received
+                    if (profile.isNotEmpty()) detail = profile
+                    var summary: app.pumping.sync.transport.session.ClientSummary? = null
+                    val lanFailure: String? = if (advert.lan && prefer != "l2cap") {
+                        val card = preview.peerRoute(peer)
+                        if (card == null || card.port == 0) "NO_ROUTE" else try {
+                            OpaqueSocketTransport(deadlineMillis = 4_000).use { socket ->
+                                var lastFailure: Exception? = null
+                                for (address in card.addresses.take(2)) {
+                                    val route = socket.route(RouteKind.IP, address, card.port)
+                                    try {
+                                        summary = SyncSessionClient.run(preview, peer, RouteKind.IP, interrupt) { route.exchange(it) }
+                                        transport = "lan"
+                                        break
+                                    } catch (failure: Exception) {
+                                        if (failure is kotlinx.coroutines.CancellationException) throw failure
+                                        lastFailure = failure
+                                    }
+                                }
+                                if (summary == null) throw lastFailure ?: IllegalStateException("no address")
+                            }
+                            null
+                        } catch (failure: Exception) {
+                            if (failure is kotlinx.coroutines.TimeoutCancellationException) throw failure
+                            failure.reasonName() + ":" + failure.javaClass.simpleName
+                        }
+                    } else null
+                    var attempts = 0
+                    if (summary == null && advert.l2cap && prefer != "lan") {
+                        // Bounded retries: LE connection establishment occasionally fails. A retried session is
+                        // safe because pushes resend the stored ciphertext and pulls are receipted idempotently.
+                        var last: Exception? = null
+                        while (summary == null && attempts < L2CAP_ATTEMPTS) {
+                            attempts++
+                            try {
+                                BluetoothRoute(context, result.device, BluetoothChannel.L2CAP_LE, advert.psm, connectMillis = 8_000).use { bt ->
+                                    summary = SyncSessionClient.run(preview, peer, RouteKind.WIFI_DIRECT /* placeholder */,
+                                        if (attempts == 1) interrupt else Interrupt.NONE) { bt.exchange(it, replyBudget = 4_096) }
+                                }
+                                transport = if (lanFailure != null) "l2cap-fallback" else "l2cap"
+                            } catch (failure: Exception) {
+                                if (failure is kotlinx.coroutines.CancellationException) throw failure
+                                last = failure
+                                failures += failure.reasonName() + ":" + failure.javaClass.simpleName
+                                delay(300)
+                            }
+                        }
+                        if (summary == null) throw last!!
+                    }
+                    val s = summary ?: throw IllegalStateException("no usable transport (lan=$lanFailure)")
+                    detail = detail + (if (detail.isEmpty()) "" else " ") + "attempts=$attempts" +
+                        (if (failures.isEmpty()) "" else " retried=${failures.joinToString(",")}") + " pushed=${s.pushed} pulled=${s.pulled} openMs=$opened probeMs=${s.probeMs} sessionMs=${s.totalMs}" +
+                        (lanFailure?.let { " lanFailure=$it" } ?: "")
+                }
+            }
+        } catch (failure: Exception) {
+            outcome = failure.reasonName() + ":" + failure.javaClass.simpleName
+            if (failures.isNotEmpty()) detail = "retried=${failures.joinToString(",")}"
+        } finally {
+            val now = SystemClock.elapsedRealtime()
+            synchronized(BleWake) {
+                val gate = BleWake.gate(context)
+                gate.finish(outcome == "SUCCESS", System.currentTimeMillis())
+                BleWake.saveGate(context, gate)
+            }
+            BleWake.append(context, "session result=$outcome transport=$transport $detail receiverMs=${now - received} " +
+                "cpuMs=${Process.getElapsedCpuTime()} sinceProcessStartMs=${now - Process.getStartElapsedRealtime()}")
+            busy.set(false)
+            pending.finish()
+        }
+    }
+
+    private fun cpuset(): String = runCatching { File("/proc/self/cpuset").readText().trim() }.getOrDefault("?")
+        .ifEmpty { "-" }
+
+    /**
+     * Diagnostic only: times the cold-process steps that dominate SecurePreview.open on some devices,
+     * using read-only operations on the same isolated files (Keystore load and a read-only SQLite open).
+     */
+    private fun profileOpen(context: Context, slot: String): String {
+        val t0 = SystemClock.elapsedRealtime()
+        val keystore = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val aliases = keystore.aliases().toList().count { it.contains(slot) }
+        val t1 = SystemClock.elapsedRealtime()
+        val file = File(File(context.noBackupFilesDir, "secure-preview"), "$slot.db")
+        android.database.sqlite.SQLiteDatabase.openDatabase(file.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY)
+            .use { db -> db.rawQuery("SELECT count(*) FROM sqlite_master", null).use { it.moveToFirst() } }
+        val t2 = SystemClock.elapsedRealtime()
+        return "keystoreLoadMs=${t1 - t0} slotAliases=$aliases sqliteOpenMs=${t2 - t1} profileCpuMs=${Process.getElapsedCpuTime()}"
+    }
+
+    /**
+     * Legacy version-1 beacon: open the slot, listen on L2CAP and advertise the PSM until the peer has
+     * been quiet for QUIET_MS after its last exchange, or SERVE_WINDOW_MS elapses.
+     */
+    private fun serve(context: Context, slot: String, pending: PendingResult, received: Long) =
+        CoroutineScope(Dispatchers.IO).launch {
             var exchanges = 0
             var result = "SUCCESS"
             try {
-                kotlinx.coroutines.withTimeout(BleWake.SERVE_WINDOW_MS) {
-                    app.pumping.sync.preview.SecurePreview.open(context, slot).use { preview ->
+                withTimeout(BleWake.SERVE_WINDOW_MS) {
+                    SecurePreview.open(context, slot, {}).use { preview ->
                         BluetoothStreamServer(context, BluetoothChannel.L2CAP_LE, idleMillis = 6_000) { envelope ->
-                            kotlinx.coroutines.runBlocking { preview.receive(envelope) }
+                            runBlocking { preview.receive(envelope) }
                         }.use { server ->
                             BleAdvertiser(context).use { advertiser ->
                                 advertiser.start(server.psm, BleRendezvous.newToken())
-                                BleWake.append(context, "serving afterMs=${SystemClock.elapsedRealtime() - started}")
+                                BleWake.append(context, "serving afterMs=${SystemClock.elapsedRealtime() - received}")
                                 var seen = 0
                                 var quietSince = SystemClock.elapsedRealtime()
                                 while (true) {
-                                    kotlinx.coroutines.delay(250)
+                                    delay(250)
                                     val now = server.exchanges.get()
                                     if (now != seen) { seen = now; quietSince = SystemClock.elapsedRealtime() }
                                     else if (now > 0 && SystemClock.elapsedRealtime() - quietSince > BleWake.QUIET_MS) break
                                 }
                                 exchanges = seen
-                                kotlinx.coroutines.delay(500) // let the final reply flush
+                                delay(500) // let the final reply flush
                             }
                         }
                     }
@@ -123,10 +296,28 @@ class BleWakeReceiver : BroadcastReceiver() {
             } catch (failure: Exception) {
                 result = failure.reasonName()
             } finally {
-                BleWake.append(context, "served result=$result exchanges=$exchanges ms=${SystemClock.elapsedRealtime() - started}")
-                serving.set(false)
+                synchronized(BleWake) {
+                    val gate = BleWake.gate(context)
+                    gate.finish(result == "SUCCESS", System.currentTimeMillis())
+                    BleWake.saveGate(context, gate)
+                }
+                BleWake.append(context, "served result=$result exchanges=$exchanges ms=${SystemClock.elapsedRealtime() - received}")
+                busy.set(false)
                 pending.finish()
             }
         }
+}
+
+/**
+ * Re-registers an enabled wake scan after events that drop platform registrations: boot (after the
+ * first unlock, because the slot lives in credential-protected storage) and an app upgrade.
+ */
+class BleWakeRestoreReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action !in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED)) return
+        val config = BleWake.config(context)
+        val status = if (config?.optBoolean("enabled") == true) runCatching { BleWake.register(context, freshLog = false) }
+            .getOrElse { -2 } else null
+        BleWake.append(context, "restore action=${intent.action?.substringAfterLast('.')} enabled=${status != null} status=$status")
     }
 }

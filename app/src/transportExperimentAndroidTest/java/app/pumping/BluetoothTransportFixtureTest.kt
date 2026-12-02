@@ -81,6 +81,27 @@ class BluetoothTransportFixtureTest {
             }
             }
             "secure-send" -> secureSend()
+            "seed" -> SecurePreview.open(context, arg("bt-slot", "bt"), {}).use { preview ->
+                repeat(arg("bt-records", "1").toInt()) { preview.seed() }
+                if (arg("bt-feeding", "false").toBoolean()) preview.seedFeedingAndStash()
+                emit("BT_SEED", JSONObject().put("counts", preview.counts())
+                    .put("pending", preview.pending(preview.activeRelationship()).size))
+            }
+            "open-sync" -> {
+                val transports = arg("bt-transports", "l2cap")
+                val result = app.pumping.sync.transport.session.OpenSyncInitiator(context, arg("bt-slot", "bt"),
+                    "l2cap" in transports, "lan" in transports, arg("bt-timeout", "30000").toLong()).run()
+                emit("BT_OPEN_SYNC", result)
+            }
+            "session-client" -> sessionClient()
+            "flood" -> flood()
+            "battery-start" -> emit("BT_BATTERY", JSONObject().put("config", app.pumping.sync.transport.session.BatteryLab.start(
+                context, arg("bt-profile", "idle"), args.getString("bt-slot"), arg("bt-interval-min", "30").toLong(),
+                arg("bt-hours", "8").toDouble(), arg("bt-seed-every", "3").toInt())))
+            "battery-stop" -> {
+                app.pumping.sync.transport.session.BatteryLab.stop(context)
+                emit("BT_BATTERY", JSONObject().put("stopped", true))
+            }
             "wake-send" -> wakeSend()
             "secure-verify" -> SecurePreview.open(context, arg("bt-slot", "bt"), {}).use { preview ->
                 emit("BT_SECURE_VERIFY", JSONObject().put("counts", preview.counts())
@@ -204,6 +225,75 @@ class BluetoothTransportFixtureTest {
         emit("BT_WAKE_SYNC", JSONObject().put("phase", "done").put("pending", preview.pending(peer).size)
             .put("beaconToLastReceiptMs", SystemClock.elapsedRealtime() - start))
         check(preview.pending(peer).isEmpty())
+    }
+
+    /**
+     * Foreground responder baseline: an already-running app (no PendingIntent wake) finds the initiator's
+     * request by an ordinary scan (or uses the stored LAN route) and runs the same bidirectional session.
+     */
+    private suspend fun sessionClient() = SecurePreview.open(context, arg("bt-slot", "bt"), {}).use { preview ->
+        val peer = preview.activeRelationship()
+        val start = SystemClock.elapsedRealtime()
+        val out = JSONObject()
+        val transport = arg("bt-transports", "l2cap")
+        val summary = if (transport == "lan") {
+            val host = arg("bt-lan-host", "")
+            app.pumping.sync.transport.OpaqueSocketTransport(deadlineMillis = 4_000).use { socket ->
+                val route = socket.route(RouteKind.IP, host, app.pumping.sync.transport.session.OpenSyncInitiator.LAN_PORT)
+                // Poll the initiator's listener until it opens; each attempt is one TCP connection.
+                withTimeout(arg("bt-wake-ms", "30000").toLong()) {
+                    while (true) {
+                        try {
+                            return@withTimeout app.pumping.sync.transport.session.SyncSessionClient.run(preview, peer,
+                                RouteKind.IP) { route.exchange(it) }
+                        } catch (failure: Exception) {
+                            if (failure is kotlinx.coroutines.CancellationException) throw failure
+                            delay(250)
+                        }
+                    }
+                    @Suppress("UNREACHABLE_CODE") error("unreachable")
+                }
+            }
+        } else {
+            emit("BT_READY", JSONObject().put("scanning", true))
+            val hint = withTimeout(arg("bt-wake-ms", "30000").toLong()) { bleScan(context).first() }
+            out.put("discoveredMs", hint.seenElapsedMs - start)
+            BluetoothRoute(context, hint.device, channel, hint.psm, connectMillis = 8_000, metric = ::metric).use { bt ->
+                app.pumping.sync.transport.session.SyncSessionClient.run(preview, peer, RouteKind.WIFI_DIRECT) {
+                    bt.exchange(it, replyBudget = 4_096)
+                }
+            }
+        }
+        emit("BT_SESSION_CLIENT", out.put("pushed", summary.pushed).put("pulled", summary.pulled)
+            .put("probeMs", summary.probeMs).put("sessionMs", summary.totalMs)
+            .put("clientTotalMs", SystemClock.elapsedRealtime() - start).put("counts", preview.counts())
+            .put("pending", preview.pending(peer).size))
+    }
+
+    /**
+     * Synthetic hostile advertiser: no relationship with the target. It cycles version-2 sync requests
+     * (fresh tokens, or one replayed token) every bt-flood-ms for bt-seconds, behind a listener that
+     * answers with random bytes, so that every woken session fails authentication.
+     */
+    private suspend fun flood() {
+        val replay = arg("bt-flood", "random") == "replay"
+        val period = arg("bt-flood-ms", "2000").toLong()
+        val seconds = arg("bt-seconds", "60").toLong()
+        val random = java.security.SecureRandom()
+        val fixed = BleRendezvous.newToken()
+        var cycles = 0
+        BluetoothStreamServer(context, channel, idleMillis = 5_000, reply = { ByteArray(64).also(random::nextBytes) }).use { server ->
+            val end = SystemClock.elapsedRealtime() + seconds * 1_000
+            while (SystemClock.elapsedRealtime() < end) {
+                BleAdvertiser(context).use { advertiser ->
+                    advertiser.start(server.psm, if (replay) fixed else BleRendezvous.newToken(), true, BleRendezvous.FLAG_L2CAP)
+                    cycles++
+                    delay(period)
+                }
+                delay(200)
+            }
+            emit("BT_FLOOD", JSONObject().put("cycles", cycles).put("replay", replay).put("exchanges", server.exchanges.get()))
+        }
     }
 
     /** Authenticated E2EE delivery of isolated synthetic preview records over BLE L2CAP. */
