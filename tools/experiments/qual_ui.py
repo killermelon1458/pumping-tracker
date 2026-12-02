@@ -367,13 +367,14 @@ def step_results(rig, s21, tab):
     time.sleep(3)
     ui.shot("export-after-save")
     time.sleep(3)
-    exported = ui.sh("sh", "-c", "'find /sdcard -name \"pumping-qualification*.json\" -mmin -5 2>/dev/null | head -1'").strip()
+    name = ui.sh("sh", "-c", "'ls -t /sdcard/Download/ | grep pumping-qualification | head -1'").strip()
+    exported = f"/sdcard/Download/{name}" if name else ""
     valid = leak = False
     if exported:
         text = ui.rig.adb(ui.device, "exec-out", "cat", exported).decode(errors="replace")
         valid = '"format": "pumping-transport-qualification/1"' in text and '"results"' in text
         leak = re.search(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", text) is not None
-        ui.sh("rm", exported)
+        ui.sh("rm", f"'{exported}'")
     rows = ui.results()
     return record(rig, ui.device, "results/export", copied and saved and valid and not leak and len(rows) > 0,
                   summaryCopied=copied, saveTapped=saved, exportValid=valid, addressInExport=leak, adbRows=len(rows))

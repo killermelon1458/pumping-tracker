@@ -102,6 +102,9 @@ internal object QualRunner {
             val id = QualStore.begin(app, test, params)
             val (outcome, detail) = try {
                 body()
+            } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+                // A test's own bounded wait (for example, no peer found in time) is a failure, not a user cancel.
+                "FAIL" to JSONObject().put("failure", "TIMEOUT").put("reason", "Timed out waiting for the other phone")
             } catch (cancel: CancellationException) {
                 "CANCELLED" to JSONObject().put("reason", "Cancelled by the user")
             } catch (failure: Exception) {
@@ -109,7 +112,9 @@ internal object QualRunner {
                     .put("reason", (failure.message ?: "").replace(Regex("([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}"), "<addr>").take(160))
             }
             QualStore.finish(app, id, test, outcome, detail.put("params", params))
-            withContext(Dispatchers.Main) {
+            // NonCancellable: after Cancel this coroutine is already cancelled, and a plain withContext would throw
+            // before clearing the running state, leaving every test button ignored (found by UI validation).
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) {
                 lastOutcome = "$test: $outcome"
                 running = null
                 progress = ""
