@@ -85,6 +85,10 @@ class Ui:
         time.sleep(0.8)
 
     def wait(self, text, timeout=60, exact=False):
+        # Progress and the running-test card are at the top of the screen.
+        if self.find(text, exact=exact, scroll=False):
+            return True
+        self.top()
         deadline = time.time() + timeout
         while time.time() < deadline:
             if self.find(text, exact=exact, scroll=False):
@@ -103,6 +107,8 @@ class Ui:
         return None
 
     def launch(self):
+        # Secure-keyguard phones: let the experiment's qualification screen show over the lock screen (lab flag).
+        self.sh("run-as", PACKAGE, "sh", "-c", "'mkdir -p no_backup/qualification && touch no_backup/qualification/show-when-locked'")
         self.sh("input", "keyevent", "KEYCODE_WAKEUP")
         self.sh("am", "start", "-W", "-n", ACTIVITY)
         if not self.wait("Transport qualification", 20):
@@ -160,86 +166,97 @@ def step_startup(rig, s21, tab):
     return ok
 
 
+def granted(ui):
+    """Primary-user grant state of the three Bluetooth runtime permissions."""
+    text = ui.sh("dumpsys", "package", PACKAGE)
+    user0 = text.split("User 0:", 1)[-1].split("User ", 1)[0] if "User 0:" in text else text
+    return {p.rsplit(".", 1)[1]: bool(re.search(re.escape(p) + r": granted=true", user0)) for p in PERMISSIONS}
+
+
 def step_permissions(rig, s21, tab):
-    """Denied permissions: revoke on the tablet, expect the blocker text and an UNSUPPORTED result instead of a
-    crash, then grant through the app's own button and the system dialog."""
-    ui = tab
+    """Denied permissions: the app must report them and record UNSUPPORTED instead of crashing; requesting
+    them shows the system dialog or, when Android suppresses it, the app's settings fallback. The grant itself
+    is then restored by test control (pm grant), and the blocker must clear."""
+    ui = s21  # the system permission dialog cannot appear over the tablet's secure keyguard
     ui.sh("am", "force-stop", PACKAGE)
     for p in PERMISSIONS:
         ui.sh("pm", "revoke", PACKAGE, p)
+    revoked = not any(granted(ui).values())
     ui.launch()
     blocked = ui.find("Bluetooth permissions are missing", scroll=False) is not None
     row = run_test(ui, "Endurance host", "endurance-host", 20)
     unsupported = bool(row and row["outcome"] == "UNSUPPORTED")
     ui.top()
     ui.tap("Grant permissions")
-    granted_taps = 0
-    for _ in range(4):
-        answer = ui.find("Allow", exact=True, scroll=False) or ui.find("ALLOW", exact=True, scroll=False)
-        if not answer:
-            break
-        ui.sh("input", "tap", str(answer["x"]), str(answer["y"]))
-        granted_taps += 1
+    time.sleep(2)
+    dialog = ui.find("Allow", exact=True, scroll=False) or ui.find("ALLOW", exact=True, scroll=False)
+    if dialog:
+        ui.sh("input", "tap", str(dialog["x"]), str(dialog["y"]))
         time.sleep(1.5)
-    ui.tap("Refresh")
-    cleared = ui.find("Bluetooth permissions are missing", scroll=False) is None
-    # Make sure the permissions are back even if the dialog flow differed (test control only).
+    fallback = ui.find("Open app settings", scroll=False) is not None
+    by_request = all(granted(ui).values())  # Android may re-grant previously approved permissions without a dialog
+    ui.shot("permissions-after-request")
     for p in PERMISSIONS:
         ui.sh("pm", "grant", PACKAGE, p)
-    return record(rig, ui.device, "permissions", blocked and unsupported and cleared, blockerShown=blocked,
-                  unsupportedRecorded=unsupported, dialogTaps=granted_taps, blockerClearedAfterGrant=cleared)
+    ui.top()
+    ui.tap("Refresh")
+    ui.top()
+    restored = all(granted(ui).values())
+    cleared = restored and ui.find("Bluetooth permissions are missing", scroll=False) is None
+    ok = revoked and blocked and unsupported and (bool(dialog) or fallback or by_request) and cleared
+    return record(rig, ui.device, "permissions", ok, revoked=revoked, blockerShown=blocked, unsupportedRecorded=unsupported,
+                  systemDialogShown=bool(dialog), grantedByRequest=by_request, settingsFallbackShown=fallback, blockerClearedAfterGrant=cleared)
 
 
 def step_reset(rig, s21, tab):
     for ui in (s21, tab):
         ui.top()
-        ui.tap("Reset synthetic data")
+        ui.tap("Re-pair (replace trusted phone)" if ui.find("Re-pair (replace trusted phone)") else "Reset synthetic data")
+        ui.top()
         ui.tap("Refresh")
     ok = all(ui.find("Pairing: not paired", scroll=False) for ui in (s21, tab))
     return record(rig, S21, "reset", ok)
 
 
-def answer_dialog(ui, timeout=60):
-    """Reads the fingerprint in the confirmation dialog and returns it (without answering)."""
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        for label in ui.texts():
-            if "fingerprint is" in label:
-                m = re.search(r"\n\n(.+)\n\n", label)
-                return m.group(1).strip() if m else label
-        time.sleep(1.5)
-    return None
+def own_and_peer(ui):
+    ui.top()
+    labels = " | ".join(ui.texts())
+    own = re.search(r"Fingerprint: ([0-9a-f ]+)", labels)
+    peer = re.search(r"Trusted phone: ([0-9a-f ]+)", labels)
+    return (own.group(1).strip() if own else None), (peer.group(1).strip() if peer else None)
 
 
 def step_pairing(rig, s21, tab):
+    """Trust-on-first-use pairing (owner-approved for the experiment APK): both phones enter pairing explicitly;
+    no fingerprint dialog. Each phone's trusted peer must equal the other phone's own fingerprint. A second
+    pairing attempt on a paired phone must be rejected as an identity change."""
     for ui in (s21, tab):
         ui.top()
     before_host, before_join = s21.count("pairing-host"), tab.count("pairing-join")
     s21.tap("Host pairing")
-    if not s21.wait("This phone's fingerprint", 20):
+    if not s21.wait("Waiting for the other phone", 20):
         return record(rig, S21, "pairing", False, reason="host did not start")
-    host_own = re.search(r"fingerprint: ([0-9a-f ]+)", " ".join(s21.texts()))
     tab.tap("Join pairing")
-    seen_by_joiner = answer_dialog(tab, 60)
-    match_joiner = bool(host_own and seen_by_joiner == host_own.group(1).strip())
-    tab.shot("pairing-dialog")
-    tab.tap("They match")
-    tab_own = None
-    if tab.wait("Paired. Confirm", 30):
-        m = re.search(r"fingerprint on the other phone: ([0-9a-f ]+)", " ".join(tab.texts()))
-        tab_own = m.group(1).strip() if m else None
-    seen_by_host = answer_dialog(s21, 60)
-    match_host = bool(tab_own and seen_by_host == tab_own)
-    s21.tap("They match")
-    host_row = s21.wait_result("pairing-host", before_host, 60)
-    join_row = tab.wait_result("pairing-join", before_join, 60)
+    dialog = s21.find("Compare fingerprints", scroll=False) or tab.find("Compare fingerprints", scroll=False)
+    host_row = s21.wait_result("pairing-host", before_host, 90)
+    join_row = tab.wait_result("pairing-join", before_join, 90)
     for ui in (s21, tab):
         ui.top()
         ui.tap("Refresh")
     paired = all(ui.wait("Pairing: paired", 15) for ui in (s21, tab))
-    ok = match_joiner and match_host and paired and host_row and host_row["outcome"] == "PASS" and join_row["outcome"] == "PASS"
-    return record(rig, S21, "pairing", bool(ok), joinerSawHostFingerprint=match_joiner, hostSawJoinerFingerprint=match_host,
-                  bothPaired=paired, host=host_row and host_row["outcome"], join=join_row and join_row["outcome"])
+    s21_own, s21_peer = own_and_peer(s21)
+    tab_own, tab_peer = own_and_peer(tab)
+    cross = bool(s21_own and tab_own and s21_peer == tab_own and tab_peer == s21_own)
+    tab.shot("paired")
+    # Unexpected identity change: a paired phone refuses to pair again unless the user re-pairs.
+    before_again = s21.count("pairing-host")
+    s21.tap("Host pairing")
+    again = s21.wait_result("pairing-host", before_again, 30)
+    refused = bool(again and again["outcome"] == "FAIL" and again["detail"].get("rejected") == "IDENTITY_CHANGE")
+    ok = paired and cross and refused and not dialog and host_row and host_row["outcome"] == "PASS" and join_row["outcome"] == "PASS"
+    return record(rig, S21, "pairing (trust on first use)", bool(ok), noDialog=not dialog, bothPaired=paired,
+                  trustedPeersMatchFingerprints=cross, secondPairingRefused=refused,
+                  host=host_row and host_row["outcome"], join=join_row and join_row["outcome"])
 
 
 def endurance(rig, host, client, label):
@@ -391,6 +408,8 @@ def main():
     bt.reserve(f"| {bt.now()} | transport | {S21}, {TAB} | LOCK ACQUIRED run {rig.run_id}: qualification app UI validation {','.join(steps)} | xport package only |")
     passed = {}
     try:
+        for ui in (s21, tab):
+            ui.launch()
         for name in steps:
             try:
                 passed[name] = bool(STEPS[name](rig, s21, tab))

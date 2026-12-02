@@ -58,9 +58,24 @@ import org.json.JSONObject
 class QualificationActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Lab-only: when USB test control has created this marker (run-as), show over the keyguard so the real
+        // screen can be driven on a phone with a secure lock. Off by default; synthetic data only.
+        applyLabLockScreenFlag()
         // Only a new process can have lost a test; a recreated activity in a live process still owns its test.
         if (QualRunner.job?.isActive != true) QualRunner.recovered = QualStore.recoverInterrupted(applicationContext) ?: QualRunner.recovered
         setContent { PumpingTheme(isSystemInDarkTheme()) { Surface(Modifier.fillMaxSize()) { Qualification(this) } } }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyLabLockScreenFlag()
+    }
+
+    private fun applyLabLockScreenFlag() {
+        if (android.os.Build.VERSION.SDK_INT < 27) return
+        val on = java.io.File(noBackupFilesDir, "qualification/show-when-locked").exists()
+        setShowWhenLocked(on)
+        setTurnScreenOn(on)
     }
 }
 
@@ -139,7 +154,8 @@ private fun Qualification(activity: ComponentActivity) {
         caps = PowerStatus.capabilities(context)
         wakeOn = WakeSuite.enabled(context)
     }
-    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { QualRunner.revision++ }
+    var askedOnce by remember { mutableStateOf(false) }
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { askedOnce = true; QualRunner.revision++ }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) runCatching {
             context.contentResolver.openOutputStream(uri)?.use { it.write(QualStore.export(context, snapshot(power, caps, status)).encodeToByteArray()) }
@@ -168,9 +184,20 @@ private fun Qualification(activity: ComponentActivity) {
         QualRunner.recovered?.let { Text("A previous \"$it\" test was interrupted when the app stopped; it is recorded as INTERRUPTED.",
             color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("qual-recovered")) }
 
+        QualRunner.running?.let { test ->
+            Card(Modifier.fillMaxWidth().testTag("qual-running")) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Running: $test", style = MaterialTheme.typography.titleMedium)
+                    Text(QualRunner.progress, Modifier.testTag("qual-progress"))
+                    Button({ QualRunner.cancel() }) { Text("Cancel test") }
+                }
+            }
+        }
+
         Section("This phone") {
             Text("Pairing: " + if (status.optBoolean("paired")) "paired" else "not paired", Modifier.testTag("qual-paired"))
             status.optString("fingerprint").takeIf { it.isNotEmpty() }?.let { Text("Fingerprint: $it") }
+            status.optString("trustedPeer").takeIf { it.isNotEmpty() && it != "null" }?.let { Text("Trusted phone: $it", Modifier.testTag("qual-peer")) }
             status.optString("counts").takeIf { it.isNotEmpty() }?.let { Text("Synthetic records: $it · waiting to send: ${status.optInt("pendingOut")}") }
             Text("Bluetooth: ${caps.optString("report")}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("qual-caps"))
             QualRunner.blocker(context)?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("qual-blocker")) }
@@ -181,18 +208,27 @@ private fun Qualification(activity: ComponentActivity) {
                 OutlinedButton({ permissions.launch(BluetoothCapabilities.requiredPermissions().toTypedArray()) }) { Text("Grant permissions") }
                 OutlinedButton({ QualRunner.revision++ }) { Text("Refresh") }
             }
+            // Android stops showing the request once the user has declined; settings is then the only way back.
+            if (askedOnce && BluetoothCapabilities.probe(context).missingPermissions.isNotEmpty()) {
+                Text("Android did not grant the permissions. Allow \"Nearby devices\" in the app's settings.",
+                    style = MaterialTheme.typography.bodySmall)
+                TextButton({ activity.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.fromParts("package", context.packageName, null))) }) { Text("Open app settings") }
+            }
         }
 
         Section("1 · Pair two phones") {
-            Text("Start \"Host pairing\" on one phone and \"Join pairing\" on the other, then compare the fingerprints.")
+            Text("Start \"Host pairing\" on one phone, then \"Join pairing\" on the other within 3 minutes. The phones trust each other " +
+                "from then on (trust on first use); fingerprints are shown for optional checking.")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button({ if (!unsupported("pairing-host")) QualRunner.start(context, "pairing-host") {
-                    val r = PairingSuite.host(context, { QualRunner.progress = it }, QualRunner::confirm)
+                    val r = PairingSuite.host(context, { QualRunner.progress = it })
                     (if (r.optBoolean("paired")) "PASS" else "FAIL") to r } }, enabled = !busy) { Text("Host pairing") }
                 Button({ if (!unsupported("pairing-join")) QualRunner.start(context, "pairing-join") {
-                    val r = PairingSuite.join(context, { QualRunner.progress = it }, QualRunner::confirm)
+                    val r = PairingSuite.join(context, { QualRunner.progress = it })
                     (if (r.optBoolean("paired")) "PASS" else "FAIL") to r } }, enabled = !busy) { Text("Join pairing") }
-                TextButton({ QualSlot.reset(context); QualRunner.revision++ }, enabled = !busy) { Text("Reset synthetic data") }
+                TextButton({ QualSlot.reset(context); QualRunner.revision++ }, enabled = !busy) {
+                    Text(if (status.optBoolean("paired")) "Re-pair (replace trusted phone)" else "Reset synthetic data") }
             }
         }
 
@@ -205,7 +241,13 @@ private fun Qualification(activity: ComponentActivity) {
                         if (e.optInt("cycle") == 0) fdStart = e.optInt("fds")
                         if (e.optInt("cycle") > 0) { served++; fdEnd = e.optInt("fds"); QualRunner.progress = "Served $served connections" }
                     }
-                    "PASS" to JSONObject().put("served", served).put("fdDelta", if (fdStart >= 0 && fdEnd >= 0) fdEnd - fdStart else JSONObject.NULL)
+                    val detail = JSONObject().put("cycles", 20).put("served", served)
+                        .put("fdDelta", if (fdStart >= 0 && fdEnd >= 0) fdEnd - fdStart else JSONObject.NULL)
+                    when (served) {
+                        20 -> "PASS" to detail
+                        0 -> "FAIL" to detail.put("reason", "No client connected within 10 minutes")
+                        else -> "FAIL" to detail.put("reason", "Only $served of 20 connections were served")
+                    }
                 } }, enabled = !busy) { Text("Endurance host") }
                 Button({ if (!unsupported("endurance-client")) QualRunner.start(context, "endurance-client", JSONObject().put("cycles", 20)) {
                     val connects = mutableListOf<Long>(); var fdStart = -1; var fdEnd = -1
@@ -262,16 +304,6 @@ private fun Qualification(activity: ComponentActivity) {
                     "PASS" to BatteryLab.start(context, "idle", null, 60, 12.0, 0) } }, enabled = !busy) { Text("Start sampler (hourly, 12 h)") }
                 OutlinedButton({ QualRunner.start(context, "battery-stop") { BatteryLab.stop(context); "PASS" to JSONObject() } },
                     enabled = !busy) { Text("Stop sampler") }
-            }
-        }
-
-        QualRunner.running?.let { test ->
-            Card(Modifier.fillMaxWidth().testTag("qual-running")) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Running: $test", style = MaterialTheme.typography.titleMedium)
-                    Text(QualRunner.progress, Modifier.testTag("qual-progress"))
-                    Button({ QualRunner.cancel() }) { Text("Cancel test") }
-                }
             }
         }
 

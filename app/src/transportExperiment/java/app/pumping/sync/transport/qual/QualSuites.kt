@@ -31,6 +31,7 @@ internal object QualSlot {
         ?.takeIf { it.matches(Regex("q[0-9a-f]{8}")) } ?: reset(context)
 
     fun reset(context: Context): String {
+        peerFile(context).delete()
         file(context).takeIf { it.exists() }?.readText()?.trim()?.let { old ->
             BleWake.disable(context)
             File(File(context.noBackupFilesDir, "secure-preview"), "$old.db").delete()
@@ -45,6 +46,7 @@ internal object QualSlot {
         SecurePreview.open(context, current(context), {}).use { preview ->
             val peer = preview.activeRelationshipOrNull()
             JSONObject().put("paired", peer != null).put("counts", preview.counts())
+                .put("trustedPeer", trustedPeer(context) ?: JSONObject.NULL)
                 .put("pendingOut", peer?.let { preview.pending(it).size } ?: 0)
                 .put("fingerprint", short(preview.fingerprint()))
         }
@@ -53,18 +55,31 @@ internal object QualSlot {
     suspend fun seed(context: Context): String = SecurePreview.open(context, current(context), {}).use { it.seed(); it.counts() }
 
     fun short(hex: String): String = hex.take(16).chunked(4).joinToString(" ")
+
+    /** Trusted peer identity recorded at pairing (trust on first use); cleared only by reset or re-pair. */
+    private fun peerFile(context: Context) = File(File(context.noBackupFilesDir, "qualification").apply { mkdirs() }, "trusted-peer.txt")
+    fun trustedPeer(context: Context): String? = peerFile(context).takeIf { it.exists() }?.readText()?.trim()?.takeIf { it.isNotEmpty() }
+    fun trust(context: Context, fingerprint: String) = peerFile(context).writeText(fingerprint)
 }
 
 /**
- * Synthetic pairing over Bluetooth LE for the isolated slot (research only). The two public pairing artifacts
- * cross the radio; the user compares a fingerprint on both screens. Each screen shows the identity taken from
- * the artifact it received (never a value the peer merely claims), so a match means the artifacts are the
- * ones the other phone created. This replaces the physical QR scan of the preview flow for test data only.
+ * Trust-on-first-use pairing for the isolated experiment APK and synthetic slot only (owner-approved,
+ * 2026-12-02). Both phones explicitly enter a bounded pairing window (host 3 min, joiner 30 s scan); the two
+ * public pairing artifacts cross Bluetooth LE and are accepted without a mandatory fingerprint comparison.
+ * [confirm] stays as an optional hook (null = accept). The fingerprints shown and recorded come from the
+ * artifacts received, never from a value the peer merely claims, so they remain meaningful for optional
+ * inspection. A slot that already has a trusted peer refuses a new pairing (unexpected identity change)
+ * unless the user explicitly re-pairs, which starts a fresh slot. After pairing, the unchanged E2EE library
+ * authenticates every message, with its replay protection and receipts. The production QR flow is untouched.
  */
 internal object PairingSuite {
-    /** Host: advertises, sends its invitation, then waits for the joiner's response and the user's confirmation. */
-    suspend fun host(context: Context, status: (String) -> Unit, confirm: suspend (String) -> Boolean): JSONObject {
+    private fun alreadyPaired(peer: String) = JSONObject().put("paired", false).put("rejected", "IDENTITY_CHANGE")
+        .put("reason", "Already paired with $peer. Use Re-pair to replace the trusted phone.")
+
+    /** Host: advertises, sends its invitation, then waits (bounded) for the joiner's response. */
+    suspend fun host(context: Context, status: (String) -> Unit, confirm: (suspend (String) -> Boolean)? = null): JSONObject {
         val slot = QualSlot.current(context)
+        QualSlot.trustedPeer(context)?.let { return alreadyPaired(it) }
         return SecurePreview.open(context, slot, {}).use { preview ->
             val invitation = preview.invitation()
             val own = QualSlot.short(preview.fingerprint())
@@ -83,31 +98,35 @@ internal object PairingSuite {
                     val text = withTimeout(180_000) { response.await() }
                     val artifact = preview.inspect(text)
                     val peer = QualSlot.short(artifact.peerIdentityId.toHex())
-                    if (!confirm(peer)) return@use JSONObject().put("paired", false).put("reason", "Fingerprint not confirmed")
+                    if (confirm != null && !confirm(peer)) return@use JSONObject().put("paired", false).put("reason", "Fingerprint not confirmed")
                     preview.approvePhysicallyScanned(artifact)
-                    JSONObject().put("paired", true).put("role", "host")
+                    QualSlot.trust(context, peer)
+                    JSONObject().put("paired", true).put("role", "host").put("peerFingerprint", peer).put("ownFingerprint", own)
                 }
             }
         }
     }
 
-    /** Joiner: finds the host, shows the host's fingerprint for confirmation, then answers the invitation. */
-    suspend fun join(context: Context, status: (String) -> Unit, confirm: suspend (String) -> Boolean): JSONObject {
+    /** Joiner: finds the host, then answers the invitation. */
+    suspend fun join(context: Context, status: (String) -> Unit, confirm: (suspend (String) -> Boolean)? = null): JSONObject {
         val slot = QualSlot.current(context)
-        status("Looking for a phone that is hosting pairing…")
+        QualSlot.trustedPeer(context)?.let { return alreadyPaired(it) }
+        status("Looking for a phone that is hosting pairing (30 s)…")
         val hint = withTimeout(30_000) { LabPurpose.scan(context, LabPurpose.PAIRING).first() }
         return SecurePreview.open(context, slot, {}).use { preview ->
             BluetoothRoute(context, hint.device, BluetoothChannel.L2CAP_LE, hint.psm).use { route ->
                 val hello = JSONObject(route.exchange("""{"op":"hello"}""".encodeToByteArray(), replyBudget = 8_192).decodeToString())
                 val artifact = preview.inspect(hello.getString("invitation"))
                 val peer = QualSlot.short(artifact.peerIdentityId.toHex())
-                if (!confirm(peer)) return@use JSONObject().put("paired", false).put("reason", "Fingerprint not confirmed")
+                if (confirm != null && !confirm(peer)) return@use JSONObject().put("paired", false).put("reason", "Fingerprint not confirmed")
                 val result = preview.approvePhysicallyScanned(artifact)
                 val reply = route.exchange(JSONObject().put("op", "response").put("response", result.response).toString()
                     .encodeToByteArray(), replyBudget = 1_024)
                 check(JSONObject(reply.decodeToString()).optBoolean("ok")) { "Host did not accept the response" }
-                status("Paired. Confirm the same fingerprint on the other phone: ${QualSlot.short(preview.fingerprint())}")
-                JSONObject().put("paired", true).put("role", "joiner")
+                QualSlot.trust(context, peer)
+                status("Paired with $peer")
+                JSONObject().put("paired", true).put("role", "joiner").put("peerFingerprint", peer)
+                    .put("ownFingerprint", QualSlot.short(preview.fingerprint()))
             }
         }
     }
@@ -157,6 +176,7 @@ internal object PowerStatus {
     }
 
     private fun bucketName(bucket: Int) = when (bucket) {
+        5 -> "exempted"
         UsageStatsManager.STANDBY_BUCKET_ACTIVE -> "active"
         UsageStatsManager.STANDBY_BUCKET_WORKING_SET -> "working_set"
         UsageStatsManager.STANDBY_BUCKET_FREQUENT -> "frequent"
