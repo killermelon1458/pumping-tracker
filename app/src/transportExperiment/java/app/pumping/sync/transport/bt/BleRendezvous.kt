@@ -130,6 +130,8 @@ internal data class BleHint(
     val token: ByteArray,
     val rssi: Int,
     val seenElapsedMs: Long,
+    /** 1 = listener hint, 2 = sync request. */
+    val version: Int = 1,
 ) {
     val tokenHex: String get() = token.joinToString("") { "%02x".format(it) }
 }
@@ -219,8 +221,8 @@ internal fun bleScan(context: Context, lowLatency: Boolean = true): Flow<BleHint
     } ?: throw TransportException(TransportFailure.UNAVAILABLE)
     val callback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
-            val hint = BleRendezvous.decode(result.scanRecord?.getServiceData(BleRendezvous.SERVICE)) ?: return
-            trySend(BleHint(result.device, hint.first, hint.second, result.rssi, SystemClock.elapsedRealtime()))
+            val advert = BleRendezvous.parse(result.scanRecord?.getServiceData(BleRendezvous.SERVICE))?.takeIf { it.psm != 0 } ?: return
+            trySend(BleHint(result.device, advert.psm, advert.token, result.rssi, SystemClock.elapsedRealtime(), advert.version))
         }
         override fun onScanFailed(errorCode: Int) {
             val reason = if (errorCode == SCAN_FAILED_ALREADY_STARTED) TransportFailure.BUSY else TransportFailure.UNAVAILABLE

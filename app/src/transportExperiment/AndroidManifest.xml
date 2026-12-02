@@ -26,6 +26,14 @@
         <activity android:name="app.pumping.sync.transport.session.OpenSyncActivity"
             android:label="Pumping Open Sync" android:exported="true" android:excludeFromRecents="true"
             android:taskAffinity="" android:permission="android.permission.DUMP" />
+        <!-- Self-contained physical qualification (cycle 3): usable without ADB, root or a server. -->
+        <activity android:name="app.pumping.sync.transport.qual.QualificationActivity"
+            android:label="Pumping Qualification" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
         <activity android:name="app.pumping.sync.transport.bt.BluetoothLabActivity"
             android:label="Pumping Bluetooth Lab" android:exported="true">
             <intent-filter>

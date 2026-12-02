@@ -336,134 +336,19 @@ class BluetoothTransportFixtureTest {
         }
     }
 
-    // ---- Endurance (cycle 3): minimal sequential L2CAP sockets with resource accounting. ----
+    // ---- Endurance (cycle 3): shared with the on-device qualification app (qual/EnduranceSuite). ----
 
-    /** Open descriptors of this process, and how many of them are sockets. */
-    private fun fdCounts(): Pair<Int, Int> {
-        val entries = java.io.File("/proc/self/fd").listFiles() ?: return -1 to -1
-        val sockets = entries.count { runCatching { java.nio.file.Files.readSymbolicLink(it.toPath()).toString().startsWith("socket:") }.getOrDefault(false) }
-        return entries.size to sockets
-    }
-
-    private fun endureEmit(side: String, cycle: Int, result: String, ms: Long, extra: JSONObject = JSONObject()) {
-        val (fds, sockets) = fdCounts()
-        emit("BT_ENDURE", extra.put("side", side).put("cycle", cycle).put("result", result).put("ms", ms)
-            .put("fds", fds).put("socketFds", sockets))
-    }
-
-    /**
-     * Accepts sequential L2CAP connections on a bare BluetoothServerSocket. Per connection: read 64 bytes,
-     * reply 64 bytes, then either read to end of stream before closing (bt-close=eof, our transport's
-     * behaviour) or close immediately after the reply (bt-close=early).
-     */
     private suspend fun endureHost() {
-        val adapter = app.pumping.sync.transport.bt.BluetoothStream.adapter(context)
-        val count = arg("bt-cycles", "10").toInt()
-        val closePolicy = arg("bt-close", "eof")
         val stop = java.io.File(context.filesDir, "bt-stop").apply { delete() }
-        val server = app.pumping.sync.transport.bt.BluetoothStream.listen(adapter, BluetoothChannel.L2CAP_LE)
-        endureEmit("host", 0, "LISTENING", 0)
-        val done = java.util.concurrent.atomic.AtomicBoolean()
-        val acceptor = kotlin.concurrent.thread(name = "endure-accept", isDaemon = true) {
-            var cycle = 0
-            try {
-                while (!done.get() && cycle < count) {
-                    val socket = server.accept()
-                    cycle++
-                    val start = SystemClock.elapsedRealtime()
-                    val result = runCatching {
-                        val input = java.io.DataInputStream(socket.inputStream)
-                        val request = ByteArray(64).also { input.readFully(it) }
-                        socket.outputStream.write(request)
-                        socket.outputStream.flush()
-                        if (closePolicy == "eof") { while (input.read() >= 0) Unit } else Thread.sleep(300)
-                    }.exceptionOrNull()?.javaClass?.simpleName ?: "SUCCESS"
-                    runCatching { socket.close() }
-                    Thread.sleep(200)
-                    endureEmit("host", cycle, result, SystemClock.elapsedRealtime() - start, JSONObject().put("close", closePolicy))
-                }
-            } catch (_: java.io.IOException) {
-            }
-        }
-        BleAdvertiser(context).use { advertiser ->
-            advertiser.start(server.psm, BleRendezvous.newToken(), lowLatency = true)
-            emit("BT_READY", JSONObject().put("channel", "L2CAP_LE"))
-            val deadline = SystemClock.elapsedRealtime() + arg("bt-seconds", "300").toLong() * 1_000
-            while (SystemClock.elapsedRealtime() < deadline && acceptor.isAlive && !stop.exists()) delay(200)
-        }
-        done.set(true)
-        runCatching { server.close() }
-        acceptor.join(2_000)
-        delay(500)
-        endureEmit("host", -1, "CLOSED", 0)
+        app.pumping.sync.transport.qual.EnduranceSuite.host(context, arg("bt-cycles", "10").toInt(), arg("bt-close", "eof"),
+            arg("bt-seconds", "300").toLong(), stop = { stop.exists() },
+            ready = { emit("BT_READY", JSONObject().put("channel", "L2CAP_LE")) }) { emit("BT_ENDURE", it) }
     }
 
-    /**
-     * Sequential cycles against the discovered host: connect, exchange 64 bytes, hold, close, pause.
-     * bt-fail=true dials a PSM nobody listens on instead (failed-connection accounting). Stops after three
-     * consecutive unexpected failures so a degraded stack is not stressed further.
-     */
     private suspend fun endureClient() {
-        val hint = discover()
-        val count = arg("bt-cycles", "10").toInt()
-        val fail = arg("bt-fail", "false") == "true"
-        val psm = if (fail) arg("bt-fail-psm", "253").toInt() else hint.psm
-        val gap = arg("bt-gap-ms", "1500").toLong()
-        var consecutive = 0
-        endureEmit("client", 0, "START", 0, JSONObject().put("fail", fail))
-        for (cycle in 1..count) {
-            val start = SystemClock.elapsedRealtime()
-            val socket = app.pumping.sync.transport.bt.BluetoothStream.socket(hint.device, BluetoothChannel.L2CAP_LE, psm)
-            val connected = java.util.concurrent.CompletableFuture<Throwable?>()
-            kotlin.concurrent.thread(name = "endure-dial", isDaemon = true) {
-                connected.complete(runCatching { socket.connect() }.exceptionOrNull())
-            }
-            val failure = runCatching { connected.get(10_000, java.util.concurrent.TimeUnit.MILLISECONDS) }
-                .getOrElse { java.util.concurrent.TimeoutException() }
-            val connectMs = SystemClock.elapsedRealtime() - start
-            val result = if (failure != null) {
-                runCatching { socket.close() }
-                failure.javaClass.simpleName
-            } else runCatching {
-                val payload = ByteArray(64).also(java.util.Random()::nextBytes)
-                socket.outputStream.write(payload)
-                socket.outputStream.flush()
-                val echo = ByteArray(64).also { java.io.DataInputStream(socket.inputStream).readFully(it) }
-                check(echo.contentEquals(payload))
-                Thread.sleep(arg("bt-hold-ms", "200").toLong())
-            }.exceptionOrNull()?.javaClass?.simpleName ?: "SUCCESS"
-            runCatching { socket.close() }
-            val release = if (arg("bt-release", "none") == "gatt") releaseLink(hint.device) else "-"
-            endureEmit("client", cycle, result, SystemClock.elapsedRealtime() - start, JSONObject().put("connectMs", connectMs).put("release", release))
-            consecutive = if (result == "SUCCESS" || fail) 0 else consecutive + 1
-            if (consecutive >= 3) { endureEmit("client", cycle, "STOPPED_3_CONSECUTIVE", 0); break }
-            delay(gap)
-        }
-        delay(500)
-        endureEmit("client", -1, "DONE", 0)
-    }
-
-    /**
-     * Candidate mitigation for LE links that outlive their L2CAP channels: attach a GATT client to the same
-     * peer and disconnect it. When no other client uses the link, the stack then drops it instead of keeping
-     * it indefinitely. Public API only; scoped to this session's peer.
-     */
-    @android.annotation.SuppressLint("MissingPermission")
-    private fun releaseLink(device: android.bluetooth.BluetoothDevice): String {
-        val connected = java.util.concurrent.CountDownLatch(1)
-        val disconnected = java.util.concurrent.CountDownLatch(1)
-        val callback = object : android.bluetooth.BluetoothGattCallback() {
-            override fun onConnectionStateChange(gatt: android.bluetooth.BluetoothGatt, status: Int, newState: Int) {
-                if (newState == android.bluetooth.BluetoothProfile.STATE_CONNECTED) connected.countDown()
-                if (newState == android.bluetooth.BluetoothProfile.STATE_DISCONNECTED) { connected.countDown(); disconnected.countDown() }
-            }
-        }
-        val start = SystemClock.elapsedRealtime()
-        val gatt = device.connectGatt(context, false, callback, android.bluetooth.BluetoothDevice.TRANSPORT_LE) ?: return "NO_GATT"
-        val attached = connected.await(3, java.util.concurrent.TimeUnit.SECONDS)
-        gatt.disconnect()
-        val released = disconnected.await(3, java.util.concurrent.TimeUnit.SECONDS)
-        gatt.close()
-        return (if (attached) "attached" else "noattach") + "/" + (if (released) "released" else "noevent") + "@" + (SystemClock.elapsedRealtime() - start)
+        app.pumping.sync.transport.qual.EnduranceSuite.client(context, arg("bt-cycles", "10").toInt(),
+            gapMs = arg("bt-gap-ms", "1500").toLong(), holdMs = arg("bt-hold-ms", "200").toLong(),
+            fail = arg("bt-fail", "false") == "true", failPsm = arg("bt-fail-psm", "253").toInt(),
+            release = arg("bt-release", "none") == "gatt") { emit("BT_ENDURE", it) }
     }
 }

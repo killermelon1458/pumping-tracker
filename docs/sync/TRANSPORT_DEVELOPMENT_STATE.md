@@ -68,7 +68,12 @@ The temporary changes were Wi-Fi disable (coexistence), `stay_on_while_plugged_i
 - **Google Nearby:** approve fetching and adding `play-services-nearby` under the proposed isolated source set, or keep it excluded.
 
 ## Next steps
-0. Cycle 3 workstreams 1–5 (above), in order. In progress: workstream 1 (socket audit, then an fd-instrumented endurance fixture).
+0. Cycle 3 progress (2026-12-02):
+   - **WS1 done (findings in BLE_ASSISTED_SYNC_QUALIFICATION §5).** The fd leak lead was not reproduced on either device. The root cause found is stuck LE ACL links that outlive their L2CAP channels and process death. Mitigation: `LeLinkRelease`, a GATT attach and disconnect by the dialler, now also covering cancelled race losers. With it, the sleeping S21 passes 5/5 over Bluetooth, including with Battery Saver on.
+   - **WS2 in progress.** `BleWakeJobService` (exec `job-exp`, `job-exp-net`, `job-exp-local`, `job-regular`); batch `batch_jobs.sh`. WorkManager is not a dependency and is not in the offline cache; on API ≥ 31 (both phones) its expedited work is expedited JobScheduler, so it is not added.
+   - **WS3 in progress.** `OpenProfiler` (stepwise `SecurePreview.open`, hooked by wake config `profileOpen`); not yet run.
+   - **WS4 built.** `qual/` package: `QualificationActivity` (launcher "Pumping Qualification"), `EnduranceSuite` (shared with the fixture), `PairingSuite` (BLE artifact exchange with fingerprints taken from the received artifacts), `WakeSuite`, `PowerStatus`, `QualStore` (results.jsonl, INTERRUPTED recovery, export, summary), and `LabPurpose` (purpose-tagged v1 adverts).
+   - **WS5 next.** `tools/experiments/qual_ui.py` drives the real UI (uiautomator), with steps startup, permissions, reset, pairing, endurance, cancel, process-death, sleeping, results and themes.
 1. Primary-agent review of the contract and the BLE integration requirements (`RouteKind.BLUETOOTH`, coordinator use of `BluetoothRoute`).
 2. After the owner unlocks the tablet: Aware data-path throughput and E2EE delivery (fixture `aware` with `aware-foreground=true`), then the Wi-Fi Direct unlocked retest.
 3. Longer BLE soak, distance and obstruction trials, and battery-powered wake trials with the owner.

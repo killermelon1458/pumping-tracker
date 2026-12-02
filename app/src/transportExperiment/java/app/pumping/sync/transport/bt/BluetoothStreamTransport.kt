@@ -239,6 +239,8 @@ internal class BluetoothRoute(
     adopted: BluetoothSocket? = null,
     /** Experiment switch for the A/B comparison; production would always release. */
     private val releaseLinks: Boolean = true,
+    /** Receives the outcome of each post-session link release (diagnostics only; no addresses). */
+    private val releaseLog: (String) -> Unit = {},
 ) : Closeable {
     @Volatile private var adopted: BluetoothSocket? = adopted
     private val adoptedOnly = adopted != null
@@ -389,13 +391,16 @@ internal class BluetoothRoute(
         if (!adoptedOnly && linkTouched && channel == BluetoothChannel.L2CAP_LE && releaseLinks) {
             linkTouched = false
             releaseOutcome = LeLinkRelease.release(app, device)
+            releaseLog("after-session $releaseOutcome")
             metric(BtMetric("release", releaseOutcome.substringBefore('@'), 0, channel = channel))
         } else if (!adoptedOnly && connectAborted && channel == BluetoothChannel.L2CAP_LE && releaseLinks) {
             // Race loser (measured: a cancelled dial left a stuck link). Off the caller's path, because the
             // race waits for its losers before the winner's session starts. Bounded by LeLinkRelease.
             connectAborted = false
             releaseOutcome = "async"
-            kotlin.concurrent.thread(name = "pumping-bt-release", isDaemon = true) { LeLinkRelease.release(app, device) }
+            kotlin.concurrent.thread(name = "pumping-bt-release", isDaemon = true) {
+                releaseLog("race-loser " + LeLinkRelease.release(app, device))
+            }
         }
     }
 }

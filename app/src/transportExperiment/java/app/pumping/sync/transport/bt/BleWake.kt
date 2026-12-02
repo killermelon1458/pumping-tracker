@@ -235,11 +235,16 @@ class BleWakeReceiver : BroadcastReceiver() {
                                 // The forward dial retries inside the race: a failed dial must not leave the
                                 // race waiting only for a reverse connection that may never come.
                                 raceLinks(context, device, forward = if (forwardOff) null else ({
+                                    // Stagger: give the initiator's reverse dial a head start. Measured: the reverse
+                                    // link won every race, and a forward dial cancelled mid-connect left a stuck LE
+                                    // link in 2 of 10 sessions. Cancelled during this delay, no dial happens at all.
+                                    if (offer != null && attempts == 1) delay(config.optLong("forwardDelayMs", 3_000L))
                                     var dialFailure: Exception? = null
                                     var route: BluetoothRoute? = null
                                     for (dial in 1..L2CAP_ATTEMPTS) {
                                         val candidate = BluetoothRoute(context, device, BluetoothChannel.L2CAP_LE, advert.psm, connectMillis = 8_000,
-                                            releaseLinks = config.optBoolean("release", true))
+                                            releaseLinks = config.optBoolean("release", true),
+                                            releaseLog = { BleWake.append(context, "link release $it") })
                                         try { candidate.connect(); route = candidate; break } catch (failure: Exception) {
                                             candidate.close()
                                             if (failure is kotlinx.coroutines.CancellationException) throw failure
