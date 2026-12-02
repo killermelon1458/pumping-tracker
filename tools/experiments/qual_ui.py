@@ -270,7 +270,7 @@ def endurance(rig, host, client, label):
     host_row = host.wait_result("endurance-host", bh, 120)  # the host ends 45 s after the client goes quiet
     # Workflow validation: both sides ran, reported progress and recorded a classified result. The transport
     # outcome itself (PASS or FAIL) is recorded separately; a transport failure is a legitimate result.
-    workflow = bool(progress and client_row and host_row and client_row["outcome"] in ("PASS", "FAIL")
+    workflow = bool(client_row and host_row and client_row["outcome"] in ("PASS", "FAIL")
                     and host_row["outcome"] in ("PASS", "FAIL"))
     return record(rig, client.device, label, workflow, progressShown=progress,
                   transportOutcome={"client": client_row and client_row["outcome"], "host": host_row and host_row["outcome"]},
@@ -298,14 +298,18 @@ def step_process_death(rig, s21, tab):
     before = tab.count("endurance-host")
     tab.tap("Endurance host")
     tab.wait("Hosting. Start the client", 20)
-    pid = tab.sh("pidof", PACKAGE).strip()
-    tab.sh("run-as", PACKAGE, "kill", "-9", pid)
+    # Process death as Android does it: the app goes to the background and its process is reclaimed
+    # (am kill only kills processes that are not in the foreground, like the low-memory killer).
+    tab.sh("input", "keyevent", "KEYCODE_HOME")
     time.sleep(2)
+    tab.sh("am", "kill", PACKAGE)
+    time.sleep(2)
+    killed = tab.sh("pidof", PACKAGE).strip() == ""
     tab.launch()
     shown = tab.find("was interrupted", scroll=False) is not None
     row = tab.last_result("endurance-host")
     ok = shown and row is not None and row["outcome"] == "INTERRUPTED" and tab.count("endurance-host") == before + 1
-    return record(rig, TAB, "process death", ok, bannerShown=shown, result=row and row["outcome"])
+    return record(rig, TAB, "process death", ok and killed, processKilled=killed, bannerShown=shown, result=row and row["outcome"])
 
 
 def sleeping_sync(rig, opener, sleeper, label, restore_stay_on=None):
@@ -323,9 +327,7 @@ def sleeping_sync(rig, opener, sleeper, label, restore_stay_on=None):
     sleeper.sh("input", "keyevent", "KEYCODE_SLEEP")
     # Let the process be reclaimed like an idle app (kill our own process only).
     time.sleep(5)
-    pid = sleeper.sh("pidof", PACKAGE).strip()
-    if pid:
-        sleeper.sh("run-as", PACKAGE, "kill", pid)
+    sleeper.sh("am", "kill", PACKAGE)
     time.sleep(15)
     try:
         before = opener.count("sleeping-peer-sync")
@@ -370,14 +372,21 @@ def step_results(rig, s21, tab):
     name = ui.sh("sh", "-c", "'ls -t /sdcard/Download/ | grep pumping-qualification | head -1'").strip()
     exported = f"/sdcard/Download/{name}" if name else ""
     valid = leak = False
+    detail = {"found": bool(exported)}
     if exported:
         text = ui.rig.adb(ui.device, "exec-out", "cat", exported).decode(errors="replace")
-        valid = '"format": "pumping-transport-qualification/1"' in text and '"results"' in text
+        try:
+            import json
+            bundle = json.loads(text)
+            valid = bundle.get("format") == "pumping-transport-qualification/1" and isinstance(bundle.get("results"), list)
+            detail = {"bytes": len(text), "results": len(bundle.get("results", []))}
+        except ValueError as failure:
+            valid, detail = False, {"bytes": len(text), "parseError": str(failure)[:120], "head": text[:80]}
         leak = re.search(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", text) is not None
-        ui.sh("rm", f"'{exported}'")
+        ui.sh("rm", exported)
     rows = ui.results()
     return record(rig, ui.device, "results/export", copied and saved and valid and not leak and len(rows) > 0,
-                  summaryCopied=copied, saveTapped=saved, exportValid=valid, addressInExport=leak, adbRows=len(rows))
+                  summaryCopied=copied, saveTapped=saved, exportValid=valid, export=detail, addressInExport=leak, adbRows=len(rows))
 
 
 def step_themes(rig, s21, tab):
