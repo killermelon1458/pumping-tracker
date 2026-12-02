@@ -13,6 +13,14 @@ import org.json.JSONObject
 
 private class Capturing(val db:PumpDatabase,val resolution:Boolean=false):AbstractCoroutineContextElement(Key) {companion object Key:CoroutineContext.Key<Capturing>}
 
+internal data class SyncProgress(
+    val dataset: String,
+    val through: Map<String, Long>,
+    val tips: Map<String, String>,
+    val checkpoint: String?,
+    val complete: Boolean,
+)
+
 /** Trusted logical engine boundary. No transport, pairing or cryptographic authority is supplied here. */
 class SyncEngine(private val repo:Repository) {
     private val db get()=repo.db
@@ -89,6 +97,33 @@ class SyncEngine(private val repo:Repository) {
         reconcile()
     }
     suspend fun groups():List<SyncGroup> = db.withTransaction{val local=initialize();dao.groups(local.dataset)}
+
+    /** Projects applied journal positions. The unchanged path reads no record payloads. */
+    internal suspend fun progress(): SyncProgress = db.withTransaction {
+        val dataset = initialize().dataset
+        val root = dao.progressRoot(dataset)
+        val clock = JSONObject(root?.context ?: "{}")
+        val through = clock.keys().asSequence().associateWith { clock.getLong(it) }.toMutableMap()
+        var complete = !dao.hasUnappliedGroups(dataset)
+        for (span in dao.appliedSpans(dataset)) {
+            val floor = through[span.origin] ?: 0L
+            if (span.startSequence > floor && span.startSequence - floor == 1L && span.endSequence - floor == span.spanCount) {
+                through[span.origin] = span.endSequence
+            } else {
+                complete = false
+                var position = floor
+                for (sequence in dao.appliedSequences(dataset, span.origin, floor)) {
+                    if (sequence - position != 1L) break
+                    position = sequence
+                }
+                if (position > 0) through[span.origin] = position
+            }
+        }
+        val tips = buildMap {
+            for ((origin, sequence) in through) dao.digestAt(dataset, origin, sequence)?.let { put(origin, it) }
+        }
+        SyncProgress(dataset, through, tips, root?.digest, complete)
+    }
     fun contiguous(groups: List<SyncGroup>): Map<String, Long> {
         val positions = groups.singleOrNull { it.kind == "checkpoint" }?.let(::context).orEmpty().toMutableMap()
         groups.filter { it.kind != "checkpoint" }.groupBy { it.origin }.forEach { (origin, stream) ->

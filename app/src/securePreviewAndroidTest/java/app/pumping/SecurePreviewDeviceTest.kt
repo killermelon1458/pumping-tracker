@@ -66,7 +66,8 @@ class SecurePreviewDeviceTest {
                         output("fingerprint", preview.fingerprint())
                         result.response?.let { output("artifact", it) }
                     }
-                    "host", "direct-host" -> {
+                    "seed-unarmed" -> preview.seed()
+                    "host", "direct-host", "host-pull" -> {
                         val direct = if (action == "direct-host") AndroidWifiDirect(instrumentation.targetContext) {
                             android.util.Log.i("PumpingDirectFixture", it)
                         } else null
@@ -78,7 +79,10 @@ class SecurePreviewDeviceTest {
                                 transport.listen(ip, 0) { envelope ->
                                     runBlocking {
                                         preview.receive(envelope).also {
-                                            if (preview.sessionCount() == 1) received.complete(Unit)
+                                            val completed = if (action == "host-pull") {
+                                                preview.pendingCount(preview.activeRelationship()) == 0
+                                            } else preview.sessionCount() == 1
+                                            if (completed) received.complete(Unit)
                                         }
                                     }
                                 }.use { listener ->
@@ -108,16 +112,16 @@ class SecurePreviewDeviceTest {
                                     withTimeout(60_000) { received.await() }
                                     assertEquals(1, preview.sessionCount())
                                     // Permit the transport worker to flush its completed reply before closing.
-                                    kotlinx.coroutines.delay(800)
+                                    kotlinx.coroutines.delay(if (action == "host-pull") 2_000 else 800)
                                 }
                             }
                         } finally {
                             direct?.disconnect()
                         }
                     }
-                    "send", "direct-send" -> {
+                    "send", "direct-send", "pull" -> {
                         assertEquals(0, preview.sessionCount())
-                        preview.seed()
+                        if (action != "pull") preview.seed()
                         val committed = android.os.SystemClock.elapsedRealtime()
                         val direct = if (action == "direct-send") AndroidWifiDirect(instrumentation.targetContext) {
                             android.util.Log.i("PumpingDirectFixture", it)
@@ -144,11 +148,17 @@ class SecurePreviewDeviceTest {
                                     ) {})
                                 }
                                 val sending = android.os.SystemClock.elapsedRealtime()
-                                preview.send(peer, preview.groups().single(), route)
+                                if (action == "pull") {
+                                    assertEquals(0, preview.pendingCount(peer))
+                                    assertEquals(app.pumping.sync.preview.FreshnessCheck.RECEIVED, preview.reconcileDirect(peer, route))
+                                    assertEquals(app.pumping.sync.preview.FreshnessCheck.VERIFIED, preview.reconcileDirect(peer, route))
+                                    assertEquals(1, preview.sessionCount())
+                                } else preview.send(peer, preview.groups().single(), route)
                                 instrumentation.sendStatus(2, android.os.Bundle().apply {
-                                    putString("stream", "\nSYNTHETIC_LATENCY commit-to-receipt-ms=" +
-                                        (android.os.SystemClock.elapsedRealtime() - committed) +
-                                        " send-to-receipt-ms=" + (android.os.SystemClock.elapsedRealtime() - sending) + "\n")
+                                    val elapsed = android.os.SystemClock.elapsedRealtime()
+                                    val timing = if (action == "pull") "pull-and-verify-ms=${elapsed - sending}"
+                                        else "commit-to-receipt-ms=${elapsed - committed} send-to-receipt-ms=${elapsed - sending}"
+                                    putString("stream", "\nSYNTHETIC_LATENCY $timing\n")
                                 })
                             }
                         } finally {
@@ -292,6 +302,28 @@ class SecurePreviewDeviceTest {
             a.send(relationship, amended, loop)
             assertEquals("1 pumps · 1 feeds · 1 bags", b.counts())
             assertTrue(a.pending(relationship).isEmpty())
+
+            // No scheduling call or prepared envelope precedes this replica closing.
+            b.seed()
+            b.close()
+            b = SecurePreview.open(context, slotB)
+            assertEquals(1, b.pendingCount(relationship))
+            assertEquals(0, a.pendingCount(relationship))
+            var exchanged = 0
+            val receiptLost = object : OpaqueRoute by loop {
+                override suspend fun exchange(message: ByteArray): ByteArray {
+                    if (++exchanged == 2) error("Synthetic interruption before returning the pull receipt")
+                    return loop.exchange(message)
+                }
+            }
+            assertTrue(runCatching { a.reconcileDirect(relationship, receiptLost) }.isFailure)
+            assertEquals(1, b.pendingCount(relationship))
+            assertEquals(2, a.sessionCount())
+            assertEquals(app.pumping.sync.preview.FreshnessCheck.RECEIVED, a.reconcileDirect(relationship, loop))
+            assertEquals(0, b.pendingCount(relationship))
+            assertEquals(2, a.sessionCount())
+            assertEquals(app.pumping.sync.preview.FreshnessCheck.VERIFIED, a.reconcileDirect(relationship, loop))
+            assertTrue(a.lastReconciliation.value != null)
         } finally {
             a.close()
             b.close()

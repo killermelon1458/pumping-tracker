@@ -16,10 +16,14 @@ def main():
     parser.add_argument("receiver")
     parser.add_argument("--relay-origin", required=True, help="Authorized HTTPS test relay")
     parser.add_argument("--combined", action="store_true", help="Exercise actual WLAN and HTTPS coordinator fallback")
+    parser.add_argument("--force-fixture-job", action="store_true",
+                        help="Run the isolated Android job on demand; does not measure natural scheduling")
     parser.add_argument("--adb", default="/home/obtuse/Android/Sdk/platform-tools/adb")
     args = parser.parse_args()
     if args.sender == args.receiver:
         parser.error("Choose two separate test devices")
+    if args.force_fixture_job and not args.combined:
+        parser.error("--force-fixture-job requires --combined")
     slot = "arqs" + uuid.uuid4().hex[:10]
     folder = "files/secure-preview-fixtures/" + slot
 
@@ -101,6 +105,27 @@ def main():
                 recovering.result()
             listener.result()
 
+    def background():
+        if not args.force_fixture_job:
+            action(args.sender, "multi-background")
+            return
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            worker = workers.submit(action, args.sender, "multi-background")
+            for _ in range(30):
+                if worker.done():
+                    break
+                try:
+                    output = adb(args.sender, "shell", "cmd", "jobscheduler", "get-job-state",
+                                 PACKAGE, "38495")
+                except subprocess.CalledProcessError:
+                    output = b"unknown"
+                if b"waiting" in output.lower() or b"ready" in output.lower():
+                    adb(args.sender, "shell", "cmd", "jobscheduler", "run", "-f", PACKAGE, "38495")
+                    print("Forced run of dedicated synthetic job 38495; natural start not measured", flush=True)
+                    break
+                time.sleep(0.4)
+            worker.result()
+
     linked = False
     try:
         action(args.sender, "invite")
@@ -123,7 +148,7 @@ def main():
             if run_as(args.sender, "cat", f"{folder}/journal") != run_as(args.receiver, "cat", f"{folder}/journal"):
                 raise RuntimeError("Concurrent mutation journals did not converge")
             adb(args.receiver, "shell", "am", "force-stop", PACKAGE)
-            action(args.sender, "multi-background")
+            background()
             action(args.receiver, "multi-receive-background")
             action(args.sender, "confirmed")
             adb(args.receiver, "shell", "am", "force-stop", PACKAGE)

@@ -90,14 +90,14 @@ internal class OperationalPreviewRelay(
         if (responding) RelayHint(server, local, null) else null
     }
 
-    override suspend fun cycle(replica: SecurePreview, submitPending: Boolean): Boolean = withContext(Dispatchers.IO) {
+    override suspend fun cycle(replica: SecurePreview, submitPending: Boolean, pollInbox: Boolean): Boolean = withContext(Dispatchers.IO) {
         if (!enabled()) return@withContext false
         val peer = replica.activeRelationshipOrNull() ?: return@withContext false
         val remote = preferences.getString("peer:${peer.toHex()}", null)?.let(UUID::fromString)
             ?: return@withContext false
         val (server, identity) = requireNotNull(load())
         ArqsCarrier(server, identity.apiKey, observe = observe).use {
-            SecureRelay(replica, it, identity.defaultEndpointId, remote, peer, observe, afterCustody).cycle(submitPending)
+            SecureRelay(replica, it, identity.defaultEndpointId, remote, peer, observe, afterCustody).cycle(submitPending, pollInbox)
         }
         true
     }

@@ -24,11 +24,11 @@ internal class SecureRelay(
 ) {
     private val serial = Mutex()
 
-    suspend fun cycle(submitPending: Boolean) = serial.withLock {
+    suspend fun cycle(submitPending: Boolean, pollInbox: Boolean) = serial.withLock {
         val start = System.nanoTime()
         var result = ResultCode.SUCCESS
         try {
-            for (delivery in carrier.poll()) {
+            for (delivery in if (pollInbox) carrier.poll() else emptyList()) {
                 val packet = delivery.packet
                 if (packet.fromEndpointId != remote || packet.toEndpointId != local ||
                     delivery.destinationEndpointId != local ||
@@ -55,7 +55,7 @@ internal class SecureRelay(
             for (operation in if (submitPending) preview.pending(peer) else emptyList()) {
                 val key = "operation:${peer.toHex()}:$local:$remote:${operation.id}"
                 if (!preview.relayRetryDue(key, System.currentTimeMillis())) continue
-                submit(key, preview.prepare(peer, operation), trackCustody = true)
+                submit(key, preview.prepare(peer, operation), operation.id)
                 if (++sent == 2) break
             }
         } catch (cancel: CancellationException) {
@@ -70,12 +70,12 @@ internal class SecureRelay(
         }
     }
 
-    private suspend fun submit(key: String, bytes: ByteArray, trackCustody: Boolean = false) {
-        val (packet, wire) = preview.submission(key, bytes)
+    private suspend fun submit(key: String, bytes: ByteArray, operation: String? = null) {
+        val (packet, wire) = preview.relaySubmission(key, bytes, peer, operation) ?: return
         // A failed or ambiguous HTTP request leaves the exact packet ID and ciphertext for retry.
         val queued = carrier.send(local, remote, packet, wire)
         require(queued.packetId == packet && queued.result in setOf("accepted", "duplicate"))
         afterCustody()
-        preview.submitted(key, packet, if (trackCustody) System.currentTimeMillis() else null)
+        preview.submitted(key, packet, if (operation != null) System.currentTimeMillis() else null)
     }
 }

@@ -8,5 +8,5 @@ internal interface PreviewRelayPort {
     fun enabled(): Boolean
     suspend fun invite(): RelayHint?
     suspend fun approve(peer: RelationshipId, hint: RelayHint?, responding: Boolean): RelayHint?
-    suspend fun cycle(replica: SecurePreview, submitPending: Boolean = true): Boolean
+    suspend fun cycle(replica: SecurePreview, submitPending: Boolean = true, pollInbox: Boolean = true): Boolean
 }

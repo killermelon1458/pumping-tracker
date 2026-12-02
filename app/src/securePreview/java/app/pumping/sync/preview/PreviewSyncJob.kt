@@ -6,6 +6,9 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.os.UserManager
 import android.os.PersistableBundle
 import app.pumping.PumpingApp
 import app.pumping.observability.Observation
@@ -34,6 +37,7 @@ class PreviewSyncJob : JobService() {
         // JobScheduler binds only jobs registered by this app. The test slot uses a dedicated job ID.
         val slot = if (params.jobId == FIXTURE) params.extras.getString("fixtureSlot")
             ?.takeIf { it.matches(Regex("arqs[a-z0-9]{5,12}")) } ?: return false else "device"
+        if (!getSystemService(UserManager::class.java).isUserUnlocked) return false
         if (slot == "device" && !enabled(this)) return false
         val observe = (application as PumpingApp).observability::connection
         running[params.jobId] = scope.launch {
@@ -76,7 +80,7 @@ class PreviewSyncJob : JobService() {
                     lan.connect(preview, peer, preview.peerRoute(peer), destination(this), socket,
                         allowDiscovery = false) {}
                 } else null
-                val outcome = PreviewCoordinator(observe).advance(preview, direct, relay, pollDue = true)
+                val outcome = PreviewCoordinator(observe).advance(preview, direct, relay, pollDue = true, checkDirect = true)
                 return when {
                     !outcome.paired -> ResultCode.SKIPPED
                     outcome.pending > outcome.custody -> ResultCode.PENDING
@@ -113,12 +117,23 @@ class PreviewSyncJob : JobService() {
             scheduler.cancel(IMMEDIATE)
             scheduler.cancel(PERIODIC)
             if (enabled) {
-                scheduler.schedule(builder(context, PERIODIC).setPeriodic(15 * 60_000L).build())
+                ensureRecovery(context)
+                trigger(context)
+            }
+        }
+
+        internal fun ensureRecovery(context: Context) {
+            if (!enabled(context)) return
+            val scheduler = context.getSystemService(JobScheduler::class.java)
+            if (scheduler.getPendingJob(PERIODIC)?.isPersisted != true) {
+                scheduler.schedule(builder(context, PERIODIC).setPeriodic(15 * 60_000L)
+                    .setPersisted(true).build())
             }
         }
 
         internal fun trigger(context: Context) {
             if (!enabled(context)) return
+            ensureRecovery(context)
             val scheduler = context.getSystemService(JobScheduler::class.java)
             if (scheduler.getPendingJob(IMMEDIATE) == null) {
                 preferences(context).edit().putLong("scheduledElapsed", syncClock()).apply()
@@ -136,5 +151,12 @@ class PreviewSyncJob : JobService() {
         private fun builder(context: Context, id: Int) =
             JobInfo.Builder(id, ComponentName(context, PreviewSyncJob::class.java))
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
+    }
+}
+
+/** The normal tracking shell only wakes the explicitly opted-in synthetic store. */
+class PreviewResumeReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == "app.pumping.sync.TRACKING_RESUMED") PreviewSyncJob.trigger(context)
     }
 }

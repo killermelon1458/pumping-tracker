@@ -19,6 +19,7 @@ def main():
     transport_options = parser.add_mutually_exclusive_group()
     transport_options.add_argument("--direct", action="store_true")
     transport_options.add_argument("--ipv6", action="store_true")
+    transport_options.add_argument("--pull", action="store_true", help="Retrieve an unscheduled remote mutation over WLAN IPv4")
     parser.add_argument("--receiver-initiates", action="store_true")
     arguments = parser.parse_args()
     if arguments.sender == arguments.receiver:
@@ -109,7 +110,10 @@ def main():
     action(initiator, "complete")
     print("Two-artifact synthetic pairing fixture completed", flush=True)
 
-    process = subprocess.Popen(command(arguments.receiver, "direct-host" if arguments.direct else "host", *settings),
+    if arguments.pull:
+        action(arguments.receiver, "seed-unarmed")
+    host_action = "direct-host" if arguments.direct else ("host-pull" if arguments.pull else "host")
+    process = subprocess.Popen(command(arguments.receiver, host_action, *settings),
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
         for _ in range(35):
@@ -129,14 +133,16 @@ def main():
             write_fixture(arguments.sender, "peer", name)
         if not arguments.direct:
             write_fixture(arguments.sender, "route", run_as(arguments.receiver, "cat", f"{folder}/route"))
-        action(arguments.sender, "direct-send" if arguments.direct else "send",
+        client_action = "direct-send" if arguments.direct else ("pull" if arguments.pull else "send")
+        action(arguments.sender, client_action,
                *settings, "-e", "previewPort", port)
         receiver_log, _ = process.communicate(timeout=15)
         check(receiver_log, "receive")
         for device in devices:
             action(device, "verify")
         transport = "Wi-Fi Direct" if arguments.direct else ("WLAN IPv6" if arguments.ipv6 else "WLAN IPv4")
-        print(f"Physical {transport} encrypted operation, receipt and process-restart persistence passed")
+        operation = "incoming-only pull and verified freshness" if arguments.pull else "encrypted operation"
+        print(f"Physical {transport} {operation}, receipt and process-restart persistence passed")
     finally:
         if process.poll() is None:
             process.terminate()

@@ -102,6 +102,7 @@ android {
         targetSdk = 36
         versionCode = providers.gradleProperty("pumpingVersionCode").get().toInt()
         versionName = providers.gradleProperty("pumpingVersion").get()
+        buildConfigField("boolean", "SYNTHETIC_SYNC", "false")
         testInstrumentationRunner = "app.pumping.SyntheticTestRunner"
     }
     signingConfigs {
@@ -117,6 +118,7 @@ android {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-dev"
             buildConfigField("boolean", "CONNECTION_ANALYTICS", "true")
+            buildConfigField("boolean", "SYNTHETIC_SYNC", (securePreviewRepo != null).toString())
             isDebuggable = true
             signingConfig = signingConfigs.getByName("debug")
         }

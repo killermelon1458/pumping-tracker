@@ -1,6 +1,8 @@
 package app.pumping.sync.preview
 
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.Network
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -101,15 +103,22 @@ class SecurePreviewActivity : ComponentActivity() {
                             else PairingCard(artifact, "", emptyList(), 0)
                         return card.copy(relay = relayHint).encode()
                     }
-                                        var scheduledAt by remember { mutableLongStateOf(0L) }
+                    var scheduledAt by remember { mutableLongStateOf(0L) }
                     var pendingCount by remember { mutableIntStateOf(0) }
                     var receipts by remember { mutableIntStateOf(0) }
                     var lastConnected by remember { mutableStateOf<String?>(null) }
                     var lastPath by remember { mutableStateOf<String?>(null) }
                     var failureCount by remember { mutableIntStateOf(0) }
+                    var checking by remember { mutableStateOf(false) }
+                    var verifiedAt by remember { mutableStateOf<Long?>(null) }
+                    var freshness by remember { mutableStateOf<FreshnessCheck?>(null) }
                     fun schedule() {
-                        scheduledAt = syncClock()
-                        coordinatorWake.trySend(Unit)
+                        if (scheduledAt == 0L) scheduledAt = syncClock()
+                        freshness = null
+                        if (coordinatorWake.trySend(Unit).isSuccess) {
+                            observer(app.pumping.observability.ObservationEvent(
+                                Observation.PREVIEW_TRIGGER, ResultCode.STARTED))
+                        }
                     }
                     var scannedCard by remember { mutableStateOf<PairingCard?>(null) }
                     var pendingScan by remember { mutableStateOf<String?>(null) }
@@ -235,6 +244,32 @@ class SecurePreviewActivity : ComponentActivity() {
                             lanStatus = "Listener unavailable. Reopen this preview and retry."
                         }
                     }
+                    LaunchedEffect(replica) {
+                        replica?.committedChanges?.collect {
+                            schedule()
+                            if (fixtureSlot == null) PreviewSyncJob.trigger(this@SecurePreviewActivity)
+                        }
+                    }
+                    DisposableEffect(foreground, lanEnabled, relayEnabled) {
+                        val manager = getSystemService(ConnectivityManager::class.java)
+                        val callback = object : ConnectivityManager.NetworkCallback() {
+                            override fun onAvailable(network: Network) {
+                                scope.launch { schedule() }
+                            }
+                            override fun onLost(network: Network) {
+                                scope.launch { freshness = null }
+                            }
+                        }
+                        val registered = if (foreground && (lanEnabled || relayEnabled)) {
+                            try {
+                                manager.registerDefaultNetworkCallback(callback)
+                                true
+                            } catch (_: SecurityException) {
+                                false
+                            }
+                        } else false
+                        onDispose { if (registered) manager.unregisterNetworkCallback(callback) }
+                    }
                     val coordinator = remember(live) { PreviewCoordinator(observer) }
                     LaunchedEffect(live, replica, foreground, lanEnabled, relayEnabled) {
                         if (!foreground || replica == null || (!lanEnabled && !relayEnabled)) return@LaunchedEffect
@@ -242,6 +277,8 @@ class SecurePreviewActivity : ComponentActivity() {
                         var relayInterval = 8_000L
                         var failureInterval = 2_000L
                         var explicitWake = true
+                        var followup = false
+                        var activeRounds = 0
                         while (true) {
                             if (scheduledAt != 0L) {
                                 observer.timing(Observation.PREVIEW_SCHEDULE, scheduledAt)
@@ -254,9 +291,10 @@ class SecurePreviewActivity : ComponentActivity() {
                                         lanStatus = "Identity approved. Looking for the peer on LAN…"
                                     }
                                 } else null
+                            checking = true
                             val result = try {
                                 coordinator.advance(replica, direct, relay.takeIf { relayEnabled },
-                                    pollDue = syncClock() >= pollAt, checkDirect = explicitWake)
+                                    pollDue = explicitWake || syncClock() >= pollAt, checkDirect = explicitWake || followup)
                             } catch (cancel: CancellationException) {
                                 throw cancel
                             } catch (_: Exception) {
@@ -265,7 +303,11 @@ class SecurePreviewActivity : ComponentActivity() {
                                 delay(failureInterval)
                                 failureInterval = (failureInterval * 2).coerceAtMost(60_000)
                                 continue
+                            } finally {
+                                checking = false
                             }
+                            if (result.freshness != null || result.direct != null) freshness = result.freshness
+                            if (result.freshness == FreshnessCheck.VERIFIED) verifiedAt = replica.lastReconciliation.value
                             val progressed = result.directReceipts > 0 || result.relayReceipts > 0 || result.custody > relayCustody
                             pendingCount = result.pending
                             relayCustody = result.custody
@@ -292,7 +334,10 @@ class SecurePreviewActivity : ComponentActivity() {
                                 pollAt = syncClock() + relayInterval
                                 relayInterval = if (progressed) 8_000 else (relayInterval * 2).coerceAtMost(60_000)
                             }
+                            followup = result.freshness == FreshnessCheck.RECEIVED || result.directReceipts > 0
+                            activeRounds = if (followup) activeRounds + 1 else 0
                             val idleWait = when {
+                                followup -> if (activeRounds <= 4) 200L else 8_000L
                                 result.pending > result.custody && progressed -> 250L
                                 result.pending > result.custody -> failureInterval.also {
                                     failureInterval = (failureInterval * 2).coerceAtMost(60_000)
@@ -386,11 +431,26 @@ class SecurePreviewActivity : ComponentActivity() {
                             TextButton(onClick = { offered = null }) { Text("Hide QR") }
                         }
                         Text(count)
-                        Button(onClick = { task { it.seed(); schedule(); status = "Synthetic session added." } }, enabled = enabled) {
+                        if (lanEnabled || relayEnabled) {
+                            Text(when {
+                                checking -> "Checking for updates…"
+                                pendingCount > 0 && pendingCount == relayCustody -> "Changes queued at the relay, awaiting the other device."
+                                pendingCount > 0 -> "$pendingCount changes pending delivery."
+                                freshness == FreshnessCheck.VERIFIED -> "Both devices reconciled at the last check."
+                                freshness == FreshnessCheck.CHECKPOINT_REQUIRED -> "History recovery is needed. Remote freshness is unverified."
+                                else -> "Remote freshness is unverified."
+                            })
+                            verifiedAt?.let {
+                                val time = java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalTime().withNano(0)
+                                Text("Last verified reconciliation · $time")
+                            }
+                            TextButton(onClick = { coordinator.retryDirect(); schedule() }, enabled = enabled) { Text("Sync now") }
+                        }
+                        Button(onClick = { task { it.seed(); status = "Synthetic session added." } }, enabled = enabled) {
                             Text("Add synthetic session")
                         }
                         Button(onClick = {
-                            task { it.seedFeedingAndStash(); schedule(); status = "Synthetic feed and stash withdrawal added." }
+                            task { it.seedFeedingAndStash(); status = "Synthetic feed and stash withdrawal added." }
                         }, enabled = enabled) { Text("Add synthetic feed and stash") }
                         TextButton(onClick = { advanced = !advanced }) { Text("Connection options") }
                         if (advanced) {

@@ -15,6 +15,11 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         model.launch { model.app.reminders.restore(model.app) }
+        if (BuildConfig.SYNTHETIC_SYNC) {
+            sendBroadcast(Intent("app.pumping.sync.TRACKING_RESUMED").setClassName(
+                packageName, "app.pumping.sync.preview.PreviewResumeReceiver",
+            ))
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

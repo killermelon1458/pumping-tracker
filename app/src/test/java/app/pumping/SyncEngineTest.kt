@@ -243,6 +243,29 @@ class SyncEngineTest {
         assertTrue(runCatching { repo.sync.missing() }.isFailure)
     }
 
+    @Test fun progressRequiresAppliedPrefixesAndAnchorsRetainedCheckpoints() = runBlocking {
+        val a = Repository(database())
+        val b = Repository(database())
+        pair(a, b)
+        repeat(3) { a.saveSession(session(start = 1000000 + it * 4000000L)) }
+        val groups = a.sync.groups()
+        assertEquals("pending-dependency", b.sync.receive(groups.last()).outcome)
+        assertFalse(b.sync.progress().complete)
+        assertTrue(b.sync.progress().through.isEmpty())
+
+        groups.dropLast(1).forEach { b.sync.receive(it) }
+        val tip = groups.last()
+        assertEquals(mapOf(tip.origin to tip.digest), b.sync.progress().tips)
+        assertEquals(a.sync.progress(), b.sync.progress())
+        val cut = a.sync.checkpointCandidate()
+        a.sync.compact(cut.digest)
+        assertNotEquals(a.sync.progress(), b.sync.progress())
+        b.sync.compact(cut.digest)
+        assertEquals(a.sync.progress(), b.sync.progress())
+        assertEquals(cut.digest, b.sync.progress().checkpoint)
+        assertTrue(b.sync.progress().complete)
+    }
+
     @Test fun duplicateAndReorderedDeliveryConvergesAcrossPersistedDatabases()=runBlocking {
         val a=Repository(database());val b=Repository(database());pair(a,b)
         repeat(3){a.saveSession(session(start=1000000+it*4000000L))}

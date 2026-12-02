@@ -17,6 +17,8 @@
 
 **Approved 1.6 observability and connectivity amendment:** [Owner requirements and acceptance evidence](sync/SYNC_OBSERVABILITY_AND_CONNECTIVITY_PLAN.md). This addendum sets product and privacy gates for diagnostics, engineering analytics, optional Google Nearby Connections and automatic/background connectivity. The stage mapping below is dependency-driven. The accepted Stage B baseline and independent E2EE contract continue to govern their respective boundaries.
 
+**Updated product direction:** [Synchronization goals and rationale](sync/SYNCHRONIZATION_GOALS_AND_RATIONALE.md) prioritizes prompt app-open retrieval, immediate commit-triggered delivery, automatic recovery and honest freshness. Background activity should be useful and bounded. Two sleeping devices need not synchronize continuously. [Primary integration reconciliation and inter-track contract](sync/PRIMARY_INTEGRATION_RECONCILIATION.md) records source-backed implementation choices, independent transport evidence and remaining qualification.
+
 ## 1. Objective and scope
 
 Enable caregivers to maintain a common, accurate tracking history on multiple Android devices without requiring an account, internet access, or project-operated infrastructure. The immediate household use case is two caregivers independently logging feedings and seeing each other's records. Pumping, Stash, and related data must also be designed for synchronization, not treated as unrelated future systems.
@@ -361,4 +363,4 @@ The owner authorized local and optional hardened ARQS transport work in parallel
 
 The debug-only Transport Lab is the consolidated device qualification fixture. It exercises fixed synthetic probes and foreground teardown. Real-device results are still required before closing the transport gates. See [the physical test procedure](sync/TRANSPORT_VERIFICATION.md#transport-lab-apk).
 
-The verified 1.6.2-dev physical retest on the Samsung pair remains outstanding. These planning gates do not reopen Stage B, interrupt the retest, or pause independent E2EE qualification.
+Physical transport findings live in the transport qualification reports and the independent worktree evidence. They do not reopen accepted Stage B or qualify experimental radios for production. Primary integration and independent transport work retain separate source and device-qualification boundaries.

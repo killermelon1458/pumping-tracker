@@ -37,10 +37,30 @@ private const val GROUP_COLUMNS =
         "CASE WHEN length(payload)<=65536 THEN payload ELSE '' END AS payload"
 
 data class SyncGroupHeader(@Embedded val value: SyncGroup, val payloadLength: Int)
+data class SyncSpan(val origin: String, val startSequence: Long, val endSequence: Long, val spanCount: Long)
+data class SyncRoot(val digest: String, val context: String)
 
 @Dao interface SyncDao {
     @Query("SELECT * FROM sync_local WHERE id=1") suspend fun local():SyncLocal?
+    @Query("SELECT * FROM sync_local WHERE id=1") fun watchLocal(): Flow<SyncLocal?>
     @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun local(value:SyncLocal)
+    @Query("""
+        SELECT g.origin, min(g.sequence) AS startSequence, max(g.sequence) AS endSequence, count(*) AS spanCount
+        FROM sync_groups g JOIN sync_receipts r ON r.id=g.id
+        WHERE g.dataset=:dataset AND g.sequence>0 AND r.outcome='applied'
+        GROUP BY g.origin
+    """)
+    suspend fun appliedSpans(dataset: String): List<SyncSpan>
+    @Query("""
+        SELECT g.sequence FROM sync_groups g JOIN sync_receipts r ON r.id=g.id
+        WHERE g.dataset=:dataset AND g.origin=:origin AND g.sequence>:floor AND r.outcome='applied'
+        ORDER BY g.sequence
+    """)
+    suspend fun appliedSequences(dataset: String, origin: String, floor: Long): List<Long>
+    @Query("SELECT digest FROM sync_groups WHERE dataset=:dataset AND origin=:origin AND sequence=:sequence")
+    suspend fun digestAt(dataset: String, origin: String, sequence: Long): String?
+    @Query("SELECT digest,context FROM sync_groups WHERE dataset=:dataset AND origin='checkpoint' AND sequence=0")
+    suspend fun progressRoot(dataset: String): SyncRoot?
     @Query("SELECT " + GROUP_COLUMNS + " FROM sync_groups WHERE dataset=:dataset ORDER BY origin,sequence")
     suspend fun groupHeaders(dataset: String): List<SyncGroupHeader>
     suspend fun groups(dataset: String): List<SyncGroup> = groupHeaders(dataset).map { loadGroup(it) }
