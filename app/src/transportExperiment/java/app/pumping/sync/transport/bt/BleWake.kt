@@ -42,6 +42,8 @@ internal object BleWake {
     private const val REQUEST = 4711
     const val ACTION = "app.pumping.sync.transport.bt.BLE_WAKE"
     const val SESSION_BUDGET_MS = 20_000L
+    /** A background broadcast is an ANR after 60 s; goAsync() work must finish well before that. */
+    const val MAX_BUDGET_MS = 50_000L
     /** Legacy beacon-and-serve research path (version-1 beacon). */
     const val SERVE_WINDOW_MS = 25_000L
     const val QUIET_MS = 4_000L
@@ -162,16 +164,28 @@ class BleWakeReceiver : BroadcastReceiver() {
         var outcome = "SUCCESS"
         var transport = "none"
         var detail = ""
-        val failures = mutableListOf<String>()
+        val failures: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
         val interrupt = runCatching { Interrupt.valueOf(config.optString("interrupt", "NONE")) }.getOrDefault(Interrupt.NONE)
         if (interrupt != Interrupt.NONE) BleWake.writeConfig(context, JSONObject(config.toString()).put("interrupt", "NONE"))
         val prefer = config.optString("prefer", "auto")
+        var linkKind = "-"
+        var linkMs = -1L
+        var openedMs = -1L
+        var lanDetail: String? = null
+        val reverse = config.optBoolean("reverse", true)
+        val forwardOff = config.optString("link") == "reverse"
+        var offer: ReverseOffer? = null
         try {
-            withTimeout(BleWake.SESSION_BUDGET_MS) {
+            withTimeout(config.optLong("budgetMs", BleWake.SESSION_BUDGET_MS).coerceIn(5_000, BleWake.MAX_BUDGET_MS)) {
+                // The offer starts before the slot opens so the initiator's dial overlaps our cold start.
+                if (advert.l2cap && reverse && prefer != "lan") offer = runCatching {
+                    ReverseOffer(context, advert.token).also { it.start() }
+                }.onFailure { failures += "offer:" + (it as? Exception)?.reasonName() }.getOrNull()
                 val profile = if (config.optBoolean("profileOpen")) profileOpen(context, slot) else ""
                 SecurePreview.open(context, slot, {}).use { preview ->
                     val peer = preview.activeRelationship()
                     val opened = SystemClock.elapsedRealtime() - received
+                    openedMs = opened
                     if (profile.isNotEmpty()) detail = profile
                     var summary: app.pumping.sync.transport.session.ClientSummary? = null
                     val lanFailure: String? = if (advert.lan && prefer != "l2cap") {
@@ -202,13 +216,32 @@ class BleWakeReceiver : BroadcastReceiver() {
                     if (summary == null && advert.l2cap && prefer != "lan") {
                         // Bounded retries: LE connection establishment occasionally fails. A retried session is
                         // safe because pushes resend the stored ciphertext and pulls are receipted idempotently.
+                        // Each attempt races our dial against the initiator dialling our reverse offer.
                         var last: Exception? = null
                         while (summary == null && attempts < L2CAP_ATTEMPTS) {
                             attempts++
                             try {
-                                BluetoothRoute(context, result.device, BluetoothChannel.L2CAP_LE, advert.psm, connectMillis = 8_000).use { bt ->
+                                // The forward dial retries inside the race: a failed dial must not leave the
+                                // race waiting only for a reverse connection that may never come.
+                                raceLinks(context, result.device, forward = if (forwardOff) null else ({
+                                    var dialFailure: Exception? = null
+                                    var route: BluetoothRoute? = null
+                                    for (dial in 1..L2CAP_ATTEMPTS) {
+                                        val candidate = BluetoothRoute(context, result.device, BluetoothChannel.L2CAP_LE, advert.psm, connectMillis = 8_000)
+                                        try { candidate.connect(); route = candidate; break } catch (failure: Exception) {
+                                            candidate.close()
+                                            if (failure is kotlinx.coroutines.CancellationException) throw failure
+                                            dialFailure = failure
+                                            failures += "dial:" + failure.reasonName()
+                                            delay(300)
+                                        }
+                                    }
+                                    route ?: throw dialFailure!!
+                                }), reverse = offer).use { link ->
+                                    linkKind = link.kind
+                                    linkMs = SystemClock.elapsedRealtime() - received
                                     summary = SyncSessionClient.run(preview, peer, RouteKind.WIFI_DIRECT /* placeholder */,
-                                        if (attempts == 1) interrupt else Interrupt.NONE) { bt.exchange(it, replyBudget = 4_096) }
+                                        if (attempts == 1) interrupt else Interrupt.NONE) { link.route.exchange(it, replyBudget = 4_096) }
                                 }
                                 transport = if (lanFailure != null) "l2cap-fallback" else "l2cap"
                             } catch (failure: Exception) {
@@ -220,16 +253,21 @@ class BleWakeReceiver : BroadcastReceiver() {
                         }
                         if (summary == null) throw last!!
                     }
+                    lanDetail = lanFailure
                     val s = summary ?: throw IllegalStateException("no usable transport (lan=$lanFailure)")
                     detail = detail + (if (detail.isEmpty()) "" else " ") + "attempts=$attempts" +
                         (if (failures.isEmpty()) "" else " retried=${failures.joinToString(",")}") + " pushed=${s.pushed} pulled=${s.pulled} openMs=$opened probeMs=${s.probeMs} sessionMs=${s.totalMs}" +
-                        (lanFailure?.let { " lanFailure=$it" } ?: "")
+                        (lanFailure?.let { " lanFailure=$it" } ?: "") + " link=$linkKind linkMs=$linkMs"
                 }
             }
         } catch (failure: Exception) {
             outcome = failure.reasonName() + ":" + failure.javaClass.simpleName
             if (failures.isNotEmpty()) detail = "retried=${failures.joinToString(",")}"
+            lanDetail?.let { detail += " lanFailure=$it" }
+            // Progress at the point of failure: when the slot opened and when (and how) a link connected.
+            detail += " openMs=$openedMs link=$linkKind linkMs=$linkMs"
         } finally {
+            offer?.close()
             val now = SystemClock.elapsedRealtime()
             synchronized(BleWake) {
                 val gate = BleWake.gate(context)

@@ -70,4 +70,19 @@ class BluetoothTransportLogicTest {
         assertEquals(2.0, ExchangeSample(1_024, 1_024, 1_000, true).kibPerSecond!!, 1e-9)
         assertNull(ExchangeSample(1_024, 0, 1_000, false).kibPerSecond)
     }
+
+    @Test fun offerEchoesOnlyItsRequestTokenAndNeverParsesAsRequest() {
+        val token = byteArrayOf(1, 2, 3, 4)
+        val offer = BleRendezvous.encodeOffer(0x00BE, token)
+        assertEquals(8, offer.size)
+        assertEquals(0x00BE, BleRendezvous.parseOffer(offer, token))
+        assertNull(BleRendezvous.parseOffer(offer, byteArrayOf(1, 2, 3, 5)))
+        // An offer is not a version-1 hint or a version-2 request, so it can neither wake nor be dialled as one.
+        assertNull(BleRendezvous.parse(offer))
+        val request = BleRendezvous.encodeRequest(BleRendezvous.FLAG_L2CAP, 0x00BE, token)
+        assertNull(BleRendezvous.parseOffer(request, token))
+        assertNull(BleRendezvous.parseOffer(offer.copyOf(7), token))
+        assertNull(BleRendezvous.parseOffer(byteArrayOf(3, 0, 0, 0) + token, token))
+        assertNull(BleRendezvous.parseOffer(byteArrayOf(3, 1, 0, 0x10) + token, token))
+    }
 }

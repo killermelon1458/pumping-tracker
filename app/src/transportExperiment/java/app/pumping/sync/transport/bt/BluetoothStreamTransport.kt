@@ -162,6 +162,23 @@ internal class BluetoothStreamServer(
         }
     }
 
+    /** Sessions currently being served (accepted or adopted). */
+    val activeSessions: Int get() = synchronized(sessions) { sessions.size }
+
+    /**
+     * Serves an outbound socket this side connected (role reversal: we are the LE central but still
+     * answer requests). Same admission limit, bounds and close() behaviour as accepted sessions.
+     */
+    fun adopt(socket: BluetoothSocket): Boolean {
+        val admitted = synchronized(sessions) {
+            (!closed.get() && sessions.size < maxSessions).also { if (it) sessions.add(socket) }
+        }
+        if (!admitted) { runCatching { socket.close() }; return false }
+        metric(BtMetric("adopt", "SUCCESS", 0, channel = channel))
+        thread(name = "pumping-bt-session", isDaemon = true) { serve(socket) }
+        return true
+    }
+
     private fun serve(socket: BluetoothSocket) {
         val opened = SystemClock.elapsedRealtime()
         var result = "SUCCESS"
@@ -218,7 +235,11 @@ internal class BluetoothRoute(
     private val connectMillis: Long = 12_000,
     private val tuning: LinkTuning = LinkTuning.NONE,
     private val metric: (BtMetric) -> Unit = {},
+    /** A socket the peer connected to us (role reversal). Such a route never dials; losing it is final. */
+    adopted: BluetoothSocket? = null,
 ) : Closeable {
+    @Volatile private var adopted: BluetoothSocket? = adopted
+    private val adoptedOnly = adopted != null
     @Volatile private var tuner: LeLinkTuner? = null
     private val app = context.applicationContext
     private val lock = Mutex()
@@ -261,6 +282,14 @@ internal class BluetoothRoute(
         if (closed) throw TransportException(TransportFailure.UNAVAILABLE)
         if (socket?.isConnected == true) return
         retire()
+        if (adoptedOnly) {
+            val given = adopted ?: throw TransportException(TransportFailure.DISCONNECTED)
+            adopted = null
+            socket = given
+            output = BluetoothStream.output(given)
+            input = DataInputStream(BufferedInputStream(given.inputStream, 65_536))
+            return
+        }
         val fresh = BluetoothStream.socket(device, channel, psm)
         val start = SystemClock.elapsedRealtime()
         try {
@@ -337,6 +366,8 @@ internal class BluetoothRoute(
 
     override fun close() {
         closed = true
+        adopted?.let { runCatching { it.close() } }
+        adopted = null
         retire()
         workers.shutdown()
         deadlines.shutdownNow()

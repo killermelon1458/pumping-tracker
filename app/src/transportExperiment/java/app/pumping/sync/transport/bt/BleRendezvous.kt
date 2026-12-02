@@ -97,6 +97,31 @@ internal object BleRendezvous {
     const val FLAG_L2CAP = 1
     const val FLAG_LAN = 2
     private const val FLAG_MASK = FLAG_L2CAP or FLAG_LAN
+
+    /**
+     * Version 3 role-reversal offer from a woken peer: [3][0][PSM:2][request token:4]. It echoes the
+     * token of the request it answers, so only that initiator connects to it (filtered in hardware), and
+     * it carries nothing else. Version 3 never matches the version-2 wake filter, so an offer cannot wake
+     * anyone. Like every hint it is untrusted; the session is authenticated by E2EE.
+     */
+    const val VERSION_3: Byte = 3
+
+    fun encodeOffer(psm: Int, token: ByteArray): ByteArray {
+        require(psm in 1..0xFFFF && token.size == 4)
+        return byteArrayOf(VERSION_3, 0, (psm ushr 8).toByte(), psm.toByte()) + token
+    }
+
+    /** Returns the PSM of a well-formed offer for [token], or null. */
+    fun parseOffer(data: ByteArray?, token: ByteArray): Int? {
+        if (data == null || data.size != 8 || data[0] != VERSION_3 || data[1] != 0.toByte()) return null
+        if (!data.copyOfRange(4, 8).contentEquals(token)) return null
+        return (((data[2].toInt() and 0xFF) shl 8) or (data[3].toInt() and 0xFF)).takeIf { it != 0 }
+    }
+
+    /** Offloadable filter: version 3 and exactly this request token. */
+    fun offerFilter(token: ByteArray): ScanFilter = ScanFilter.Builder().setServiceData(SERVICE,
+        byteArrayOf(VERSION_3, 0, 0, 0) + token,
+        byteArrayOf(0xFF.toByte(), 0xFF.toByte(), 0, 0, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte())).build()
 }
 
 internal data class BleHint(
@@ -118,7 +143,8 @@ internal class BleAdvertiser(context: Context) : Closeable {
     /** Suspends until the controller confirms advertising, or throws a classified failure. */
     /** psm = 0 advertises a wake beacon instead of a listener hint. */
     /** [flags] non-null advertises a version-2 sync request instead of a version-1 hint. */
-    suspend fun start(psm: Int, token: ByteArray, lowLatency: Boolean = true, flags: Int? = null) {
+    /** [serviceData] non-null advertises exactly that primary-packet service data (version-3 offer). */
+    suspend fun start(psm: Int, token: ByteArray, lowLatency: Boolean = true, flags: Int? = null, serviceData: ByteArray? = null) {
         check(callback == null) { "Already advertising" }
         val le = try {
             adapter?.takeIf { it.isEnabled }?.bluetoothLeAdvertiser
@@ -135,10 +161,11 @@ internal class BleAdvertiser(context: Context) : Closeable {
         // hardware-filtered FIRST_MATCH delivery carries it even when no scan response was collected.
         // Version 1 keeps the UUID in the primary packet and the hint in the scan response.
         val data = AdvertiseData.Builder().setIncludeDeviceName(false).setIncludeTxPowerLevel(false).apply {
-            if (flags != null) addServiceData(BleRendezvous.SERVICE, BleRendezvous.encodeRequest(flags, psm, token))
+            if (serviceData != null) addServiceData(BleRendezvous.SERVICE, serviceData)
+            else if (flags != null) addServiceData(BleRendezvous.SERVICE, BleRendezvous.encodeRequest(flags, psm, token))
             else addServiceUuid(BleRendezvous.SERVICE)
         }.build()
-        val response = if (flags != null) null else AdvertiseData.Builder().setIncludeDeviceName(false).setIncludeTxPowerLevel(false)
+        val response = if (flags != null || serviceData != null) null else AdvertiseData.Builder().setIncludeDeviceName(false).setIncludeTxPowerLevel(false)
             .addServiceData(BleRendezvous.SERVICE, if (psm == 0) BleRendezvous.encodeBeacon(token) else BleRendezvous.encode(psm, token))
             .build()
         val started = withTimeoutOrNull(5_000) {
@@ -207,6 +234,35 @@ internal fun bleScan(context: Context, lowLatency: Boolean = true): Flow<BleHint
         .build()
     try {
         scanner.startScan(filters, settings, callback)
+    } catch (failure: SecurityException) {
+        throw TransportException(TransportFailure.PERMISSION, failure)
+    }
+    awaitClose { runCatching { scanner.stopScan(callback) } }
+}
+
+/**
+ * Bounded foreground scan, used only by an initiator during its own sync opportunity, for the
+ * role-reversal offer that echoes [token]. Emits (device, PSM). Stops when collection ends.
+ */
+internal fun offerScan(context: Context, token: ByteArray): Flow<Pair<BluetoothDevice, Int>> = callbackFlow {
+    val scanner = try {
+        context.applicationContext.getSystemService(BluetoothManager::class.java)?.adapter?.takeIf { it.isEnabled }?.bluetoothLeScanner
+    } catch (failure: SecurityException) {
+        throw TransportException(TransportFailure.PERMISSION, failure)
+    } ?: throw TransportException(TransportFailure.UNAVAILABLE)
+    val callback = object : ScanCallback() {
+        override fun onScanResult(callbackType: Int, result: ScanResult) {
+            val psm = BleRendezvous.parseOffer(result.scanRecord?.getServiceData(BleRendezvous.SERVICE), token) ?: return
+            trySend(result.device to psm)
+        }
+        override fun onScanFailed(errorCode: Int) {
+            close(TransportException(TransportFailure.UNAVAILABLE, BleFailure("scan", errorCode)))
+        }
+    }
+    val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+        .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES).build()
+    try {
+        scanner.startScan(listOf(BleRendezvous.offerFilter(token)), settings, callback)
     } catch (failure: SecurityException) {
         throw TransportException(TransportFailure.PERMISSION, failure)
     }

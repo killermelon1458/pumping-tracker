@@ -63,6 +63,8 @@ def state(rig, device):
         "charging": (re.search(r"mCharging=(\w+)", idle) or [None, None])[1],
         "bucket": sh(rig, device, "am", "get-standby-bucket", PACKAGE).strip(),
         "stopped": stopped.group(1) if stopped else None,
+        # Owner-controlled; recorded, never changed by this harness.
+        "batterySaver": "ON" if "Battery Saver is currently: ON" in power else "OFF",
     }
 
 
@@ -112,7 +114,8 @@ def trigger(rig, initiator, slot, args, timeout_ms):
     issued = time.time() * 1000
     if args.trigger == "activity":
         rig.adb(initiator, "shell", "am", "start", "-n", ACTIVITY, "--es", "slot", slot, "--es", "run", run,
-                "--es", "transports", args.transport, "--el", "timeout", str(timeout_ms))
+                "--es", "transports", args.transport, "--el", "timeout", str(timeout_ms),
+                "--ez", "reverse", "false" if getattr(args, "link", "race") == "forward" else "true")
         deadline = time.time() + timeout_ms / 1000 + 20
         result = None
         while time.time() < deadline:
@@ -155,6 +158,13 @@ class Responder:
         if self.args.simulate_unplug:
             sh(self.rig, self.device, "dumpsys", "battery", "unplug")
             bt.reserve(f"| {bt.now()} | transport | {self.device} | dumpsys battery unplug (simulated; lifecycle only, not energy) | device state change |")
+        self.saver = sh(self.rig, self.device, "settings", "get", "global", "low_power").strip()
+        self.saver_sticky = sh(self.rig, self.device, "settings", "get", "global", "low_power_sticky").strip()
+        if self.args.saver and self.args.saver != ("on" if self.saver == "1" else "off"):
+            # On the S21 (One UI) only the global setting takes effect; set-mode is ignored.
+            sh(self.rig, self.device, "settings", "put", "global", "low_power", "1" if self.args.saver == "on" else "0")
+            bt.reserve(f"| {bt.now()} | transport | {self.device} | Battery Saver {self.saver} -> {self.args.saver} (A/B; restored after run) | device setting change |")
+            self.changed_saver = True
         if self.args.bucket:
             self.bucket = sh(self.rig, self.device, "am", "get-standby-bucket", PACKAGE).strip()
             sh(self.rig, self.device, "am", "set-standby-bucket", PACKAGE, self.args.bucket)
@@ -162,6 +172,12 @@ class Responder:
         return self
 
     def __exit__(self, *_):
+        if getattr(self, "changed_saver", False):
+            sh(self.rig, self.device, "settings", "put", "global", "low_power", self.saver)
+            if self.saver_sticky not in ("null", ""):
+                sh(self.rig, self.device, "settings", "put", "global", "low_power_sticky", self.saver_sticky)
+            now = sh(self.rig, self.device, "settings", "get", "global", "low_power").strip()
+            bt.reserve(f"| {bt.now()} | transport | {self.device} | Battery Saver restored to {self.saver} (now {now}, sticky {self.saver_sticky}) | device setting restored |")
         if self.args.force_idle:
             sh(self.rig, self.device, "dumpsys", "deviceidle", "unforce")
         if self.args.bucket:
@@ -234,7 +250,7 @@ def one_trial(rig, args, slot, initiator, responder, totals, attempt_note=""):
         bt.reserve(f"| {bt.now()} | transport | {responder} | deviceidle unforce | device state restored |")
     session = next((fields(l) for l in log if " session result=" in l), None)
     wake = next((l for l in log if " wake " in l), None)
-    row = {"scan": args.scan, "scenario": args.direction, "transport": args.transport, "mode": args.mode, "trigger": args.trigger,
+    row = {"scan": args.scan, "link": args.link, "saverArg": args.saver, "budgetMs": args.budget, "scenario": args.direction, "transport": args.transport, "mode": args.mode, "trigger": args.trigger,
            "interrupt": args.interrupt if not attempt_note else "NONE", "attempt": attempt_note or "first",
            "idleSeconds": args.idle, "records": args.records, "responderBefore": before, "initiator": result,
            "responderSession": session, "foregroundClient": client, "responderAfter": idle_after,
@@ -251,7 +267,9 @@ def run(rig, args):
     totals = {initiator: 0, responder: 0}
     lan = wlan_ip(rig, initiator)
     if args.mode == "wake":
-        extras = {"wake-mode": "register", "wake-slot": slot, "wake-prefer": args.prefer, "wake-scan": args.scan}
+        extras = {"wake-mode": "register", "wake-slot": slot, "wake-prefer": args.prefer, "wake-scan": args.scan,
+                  "wake-reverse": "false" if args.link == "forward" else "true", "wake-link": args.link,
+                  "wake-budget": str(args.budget)}
         if "lan" in args.transport and lan:
             extras.update({"wake-lan-host": lan, "wake-lan-port": 38494})
         rig.instrument(responder, bt.WAKE_TEST, extras, 90)
@@ -302,6 +320,10 @@ def main():
     parser.add_argument("--bucket", choices=["active", "working_set", "frequent", "rare", "restricted"])
     parser.add_argument("--keep-registered", action="store_true")
     parser.add_argument("--scan", choices=["lowpower", "balanced"], default="lowpower", help="responder wake scan mode")
+    parser.add_argument("--budget", type=int, default=20000, help="responder session budget ms (<= 50000)")
+    parser.add_argument("--saver", choices=["on", "off"], help="temporarily set responder Battery Saver (restored)")
+    parser.add_argument("--link", choices=["race", "forward", "reverse"], default="race",
+                        help="L2CAP link: woken peer dials (forward), initiator dials the peer's offer (reverse), or race")
     parser.add_argument("--note", default="")
     parser.add_argument("--adb", default="/home/obtuse/Android/Sdk/platform-tools/adb")
     parser.add_argument("--output", default="dev-builds/transport-work/trials.jsonl")

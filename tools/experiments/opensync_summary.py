@@ -57,7 +57,7 @@ def main():
         failures = [ini(t, "failure") or (t.get("responderSession") or {}).get("result") for t in trials
                     if not ini(t, "completed")]
         print(f"\n== {run} {data['note'] or first.get('scenario')} | initiator {initiator} | {first['mode']}/{first['transport']}"
-              f"/{first.get('trigger')} scan={first.get('scan', 'lowpower')} idle={first['idleSeconds']}s | durable pass {passed}/{len(data['verify'])}")
+              f"/{first.get('trigger')} link={first.get('link', 'forward')} scan={first.get('scan', 'lowpower')} idle={first['idleSeconds']}s | durable pass {passed}/{len(data['verify'])}")
         print("  trigger->complete ms (final attempts):", stats([ini(t, "completeMs") for t in finals]))
         print("  host issue->complete ms:              ", stats([ini(t, "hostIssueToDoneMs") for t in finals]))
         print("  trigger->responder wake ms:           ", stats([t.get("triggerToWakeMs") for t in finals]))
@@ -73,10 +73,22 @@ def main():
         transports = defaultdict(int)
         for t in finals:
             transports[(t.get("responderSession") or {}).get("transport", "fg" if t.get("foregroundClient") else None)] += 1
+        links = defaultdict(int)
+        for t in finals:
+            links[(t.get("responderSession") or {}).get("link")] += 1
+        print("  responder links:", dict(links), "| saver (responder):",
+              sorted({str(t["responderBefore"].get("batterySaver")) for t in trials}))
+        reverse = [(ini(t, "reverseConnects"), ini(t, "reverseFailures")) for t in finals if ini(t, "reverseConnects") is not None]
+        if reverse:
+            print("  initiator reverse dials (connects, failures):", reverse)
+            reasons = sorted({r for t in finals for r in (ini(t, "reverseFailureReasons") or "").split(",") if r})
+            if reasons:
+                print("  reverse dial failures:", reasons[:8])
+        print("  responder retried:", sorted({(t.get("responderSession") or {}).get("retried") for t in finals}, key=str))
         print("  responder transports:", dict(transports), "| responder after:",
-              sorted({(t["responderAfter"].get("procState"), t["responderAfter"].get("appWakeLocks")) for t in trials}))
+              sorted({(t["responderAfter"].get("procState"), t["responderAfter"].get("appWakeLocks")) for t in trials}, key=str))
         states = sorted({(t["responderBefore"].get("wakefulness"), t["responderBefore"].get("deepIdle"),
-                          t["responderBefore"].get("lightIdle"), t["responderBefore"].get("pid") is None) for t in trials})
+                          t["responderBefore"].get("lightIdle"), t["responderBefore"].get("pid") is None) for t in trials}, key=str)
         print("  responder before (wakefulness, deep, light, processDead):", states)
         if failures:
             print("  incomplete attempts:", failures)

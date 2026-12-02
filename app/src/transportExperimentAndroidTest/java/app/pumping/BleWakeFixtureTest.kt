@@ -36,7 +36,10 @@ class BleWakeFixtureTest {
                         }
                     }
                     BleWake.enable(context, slot, JSONObject().put("prefer", args.getString("wake-prefer") ?: "auto")
-                        .put("interrupt", args.getString("wake-interrupt") ?: "NONE"), lowPower)
+                        .put("interrupt", args.getString("wake-interrupt") ?: "NONE")
+                        .put("reverse", (args.getString("wake-reverse") ?: "true").toBoolean())
+                        .put("link", args.getString("wake-link") ?: "race")
+                        .put("budgetMs", (args.getString("wake-budget") ?: "20000").toLong()), lowPower)
                 }
                 emit(JSONObject().put("registered", status))
             }

@@ -1,0 +1,105 @@
+# BLE-assisted synchronization qualification (cycle 2)
+
+Companion to [ADDITIONAL_TRANSPORT_QUALIFICATION.md](ADDITIONAL_TRANSPORT_QUALIFICATION.md). Question under test: is BLE-assisted synchronization reliable, controllable and inexpensive enough to be Pumping Tracker's principal infrastructure-independent reachability mechanism? Everything is synthetic, uses the isolated `.xport` experiment identity, and is recorded in `dev-builds/transport-work/trials.jsonl` (local, ignored). Summaries come from `tools/experiments/opensync_summary.py`.
+
+**Power caveat for every result in this document:** unless a row says otherwise, both phones were on USB power (the S21 charging; the tablet USB-powered and "not charging" at about 84 %). `dumpsys battery unplug` is used only as a lifecycle simulation that lets Doze advance. It is not an energy measurement.
+
+## 1. What the cycle-1 wake trials did and did not establish
+
+The cycle-1 numbers came from `tools/experiments/bt_transport_trials.py` (`wake`, `wakesync`). The source of those harnesses and the recorded conditions were re-examined:
+
+| Aspect | Cycle-1 method | Consequence |
+|---|---|---|
+| Sender | Instrumentation fixture (`wake-send`), not an app launch | Did not measure "the user opens the app" |
+| Direction | Push only: the sender's records were delivered to the woken receiver | **Retrieval from a sleeping peer was not tested** |
+| Receiver orientation | Tablet 6 runs, S21 3 runs | — |
+| S21 receiver state | `mWakefulness=Awake`: the owner's setting `stay_on_while_plugged_in=7` with no lock credential, so the screen was on and unlocked | The S21 was **not sleeping**; its 3 "process-dead" runs were screen-on |
+| Tablet receiver state | Screen off, secure keyguard, USB-powered; `deviceidle` ACTIVE because it counts as charging | Never in natural Doze. The forced-idle rows were `deviceidle force-idle` (a simulation) |
+| "Process dead" | Killed at the end of the preparing instrumentation; `pidof` empty. The package `stopped` flag stays `false` (verified now) | Equivalent to an ordinary kill, not to LMK reclamation after a long idle |
+| "Force-stop" rows | Genuine `am force-stop` 2 s after registration, with no ADB start command before the wake | Genuine force-stop, but the stopped flag was not inspected at the time. Re-examined in §6 |
+| ADB during the exchange | None on the receiver between registration and the post-trial read | Valid |
+| Receiver work | `goAsync()` broadcast window: L2CAP listener and advertiser, then the sender connects | The receiver had to advertise and the sender had to scan again, which added a second discovery phase |
+| Unexplained S21 slowness | "Wake → serving ≈ 6 s", cause unknown | Now attributed to the cold `SecurePreview.open` on the S21 (see §4) |
+
+Conclusion: cycle 1 established delivery to a screen-off, locked, process-dead, USB-powered tablet. It did not establish the principal scenario, which needs retrieval, app-open initiation, a genuinely sleeping S21, natural Doze and durable completion on both sides.
+
+## 2. Cycle-2 design (experiment source set only)
+
+```
+Opener (user opens app)                        Sleeping peer (process dead, screen off)
+ ├─ L2CAP listener (+ LAN listener if offered)
+ ├─ advertise v2 request ≤ 30 s ───────────────▶ OS-held filtered scan (FIRST_MATCH, low power)
+ │    [2][flags][PSM][4-byte random token]        └─ PendingIntent → BleWakeReceiver (cold process start)
+ │                                                    ├─ WakeGate: enabled? new token? cooldown? budget?
+ │                                                    ├─ goAsync(): ≤ 20 s total
+ │                                                    ├─ open isolated synthetic slot (Room + Keystore)
+ │◀──────────────── connect back (L2CAP to the advertiser's device/PSM, or LAN via stored pairing route)
+ │◀── DELIVER probe ─────────▶ E2EE connect challenge (authenticates the opener)
+ │◀── DELIVER group … ───────▶ peer's pending groups → applied durably here → E2EE receipts
+ │◀── PULL / RECEIPT … ──────▶ opener's pending groups → applied durably there → receipts confirmed here
+ │◀── PULL → EMPTY            session complete on both sides
+ └─ stop advertising and listeners                └─ finish(); the process becomes cached (no service, no wakelock)
+```
+
+- `session/SyncSession.kt`: the `[op][payload]` frame (DELIVER, PULL, RECEIPT) carries E2EE envelopes only. The opener's PULL answers come from its **unmodified** `SecurePreview.send` running over a reverse `OpaqueRoute`, so the stored ciphertext, receipt verification, `preview_confirmed` bookkeeping and duplicate handling are the engine's own.
+- **Completion criterion:** the opener records completion only when the peer's PULL finds nothing left. By then every peer push has been applied and receipted, and every opener group has a verified receipt, which the peer sends only after it has applied the group. After each trial the harness independently checks both phones (`secure-verify`: equal synthetic counts and `pending=0` on both).
+- `session/OpenSync.kt`: `OpenSyncActivity` stands in for opening the app. It is explicit-launch only and requires `DUMP`, so only the shell can start it. It starts listeners and the advertisement before opening its database, and it stops everything at completion or after 30 s.
+- `bt/BleWake.kt`: registration, disable (flag first, then `stopScan` plus `PendingIntent.cancel()`), the receiver, the connect-back session, and `BleWakeRestoreReceiver` (`BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`).
+- `bt/WakeGate.kt`: admission control (unit-tested, 9 tests).
+
+## 3. Background execution mechanism (audit)
+
+Chain on the sleeping peer: the Bluetooth stack matches the offloaded filter and sends the app's mutable, explicit `PendingIntent`. ActivityManager starts the app process (cold start: about 1.5 s from process start to `onReceive` on both phones) and runs `BleWakeReceiver.onReceive` on the main thread. The receiver reads small config and gate files, then calls `goAsync()`. A coroutine on `Dispatchers.IO` opens the Room database and the Keystore-wrapped E2EE identity of the isolated slot, connects out, runs the session, writes the gate state and calls `finish()`. The process is then an ordinary cached process.
+
+| Dependency asked about | Present in the experiment? | Evidence |
+|---|---|---|
+| An already active application process | **No** | `pidof` was empty before every trigger; the log shows `sinceProcessStartMs≈1.5 s` at `onReceive` |
+| A visible activity | **No** on the sleeping side | No activity is launched; the tablet stays keyguard-locked and screen-off |
+| Instrumentation | **No** during the exchange | Instrumentation is used only for setup (pairing, enable, seeding) before the idle period and for verification after it, and the process is dead before each trigger |
+| Foreground services | **No** | The merged manifest has no `FOREGROUND_SERVICE` permission and no service of ours |
+| Wake locks | **No app wake lock** | The merged manifest has no `WAKE_LOCK` permission, so the app cannot hold one. The platform keeps the broadcast in flight while `goAsync()` is pending; no app wake lock was seen after a session (`responderAfter.appWakeLocks=0`) |
+| WorkManager / JobScheduler | **No** | Not used on either side |
+| ADB commands during the exchange | **No** on the sleeping side | The harness reads the sleeping phone only before the trigger (`pidof`, `dumpsys` power, deviceidle and package state) and after completion. On the opener, `am start` simulates the user's tap, and the opener's result file is polled with `run-as cat` |
+| Battery-optimisation exemptions | **No** | Not on the deviceidle allowlist; not requested. Standby buckets are recorded per trial |
+| An unlocked screen | **No** | Tablet: secure keyguard throughout. S21 as sleeping peer: screen off (owner's `stay_on` temporarily 0, then restored) |
+| Credential-protected storage | **Yes, by design** | The slot and keys live in CE storage, so nothing can run before the first unlock after a reboot (accepted) |
+| Execution bound | `goAsync()` | A background broadcast must finish within 60 s or it is treated as an ANR. The session budget is 20 s; observed responder work was about 5–12 s |
+
+## 4. Sleeping-peer results
+
+Interval: `am start` of the opener's sync activity (the stand-in for the user opening the app) → the opener records durable completion (the peer's PULL found nothing left). Every pass is also independently verified on both phones afterwards (equal synthetic counts, `pending=0` on both). Nearest-rank statistics. Idle period before each trigger 20 s with the peer's process dead and its screen off.
+
+### 4.1 Orientation A — S21 opens, tablet sleeping (keyguard-locked, process dead)
+
+| Configuration | Durable pass | Median | p90 / max |
+|---|---|---|---|
+| Pull (peer has 5 new records) | 5/5 | 9.0 s | 10.6 s |
+| Push (opener has 5 new records) | 5/5 | 9.1 s | 15.5 s |
+| Both directions | 5/5 | 15.4 s | 22.3 s |
+| No change | 5/5 | 7.6 s | 11.6 s |
+| Interrupted after pull, then retried | 3/3 | 6.9 s | 7.2 s |
+| Interrupted during push, then retried | 3/3 | 6.6 s | — |
+| BLE wake + LAN payload | 5/5 | 14.5 s | 18.7 s |
+| Foreground L2CAP (both awake) | 5/5 | 12.4 s | 16.5 s |
+| Foreground LAN (both awake) | 5/5 | 11.0 s | 15.4 s |
+
+Parts (medians): trigger → peer process woken 3–4.4 s; peer slot open 1.4–2.3 s; peer CPU 3.7–9.2 s. After every trial the peer was back at procState 19 (cached empty) with no app wake lock.
+
+### 4.2 Orientation B — tablet opens, S21 sleeping
+
+| Configuration (run) | Durable pass | Notes |
+|---|---|---|
+| BLE wake + LAN, Battery Saver off (10a2e7bb) | **5/5** | median 18.1 s, p90 36.3 s; peer open 8.3 s median |
+| BLE wake + LAN, owner's Battery Saver on (4c32e4ed) | 0/3 | background network blocked (`blocked=BATTERY_SAVER`) |
+| BLE wake + L2CAP race, saver off, 45 s budget (f0aae947) | 0/5 | Tab→S21 reverse dials refused in 0.4–1.3 s; S21→Tab forward dials TIMEOUT |
+| BLE wake + L2CAP race, saver on, 45 s budget (2b71c32d) | 0/5 | same failure pattern |
+| BLE wake + L2CAP reverse only, saver off (b64b115b) | 0/5 | same |
+| Foreground LAN (first matrix) | 5/5 | |
+| Foreground L2CAP (first matrix) | 0/5 | connect TIMEOUT |
+
+With the S21 asleep, no L2CAP link could be established in either direction on this pair. The wake itself works, but trigger → wake was slow and variable on the sleeping S21 (median 5–36 s across runs), and some triggers produced no session within the opener's window.
+
+### 4.3 Stack degradation and the role-reversal fix
+
+The first role-reversal implementation dialled the offer once per scan hit (about 1/s, 30–60 failures per trial). After that batch every L2CAP connection *to* the S21 was refused, including the foreground control, until the S21's Bluetooth was cycled; that batch (20:48) is excluded. The dials are now bounded (4 per opportunity, 1/2/4 s backoff), and the woken peer's forward dial retries inside the race. With that fix orientation A passes again (72808fbf: **5/5**, median 12.0 s, p90 23.7 s; 3 sessions on the reverse link, 2 forward). A foreground health check (Tab dials S21, 2 trials) run between configurations still degraded over the orientation-B runs (2/2 → 1/2 → 0/2 → 1/2 → 0/2) and recovered to 2/3 after a Bluetooth cycle. Its baseline is about 2/3. **The S21's LE peripheral role is unreliable on this pair, and it degrades further after sleeping-S21 sessions; production must not depend on any one LE connection direction, and needs a non-BLE payload path (LAN) whenever one exists.**
+

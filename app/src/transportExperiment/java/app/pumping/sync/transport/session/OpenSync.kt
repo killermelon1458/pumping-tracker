@@ -12,16 +12,20 @@ import app.pumping.sync.transport.OpaqueSocketTransport
 import app.pumping.sync.transport.bt.BleAdvertiser
 import app.pumping.sync.transport.bt.BleRendezvous
 import app.pumping.sync.transport.bt.BluetoothChannel
+import app.pumping.sync.transport.bt.BluetoothStream
 import app.pumping.sync.transport.bt.BluetoothStreamServer
+import app.pumping.sync.transport.bt.offerScan
 import app.pumping.sync.transport.bt.reasonName
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -43,11 +47,17 @@ internal class OpenSyncInitiator(
     private val timeoutMillis: Long = 30_000,
     private val lowLatency: Boolean = true,
     private val lanPort: Int = LAN_PORT,
+    /** Accept a woken peer's role-reversal offer (we dial it) in addition to its connect-back. */
+    private val reverse: Boolean = true,
 ) {
     init { require(l2cap || lan) }
 
     suspend fun run(triggerElapsed: Long = SystemClock.elapsedRealtime()): JSONObject {
         val outcomes = ConcurrentHashMap<String, Int>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val reverseConnects = AtomicInteger()
+        val reverseFailures = AtomicInteger()
+        val reverseReasons = java.util.concurrent.ConcurrentLinkedQueue<String>()
         val result = JSONObject().put("l2cap", l2cap).put("lan", lan)
         fun mark(name: String) = result.put(name, SystemClock.elapsedRealtime() - triggerElapsed)
         // Listeners and the advertisement start first; opening the database and keys overlaps with the
@@ -64,8 +74,43 @@ internal class OpenSyncInitiator(
             listener = socket?.listen(null, lanPort, ::handle)
             BleAdvertiser(context).use { advertiser ->
                 val flags = (if (l2cap) BleRendezvous.FLAG_L2CAP else 0) or (if (lan) BleRendezvous.FLAG_LAN else 0)
-                advertiser.start(server?.psm ?: 0, BleRendezvous.newToken(), lowLatency, flags)
+                val token = BleRendezvous.newToken()
+                advertiser.start(server?.psm ?: 0, token, lowLatency, flags)
                 mark("advertisingMs")
+                // Role reversal: while the opportunity lasts, dial an offer that echoes our token (hardware
+                // filtered) whenever no session is in progress. Bounded by this opportunity's scope.
+                val bt = server
+                val offers = if (bt != null && reverse) scope.launch {
+                    // Bounded: an unbounded dial-per-scan-hit loop (about one dial a second) left the
+                    // S21's LE stack refusing every L2CAP connection until Bluetooth was cycled.
+                    var dials = 0
+                    var nextDialAt = 0L
+                    offerScan(context, token).conflate().collect { (device, psm) ->
+                        if (bt.activeSessions > 0 || dials >= MAX_REVERSE_DIALS) return@collect
+                        if (SystemClock.elapsedRealtime() < nextDialAt) return@collect
+                        dials++
+                        val started = SystemClock.elapsedRealtime()
+                        val socket = runCatching { BluetoothStream.socket(device, BluetoothChannel.L2CAP_LE, psm) }.getOrNull()
+                            ?: return@collect
+                        // Blocking connect on its own thread; on timeout, closing the socket unblocks it.
+                        val dial = CompletableDeferred<Boolean>()
+                        kotlin.concurrent.thread(name = "pumping-bt-dial", isDaemon = true) {
+                            val outcome = runCatching { socket.connect() }
+                            outcome.exceptionOrNull()?.let { reverseReasons += dialReason(it, SystemClock.elapsedRealtime() - started) }
+                            dial.complete(outcome.isSuccess)
+                        }
+                        val connected = withTimeoutOrNull(8_000) { dial.await() } == true
+                        if (connected && bt.adopt(socket)) {
+                            reverseConnects.incrementAndGet()
+                            if (!result.has("reverseConnectMs")) result.put("reverseConnectMs", SystemClock.elapsedRealtime() - triggerElapsed)
+                            result.put("reverseDialMs", SystemClock.elapsedRealtime() - started)
+                        } else {
+                            runCatching { socket.close() }
+                            reverseFailures.incrementAndGet()
+                            nextDialAt = SystemClock.elapsedRealtime() + (1_000L shl (dials - 1))
+                        }
+                    }
+                } else null
                 SecurePreview.open(context, slot, { event ->
                     if (event.operation == Observation.SECURE_ACCEPTANCE) outcomes.merge(event.result.name, 1, Int::plus)
                 }).use { preview ->
@@ -83,6 +128,7 @@ internal class OpenSyncInitiator(
                     session.summary().firstRequestElapsed?.let { result.put("firstRequestMs", it - triggerElapsed) }
                     result.put("pulledByPeer", session.summary().pulledOut).put("rejected", session.summary().rejected)
                     advertiser.close()
+                    offers?.cancel()
                     delay(300) // let the final EMPTY reply flush before closing
                     listener?.close()
                     server?.close()
@@ -93,13 +139,16 @@ internal class OpenSyncInitiator(
         } catch (failure: Exception) {
             result.put("completed", false).put("failure", failure.reasonName() + ":" + failure.javaClass.simpleName)
         } finally {
+            scope.cancel()
             ready.cancel()
             listener?.close()
             socket?.close()
             server?.close()
             host?.close()
         }
-        return result.put("acceptance", JSONObject(outcomes.toMap())).put("cpuMs", Process.getElapsedCpuTime())
+        return result.put("reverseConnects", reverseConnects.get()).put("reverseFailures", reverseFailures.get())
+            .put("reverseFailureReasons", reverseReasons.joinToString(","))
+            .put("acceptance", JSONObject(outcomes.toMap())).put("cpuMs", Process.getElapsedCpuTime())
             .put("sinceProcessStartMs", SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime())
             .put("doneWallMs", System.currentTimeMillis())
     }
@@ -107,6 +156,13 @@ internal class OpenSyncInitiator(
     companion object {
         /** Experiment-only port, distinct from the preview LAN port so the official app is never contacted. */
         const val LAN_PORT = 38494
+        /** Reverse dials per opportunity; failures back off 1 s, 2 s, 4 s. */
+        const val MAX_REVERSE_DIALS = 4
+
+        /** Exception class, message without hardware addresses, and how long the dial took. */
+        fun dialReason(failure: Throwable, ms: Long): String =
+            failure.javaClass.simpleName + "(" + (failure.message ?: "").replace(Regex("([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}"), "<addr>")
+                .replace(",", ";").take(60) + ")@" + ms + "ms"
         fun resultFile(context: Context, run: String) = File(File(context.noBackupFilesDir, "open-sync").apply { mkdirs() },
             "$run.json")
     }
@@ -130,7 +186,7 @@ class OpenSyncActivity : Activity() {
         val processStart = Process.getStartElapsedRealtime()
         scope.launch(Dispatchers.IO) {
             val result = OpenSyncInitiator(applicationContext, slot, "l2cap" in transports, "lan" in transports,
-                intent.getLongExtra("timeout", 30_000)).run(created)
+                intent.getLongExtra("timeout", 30_000), reverse = intent.getBooleanExtra("reverse", true)).run(created)
             result.put("activityCreatedAfterProcessStartMs", created - processStart).put("startWallMs",
                 System.currentTimeMillis() - (SystemClock.elapsedRealtime() - created))
             OpenSyncInitiator.resultFile(applicationContext, run).writeText(result.toString())

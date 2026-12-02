@@ -190,16 +190,20 @@ def t_doze(ctx):
 
 
 def t_saver(ctx):
+    original = ctx.sh("settings", "get", "global", "low_power").strip()
+    sticky = ctx.sh("settings", "get", "global", "low_power_sticky").strip()
     unplugged(ctx)
     try:
         ctx.sh("settings", "put", "global", "low_power", "1")
-        ctx.note("battery saver on (settings global low_power 1)")
+        ctx.note(f"Battery Saver on (settings global low_power 1; was {original})")
         time.sleep(3)
         for transport in ("l2cap", "lan"):
             ctx.probe("saver", "battery saver on", transport=transport)
     finally:
-        ctx.sh("settings", "put", "global", "low_power", "0")
-        ctx.note("battery saver off (low_power 0)", "device state restored")
+        ctx.sh("settings", "put", "global", "low_power", original if original in ("0", "1") else "0")
+        if sticky not in ("null", ""):
+            ctx.sh("settings", "put", "global", "low_power_sticky", sticky)
+        ctx.note(f"Battery Saver restored to {original}", "device state restored")
         replug(ctx)
 
 
@@ -254,6 +258,9 @@ def t_offload(ctx):
     """Passive diagnostics: is the registered filter offloaded, and how is the scan accounted?"""
     gatt = ctx.sh("dumpsys", "bluetooth_manager", timeout=90).splitlines()
     stats = ctx.sh("dumpsys", "batterystats", PACKAGE, timeout=90).splitlines()
+    allow = ctx.sh("dumpsys", "deviceidle", "whitelist")
+    ctx.rig.record(ctx.R, "ALLOWLIST", {"xportOnDeviceIdleAllowlist": PACKAGE in allow,
+                                         "bucket": ctx.sh("am", "get-standby-bucket", PACKAGE).strip()})
     ctx.rig.record(ctx.R, "OFFLOAD", {
         "bluetoothManager": redacted(gatt, ("offload", "apcf", "filter", "tracking", "batch", "scanner", "xport",
                                              "scan mode", "le scan", "duty", "opportunistic", "pendingintent")),
