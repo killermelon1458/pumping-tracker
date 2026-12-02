@@ -200,3 +200,28 @@ All rows below: S21 asleep (process dead, screen off), **owner's Battery Saver o
 - **Long Doze.** In these USB runs the phones were in light idle only.
 
 **Recommendation for integration:** the woken peer runs its session in an expedited job. Use a network constraint only when LAN is offered; BLE-only needs none. `WakeGate` stays in front of `schedule()`.
+
+## 7. Self-contained qualification app: autonomous validation (cycle 3, workstreams 4–5)
+
+- **APK:** `ca164cb`, archived at `dev-builds/transport-work/artifacts/pumping-xport-qualification-ca164cb.apk` (SHA-256 `705fdc2e…6e8375`). The copy on both lab phones is byte-identical.
+- **How it was driven:** the real installed UI, through uiautomator taps over USB (`tools/experiments/qual_ui.py`), not instrumentation.
+- **Final clean pass (2026-12-02 13:3x): all 10 steps passed.**
+  - startup on both phones;
+  - denied permissions → blocker shown, UNSUPPORTED recorded, re-grant;
+  - reset;
+  - trust-on-first-use pairing, including refusal of a second pairing;
+  - endurance in both roles, with transport outcomes recorded as they were;
+  - cancel, followed by a working next test;
+  - process death (`am kill`) → INTERRUPTED and a banner;
+  - sleeping-peer sync in both directions, including the S21 asleep under the owner's Battery Saver;
+  - copy summary, file export (valid JSON, no hardware addresses) and ADB retrieval;
+  - light and dark screens.
+- **Bugs found by validation and fixed:**
+  - the running state stuck after cancel (a `withContext` in a cancelled coroutine), which ignored every later test;
+  - the endurance host reporting PASS with 0 connections served;
+  - timeouts recorded as user cancels;
+  - the progress card off-screen;
+  - the wake button enabled while unpaired.
+- **Transport observation:** with the tablet dialling the S21, endurance occasionally completes 18–19 of 20 cycles. The S21-dials-tablet direction was 20/20 in every run. After about two hours of UI testing there were 0 stuck LE links.
+- **Lab-only affordance:** a private marker file (created through `run-as` only) lets the screen show over a secure keyguard, so the tablet could be driven. It was removed after validation.
+- **Not validated by automation:** the Android 8–9 "unsupported" path (no device) and a genuinely first-time permission dialog.
