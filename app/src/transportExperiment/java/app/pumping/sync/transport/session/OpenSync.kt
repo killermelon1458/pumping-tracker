@@ -49,6 +49,7 @@ internal class OpenSyncInitiator(
     private val lanPort: Int = LAN_PORT,
     /** Accept a woken peer's role-reversal offer (we dial it) in addition to its connect-back. */
     private val reverse: Boolean = true,
+    private val releaseLinks: Boolean = true,
 ) {
     init { require(l2cap || lan) }
 
@@ -58,6 +59,8 @@ internal class OpenSyncInitiator(
         val reverseConnects = AtomicInteger()
         val reverseFailures = AtomicInteger()
         val reverseReasons = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        // Peers we dialled whose LE link existed (connected, or refused quickly): released at the end.
+        val dialledLinks = java.util.concurrent.ConcurrentHashMap<String, android.bluetooth.BluetoothDevice>()
         val result = JSONObject().put("l2cap", l2cap).put("lan", lan)
         fun mark(name: String) = result.put(name, SystemClock.elapsedRealtime() - triggerElapsed)
         // Listeners and the advertisement start first; opening the database and keys overlaps with the
@@ -96,6 +99,8 @@ internal class OpenSyncInitiator(
                         val dial = CompletableDeferred<Boolean>()
                         kotlin.concurrent.thread(name = "pumping-bt-dial", isDaemon = true) {
                             val outcome = runCatching { socket.connect() }
+                            if (outcome.isSuccess || SystemClock.elapsedRealtime() - started < app.pumping.sync.transport.bt.LeLinkRelease.REFUSED_WITHIN_MS)
+                                dialledLinks[device.address] = device
                             outcome.exceptionOrNull()?.let { reverseReasons += dialReason(it, SystemClock.elapsedRealtime() - started) }
                             dial.complete(outcome.isSuccess)
                         }
@@ -145,6 +150,9 @@ internal class OpenSyncInitiator(
             socket?.close()
             server?.close()
             host?.close()
+            if (releaseLinks) result.put("linkRelease", dialledLinks.values.joinToString(",") {
+                app.pumping.sync.transport.bt.LeLinkRelease.release(context, it)
+            })
         }
         return result.put("reverseConnects", reverseConnects.get()).put("reverseFailures", reverseFailures.get())
             .put("reverseFailureReasons", reverseReasons.joinToString(","))
@@ -186,7 +194,8 @@ class OpenSyncActivity : Activity() {
         val processStart = Process.getStartElapsedRealtime()
         scope.launch(Dispatchers.IO) {
             val result = OpenSyncInitiator(applicationContext, slot, "l2cap" in transports, "lan" in transports,
-                intent.getLongExtra("timeout", 30_000), reverse = intent.getBooleanExtra("reverse", true)).run(created)
+                intent.getLongExtra("timeout", 30_000), reverse = intent.getBooleanExtra("reverse", true),
+                releaseLinks = intent.getBooleanExtra("release", true)).run(created)
             result.put("activityCreatedAfterProcessStartMs", created - processStart).put("startWallMs",
                 System.currentTimeMillis() - (SystemClock.elapsedRealtime() - created))
             OpenSyncInitiator.resultFile(applicationContext, run).writeText(result.toString())

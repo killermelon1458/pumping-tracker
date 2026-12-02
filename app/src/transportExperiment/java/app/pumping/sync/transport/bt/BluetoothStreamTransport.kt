@@ -237,6 +237,8 @@ internal class BluetoothRoute(
     private val metric: (BtMetric) -> Unit = {},
     /** A socket the peer connected to us (role reversal). Such a route never dials; losing it is final. */
     adopted: BluetoothSocket? = null,
+    /** Experiment switch for the A/B comparison; production would always release. */
+    private val releaseLinks: Boolean = true,
 ) : Closeable {
     @Volatile private var adopted: BluetoothSocket? = adopted
     private val adoptedOnly = adopted != null
@@ -249,6 +251,14 @@ internal class BluetoothRoute(
     @Volatile private var output: DataOutputStream? = null
     @Volatile private var input: DataInputStream? = null
     @Volatile private var closed = false
+    /** An LE link to the peer existed at some point (connected, or a channel was refused quickly). */
+    @Volatile private var linkTouched = false
+    /** A connect was cancelled mid-flight (a race loser); the link may have formed just before. */
+    @Volatile private var connectAborted = false
+
+    /** Outcome of the post-session link release (see LeLinkRelease), for diagnostics. */
+    @Volatile var releaseOutcome: String = "-"
+        private set
 
     val connected: Boolean get() = socket?.isConnected == true
 
@@ -296,10 +306,14 @@ internal class BluetoothRoute(
             blocking(connectMillis, fresh) { fresh.connect() }
         } catch (failure: Exception) {
             runCatching { fresh.close() }
+            val elapsed = SystemClock.elapsedRealtime() - start
+            if (failure is kotlinx.coroutines.CancellationException) connectAborted = true
+            else if (failure.reasonName() != "TIMEOUT" && elapsed < LeLinkRelease.REFUSED_WITHIN_MS) linkTouched = true
             metric(BtMetric("connect", failure.reasonName(), SystemClock.elapsedRealtime() - start, channel = channel))
             throw failure
         }
         socket = fresh
+        linkTouched = true
         output = BluetoothStream.output(fresh)
         input = DataInputStream(BufferedInputStream(fresh.inputStream, 65_536))
         metric(BtMetric("connect", "SUCCESS", SystemClock.elapsedRealtime() - start, channel = channel,
@@ -371,6 +385,18 @@ internal class BluetoothRoute(
         retire()
         workers.shutdown()
         deadlines.shutdownNow()
+        // We dialled: release the LE link so it does not outlive the session (see LeLinkRelease).
+        if (!adoptedOnly && linkTouched && channel == BluetoothChannel.L2CAP_LE && releaseLinks) {
+            linkTouched = false
+            releaseOutcome = LeLinkRelease.release(app, device)
+            metric(BtMetric("release", releaseOutcome.substringBefore('@'), 0, channel = channel))
+        } else if (!adoptedOnly && connectAborted && channel == BluetoothChannel.L2CAP_LE && releaseLinks) {
+            // Race loser (measured: a cancelled dial left a stuck link). Off the caller's path, because the
+            // race waits for its losers before the winner's session starts. Bounded by LeLinkRelease.
+            connectAborted = false
+            releaseOutcome = "async"
+            kotlin.concurrent.thread(name = "pumping-bt-release", isDaemon = true) { LeLinkRelease.release(app, device) }
+        }
     }
 }
 

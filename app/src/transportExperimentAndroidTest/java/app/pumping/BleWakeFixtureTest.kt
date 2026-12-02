@@ -38,6 +38,8 @@ class BleWakeFixtureTest {
                     BleWake.enable(context, slot, JSONObject().put("prefer", args.getString("wake-prefer") ?: "auto")
                         .put("interrupt", args.getString("wake-interrupt") ?: "NONE")
                         .put("reverse", (args.getString("wake-reverse") ?: "true").toBoolean())
+                        .put("release", (args.getString("wake-release") ?: "true").toBoolean())
+                        .put("exec", args.getString("wake-exec") ?: "broadcast")
                         .put("link", args.getString("wake-link") ?: "race")
                         .put("budgetMs", (args.getString("wake-budget") ?: "20000").toLong()), lowPower)
                 }

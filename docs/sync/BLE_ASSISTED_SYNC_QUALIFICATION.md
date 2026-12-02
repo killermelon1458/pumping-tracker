@@ -103,3 +103,68 @@ With the S21 asleep, no L2CAP link could be established in either direction on t
 
 The first role-reversal implementation dialled the offer once per scan hit (about 1/s, 30–60 failures per trial). After that batch every L2CAP connection *to* the S21 was refused, including the foreground control, until the S21's Bluetooth was cycled; that batch (20:48) is excluded. The dials are now bounded (4 per opportunity, 1/2/4 s backoff), and the woken peer's forward dial retries inside the race. With that fix orientation A passes again (72808fbf: **5/5**, median 12.0 s, p90 23.7 s; 3 sessions on the reverse link, 2 forward). A foreground health check (Tab dials S21, 2 trials) run between configurations still degraded over the orientation-B runs (2/2 → 1/2 → 0/2 → 1/2 → 0/2) and recovered to 2/3 after a Bluetooth cycle. Its baseline is about 2/3. **The S21's LE peripheral role is unreliable on this pair, and it degrades further after sleeping-S21 sessions; production must not depend on any one LE connection direction, and needs a non-BLE payload path (LAN) whenever one exists.**
 
+
+## 5. Bluetooth connection degradation: investigation (cycle 3)
+
+### 5.1 Symptom
+Connection reliability to the S21 fell during long batches (foreground health check 2/2 → 0/2) and recovered only after a Bluetooth restart. The degradation persisted after the app's processes had exited.
+
+### 5.2 Lead examined: issuetracker 585982489
+Public report: accepted LE CoC sockets leak **app-process** file descriptors. On every release `acceptSocket()` never closes the descriptor it receives; since Gerrit 3443999 (b/386834325, Android 16 branches), `close()` is also a no-op once `read()` has returned end of stream. The reporter observed +1 descriptor per connection (Pixel, Android 14) and +2 per connection (Samsung, Android 16, read-to-EOF). Status and fix are not visible in the public data.
+
+Applicability, measured with `tools/experiments/bt_endurance.py` (bare `BluetoothServerSocket`, sequential cycles, descriptor counts from `/proc/self/fd` after every connection):
+
+| Host (accepting side) | Close policy | Cycles | Host app descriptors (start → end) | Socket descriptors |
+|---|---|---|---|---|
+| S21, API 34 | read to EOF, then close (our transport) | 10/10 | 93 → 92 | 8 → 8 |
+| S21, API 34 | close right after reply | 10/10 | 93 → 92 | 8 → 8 |
+| Tab S6, API 32 | read to EOF, then close | 10/10 | 83 → 82 | 8 → 8 |
+| Tab S6, API 32 (with GATT release) | read to EOF, then close | 5/5 | 83 → 82 | 8 → 8 |
+
+**Not reproduced on either test device.** A descriptor leak would also be released when the process exits, so it could not explain degradation that outlives the process. The lead stays relevant for Android 16 devices, where an application-level end-of-stream marker (close before `read()` returns −1) is the reporter's workaround. Our session protocol already knows when a session is complete, so the accepting side can close first.
+
+### 5.3 Finding: LE links that outlive their L2CAP channels
+Stack state was read from `dumpsys bluetooth_manager` as counts only. On the S21 these are the open LE ACL entries (GD shim table) and its ACL history. On the tablet they are LE links with a CONNECTED event and no matching DISCONNECTED event in its Bluetooth event log.
+
+- **Batch of 2026-12-01 21:55–22:30:** six LE links were created at 21:56, 21:57 (two), 22:00, 22:08 and 22:19. Each stayed up 10–34 minutes, until the S21's Bluetooth restart tore all six down together. Normal links in the same log lasted 4–5 s and were closed by the S21's L2CAP idle timeout ("All channels closed").
+- **One link created at 22:31:29**, right after a plain foreground health check, was still up about 12 hours later.
+- **Endurance variants**, 10 cycles each, starting from one stuck link:
+
+| Variant | Connections | Stuck links added (after both processes exited + 30 s) |
+|---|---|---|
+| Tab dials S21, S21 reads to EOF | 10/10 | 0 |
+| Tab dials S21, S21 closes early | 10/10 | 0 |
+| Tab dials a PSM nobody listens on (refused) | 0/10 (refused in 87–335 ms) | **+1** (the first refused dial's link never disconnected; later dials reused it) |
+| S21 dials Tab | 10/10 (connect 97–371 ms) | **+1** (one link reused by all cycles, never released) |
+
+The run stopped at its bound of three accumulated links. The S21's stuck links sat in `LST_CONNECTED` with no channels; its idle-timeout disconnect counter rose only for the links that did close.
+
+- **Ruled out:** app descriptors (flat); app scans, advertisers and GATT clients (none left registered by the package after runs); bonding or identity-address background connections (the phones hold no bond or identity record of each other).
+- **Not identified without root or HCI snoop:** which stack component keeps the link. An HCI snoop log would capture the owner's other devices' traffic, so it was not enabled.
+
+**Interpretation:**
+1. Stuck links survive process death and accumulate.
+2. Each stuck link occupies a controller connection slot.
+3. New connections to or from the affected phone are then refused or time out.
+
+This explains the progressive degradation and why only a Bluetooth restart cleared it. It also explains the earlier "S21-central → Tab times out" observation: with no stuck links, that direction connected 10/10 in 97–371 ms. The aggressive-redial batch (2026-12-01 20:48, 30–60 refused dials per trial) is kept as the documented regression case. Refused dials are exactly the pattern that creates stuck links.
+
+### 5.4 Mitigation: release the dialled link through GATT (public API)
+After the session, or after a quickly refused dial, the dialling side attaches a GATT client to the same peer (`connectGatt(autoConnect=false)`) and disconnects it. With no other user of the link, the stack then drops it. Measured:
+- refused-dial variant: 0 stuck links added (5 cycles; one extra link right after, gone within 30 s);
+- S21-dials-Tab variant: 0 stuck links added (5 cycles).
+
+Each release took 25–90 ms. It runs only where a link is known to have existed: after a connected socket, or a refusal within 2.5 s. After a timed-out attempt there may be no link, and `connectGatt` would try to create one. It is scoped to the session peer's one-off random address. It is implemented in `bt/LeLinkRelease.kt` and used by `BluetoothRoute.close()` and by the opener's reverse dials. Bluetooth is never toggled as recovery.
+
+### 5.5 Full sleeping-peer sessions with link release (2026-12-02, from 0 stuck links)
+
+| Run | Configuration | Durable pass | Trigger → complete (median / p90) | Stuck links after |
+|---|---|---|---|---|
+| a64eca4f | B (Tab opens, **S21 asleep**), race, Battery Saver off | **5/5** | 15.5 s / 17.2 s | 0 |
+| cca318ef | B, race, **owner's Battery Saver on** | **5/5** | 14.9 s / 17.3 s | 0 |
+| 2ee7772c | A (S21 opens, tablet asleep), race | **5/5** | 15.3 s / 19.6 s | **1** (see below) |
+| ce8fce2a | B, race, **no release** (control, run last) | 5/5 | 15.4 s / 17.6 s | 0 new |
+
+- **The sleeping-S21 direction went from 0/5 to 5/5 over Bluetooth, including under Battery Saver.** That configuration had failed every Bluetooth trial since cycle 2. The difference is a stack without stuck links (cleared once before the batch, and none created during it). L2CAP needs no IP network, so Battery Saver's background network block does not apply. The reverse link won every race (the tablet dials the woken S21's offer). The S21's background slot open (median 9.1–9.5 s) is now the largest component.
+- **The no-release control did not reproduce accumulation** in 5 full sessions. Stuck links are sporadic in full sessions, while they were deterministic per endurance run. The evidence for release in full sessions is therefore indirect.
+- **The one stuck link in run 2ee7772c** was created at 10:55:06 by the tablet's forward dial, which lost the race to the S21's reverse dial and was cancelled mid-connect. Cancelled dials were not released. They now release asynchronously, off the winner's path. Verification is pending: an A rerun with a settled snapshot.

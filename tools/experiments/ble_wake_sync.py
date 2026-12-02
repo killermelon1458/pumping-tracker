@@ -115,7 +115,8 @@ def trigger(rig, initiator, slot, args, timeout_ms):
     if args.trigger == "activity":
         rig.adb(initiator, "shell", "am", "start", "-n", ACTIVITY, "--es", "slot", slot, "--es", "run", run,
                 "--es", "transports", args.transport, "--el", "timeout", str(timeout_ms),
-                "--ez", "reverse", "false" if getattr(args, "link", "race") == "forward" else "true")
+                "--ez", "reverse", "false" if getattr(args, "link", "race") == "forward" else "true",
+                "--ez", "release", "false" if getattr(args, "no_release", False) else "true")
         deadline = time.time() + timeout_ms / 1000 + 20
         result = None
         while time.time() < deadline:
@@ -250,7 +251,7 @@ def one_trial(rig, args, slot, initiator, responder, totals, attempt_note=""):
         bt.reserve(f"| {bt.now()} | transport | {responder} | deviceidle unforce | device state restored |")
     session = next((fields(l) for l in log if " session result=" in l), None)
     wake = next((l for l in log if " wake " in l), None)
-    row = {"scan": args.scan, "link": args.link, "saverArg": args.saver, "budgetMs": args.budget, "scenario": args.direction, "transport": args.transport, "mode": args.mode, "trigger": args.trigger,
+    row = {"scan": args.scan, "link": args.link, "release": not args.no_release, "exec": args.exec, "saverArg": args.saver, "budgetMs": args.budget, "scenario": args.direction, "transport": args.transport, "mode": args.mode, "trigger": args.trigger,
            "interrupt": args.interrupt if not attempt_note else "NONE", "attempt": attempt_note or "first",
            "idleSeconds": args.idle, "records": args.records, "responderBefore": before, "initiator": result,
            "responderSession": session, "foregroundClient": client, "responderAfter": idle_after,
@@ -269,7 +270,8 @@ def run(rig, args):
     if args.mode == "wake":
         extras = {"wake-mode": "register", "wake-slot": slot, "wake-prefer": args.prefer, "wake-scan": args.scan,
                   "wake-reverse": "false" if args.link == "forward" else "true", "wake-link": args.link,
-                  "wake-budget": str(args.budget)}
+                  "wake-budget": str(args.budget), "wake-release": "false" if args.no_release else "true",
+                  "wake-exec": args.exec}
         if "lan" in args.transport and lan:
             extras.update({"wake-lan-host": lan, "wake-lan-port": 38494})
         rig.instrument(responder, bt.WAKE_TEST, extras, 90)
@@ -324,6 +326,10 @@ def main():
     parser.add_argument("--saver", choices=["on", "off"], help="temporarily set responder Battery Saver (restored)")
     parser.add_argument("--link", choices=["race", "forward", "reverse"], default="race",
                         help="L2CAP link: woken peer dials (forward), initiator dials the peer's offer (reverse), or race")
+    parser.add_argument("--exec", choices=["broadcast", "job-exp", "job-exp-net", "job-exp-local", "job-regular"],
+                        default="broadcast", help="where the woken peer runs its session (broadcast goAsync or a job)")
+    parser.add_argument("--no-release", action="store_true",
+                        help="do not release dialled LE links after the session (A/B control for LeLinkRelease)")
     parser.add_argument("--note", default="")
     parser.add_argument("--adb", default="/home/obtuse/Android/Sdk/platform-tools/adb")
     parser.add_argument("--output", default="dev-builds/transport-work/trials.jsonl")

@@ -57,7 +57,7 @@ def main():
         failures = [ini(t, "failure") or (t.get("responderSession") or {}).get("result") for t in trials
                     if not ini(t, "completed")]
         print(f"\n== {run} {data['note'] or first.get('scenario')} | initiator {initiator} | {first['mode']}/{first['transport']}"
-              f"/{first.get('trigger')} link={first.get('link', 'forward')} scan={first.get('scan', 'lowpower')} idle={first['idleSeconds']}s | durable pass {passed}/{len(data['verify'])}")
+              f"/{first.get('trigger')} exec={first.get('exec', 'broadcast')} release={first.get('release', '-')} link={first.get('link', 'forward')} scan={first.get('scan', 'lowpower')} idle={first['idleSeconds']}s | durable pass {passed}/{len(data['verify'])}")
         print("  trigger->complete ms (final attempts):", stats([ini(t, "completeMs") for t in finals]))
         print("  host issue->complete ms:              ", stats([ini(t, "hostIssueToDoneMs") for t in finals]))
         print("  trigger->responder wake ms:           ", stats([t.get("triggerToWakeMs") for t in finals]))
@@ -84,6 +84,15 @@ def main():
             reasons = sorted({r for t in finals for r in (ini(t, "reverseFailureReasons") or "").split(",") if r})
             if reasons:
                 print("  reverse dial failures:", reasons[:8])
+        jobs = []
+        for t in finals:
+            log = " ".join(t.get("responderLog") or [])
+            pick = lambda key: (__import__("re").search(rf"{key}=(\S+)", log) or [None, None])[1]
+            if "job " in log:
+                jobs.append((pick("result") if "job scheduled" in log else None, pick("scheduleToStartMs"), pick("expedited"),
+                             pick("network"), pick("internetCap"), pick("stopReason")))
+        if jobs:
+            print("  job (scheduled, scheduleToStartMs, expedited, network, internetCap, stopReason):", jobs)
         print("  responder retried:", sorted({(t.get("responderSession") or {}).get("retried") for t in finals}, key=str))
         print("  responder transports:", dict(transports), "| responder after:",
               sorted({(t["responderAfter"].get("procState"), t["responderAfter"].get("appWakeLocks")) for t in trials}, key=str))

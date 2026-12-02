@@ -115,6 +115,9 @@ class BleWakeReceiver : BroadcastReceiver() {
     companion object {
         private val busy = AtomicBoolean()
         private const val L2CAP_ATTEMPTS = 3
+
+        /** A scheduled job that cannot run its session clears the single-session flag itself. */
+        internal fun releaseBusy() = busy.set(false)
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -146,9 +149,17 @@ class BleWakeReceiver : BroadcastReceiver() {
         BleWake.append(context, "gate decision=$decision cpuMs=${Process.getElapsedCpuTime()} " +
             "handledMs=${SystemClock.elapsedRealtime() - received} cpuset=${cpuset()}")
         if (decision != WakeGate.Decision.ACCEPT || !busy.compareAndSet(false, true)) return
-        val pending = goAsync()
         val app = context.applicationContext
-        if (request != null) connectBack(app, slot!!, config!!, request.first, request.second, received, pending)
+        // Cycle 3: optionally hand the session to a JobScheduler job instead of running it in this broadcast.
+        val exec = config!!.optString("exec", "broadcast")
+        if (request != null && exec != "broadcast") {
+            val scheduled = BleWakeJobService.schedule(app, exec, slot!!, config, request.first.device, request.second, received)
+            BleWake.append(context, "job scheduled exec=$exec result=$scheduled handledMs=${SystemClock.elapsedRealtime() - received}")
+            if (scheduled == android.app.job.JobScheduler.RESULT_SUCCESS) return
+            // Not scheduled (for example, no expedited quota): fall back to the broadcast window.
+        }
+        val pending = goAsync()
+        if (request != null) connectBack(app, slot!!, config, request.first.device, request.second, received, "broadcast") { pending.finish() }
         else serve(app, slot!!, pending, received)
     }
 
@@ -157,9 +168,9 @@ class BleWakeReceiver : BroadcastReceiver() {
      * when the request offers it and a stored pairing route exists; otherwise, or on failure, L2CAP is used.
      * The broadcast's goAsync() bounds the work; nothing outlives SESSION_BUDGET_MS.
      */
-    private fun connectBack(
-        context: Context, slot: String, config: JSONObject, result: ScanResult, advert: BleRendezvous.Advert,
-        received: Long, pending: PendingResult,
+    internal fun connectBack(
+        context: Context, slot: String, config: JSONObject, device: android.bluetooth.BluetoothDevice, advert: BleRendezvous.Advert,
+        received: Long, executor: String, finish: () -> Unit,
     ) = CoroutineScope(Dispatchers.IO).launch {
         var outcome = "SUCCESS"
         var transport = "none"
@@ -223,11 +234,12 @@ class BleWakeReceiver : BroadcastReceiver() {
                             try {
                                 // The forward dial retries inside the race: a failed dial must not leave the
                                 // race waiting only for a reverse connection that may never come.
-                                raceLinks(context, result.device, forward = if (forwardOff) null else ({
+                                raceLinks(context, device, forward = if (forwardOff) null else ({
                                     var dialFailure: Exception? = null
                                     var route: BluetoothRoute? = null
                                     for (dial in 1..L2CAP_ATTEMPTS) {
-                                        val candidate = BluetoothRoute(context, result.device, BluetoothChannel.L2CAP_LE, advert.psm, connectMillis = 8_000)
+                                        val candidate = BluetoothRoute(context, device, BluetoothChannel.L2CAP_LE, advert.psm, connectMillis = 8_000,
+                                            releaseLinks = config.optBoolean("release", true))
                                         try { candidate.connect(); route = candidate; break } catch (failure: Exception) {
                                             candidate.close()
                                             if (failure is kotlinx.coroutines.CancellationException) throw failure
@@ -274,10 +286,10 @@ class BleWakeReceiver : BroadcastReceiver() {
                 gate.finish(outcome == "SUCCESS", System.currentTimeMillis())
                 BleWake.saveGate(context, gate)
             }
-            BleWake.append(context, "session result=$outcome transport=$transport $detail receiverMs=${now - received} " +
+            BleWake.append(context, "session result=$outcome exec=$executor transport=$transport $detail receiverMs=${now - received} " +
                 "cpuMs=${Process.getElapsedCpuTime()} sinceProcessStartMs=${now - Process.getStartElapsedRealtime()}")
             busy.set(false)
-            pending.finish()
+            finish()
         }
     }
 
@@ -288,17 +300,9 @@ class BleWakeReceiver : BroadcastReceiver() {
      * Diagnostic only: times the cold-process steps that dominate SecurePreview.open on some devices,
      * using read-only operations on the same isolated files (Keystore load and a read-only SQLite open).
      */
-    private fun profileOpen(context: Context, slot: String): String {
-        val t0 = SystemClock.elapsedRealtime()
-        val keystore = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        val aliases = keystore.aliases().toList().count { it.contains(slot) }
-        val t1 = SystemClock.elapsedRealtime()
-        val file = File(File(context.noBackupFilesDir, "secure-preview"), "$slot.db")
-        android.database.sqlite.SQLiteDatabase.openDatabase(file.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY)
-            .use { db -> db.rawQuery("SELECT count(*) FROM sqlite_master", null).use { it.moveToFirst() } }
-        val t2 = SystemClock.elapsedRealtime()
-        return "keystoreLoadMs=${t1 - t0} slotAliases=$aliases sqliteOpenMs=${t2 - t1} profileCpuMs=${Process.getElapsedCpuTime()}"
-    }
+    private fun profileOpen(context: Context, slot: String): String =
+        runCatching { app.pumping.sync.preview.OpenProfiler.profile(context, slot) }
+            .getOrElse { "openProfile failed=${it.javaClass.simpleName}" }
 
     /**
      * Legacy version-1 beacon: open the slot, listen on L2CAP and advertise the PSM until the peer has

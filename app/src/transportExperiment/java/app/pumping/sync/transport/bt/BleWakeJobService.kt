@@ -1,0 +1,97 @@
+package app.pumping.sync.transport.bt
+
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
+import android.bluetooth.BluetoothDevice
+import android.content.ComponentName
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Build
+import android.os.PersistableBundle
+import android.os.SystemClock
+import kotlinx.coroutines.Job
+import org.json.JSONObject
+
+/**
+ * Research only (cycle 3): runs the woken peer's connect-back session in a JobScheduler job that the BLE
+ * wake broadcast schedules, instead of inside the broadcast's goAsync() window.
+ *
+ * Executors (wake config "exec"):
+ * - `job-exp`        expedited, no network constraint (L2CAP needs no IP network)
+ * - `job-exp-net`    expedited, any network (the documented Battery Saver / Doze network bypass)
+ * - `job-exp-local`  expedited, a network request without the INTERNET capability (LAN without internet)
+ * - `job-regular`    ordinary job, any network
+ *
+ * Admission is unchanged: WakeGate decides in the receiver before anything is scheduled, so untrusted
+ * advertisements cannot spend expedited quota beyond the gate's bounds. A single fixed job id means at
+ * most one pending session job. Requires API 31 for expedited jobs; older releases report UNSUPPORTED.
+ */
+class BleWakeJobService : JobService() {
+    private var session: Job? = null
+
+    override fun onStartJob(params: JobParameters): Boolean {
+        val started = SystemClock.elapsedRealtime()
+        val extras = params.extras
+        val received = extras.getLong("received")
+        val exec = extras.getString("exec") ?: "?"
+        val handoff = synchronized(Companion) { pending.also { pending = null } }
+        val expedited = if (Build.VERSION.SDK_INT >= 31) params.isExpeditedJob else false
+        val network = params.network
+        val connectivity = getSystemService(ConnectivityManager::class.java)
+        val caps = network?.let { connectivity?.getNetworkCapabilities(it) }
+        BleWake.append(this, "job start exec=$exec scheduleToStartMs=${started - received} expedited=$expedited " +
+            "network=${network != null} internetCap=${caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)} " +
+            "validated=${caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)} " +
+            "restrictBackground=${connectivity?.restrictBackgroundStatus} handoff=${handoff != null}")
+        if (handoff == null) {
+            // The process died between scheduling and starting; the scan result is gone. Give up (bounded).
+            BleWake.append(this, "session result=NO_HANDOFF exec=$exec")
+            BleWakeReceiver.releaseBusy()
+            return false
+        }
+        session = BleWakeReceiver().connectBack(applicationContext, handoff.slot, handoff.config, handoff.device,
+            handoff.advert, received, exec) { jobFinished(params, false) }
+        return true
+    }
+
+    override fun onStopJob(params: JobParameters): Boolean {
+        val reason = if (Build.VERSION.SDK_INT >= 31) params.stopReason else -1
+        BleWake.append(this, "job stopped stopReason=$reason")
+        session?.cancel()
+        return false
+    }
+
+    internal class Handoff(val slot: String, val config: JSONObject, val device: BluetoothDevice,
+                           val advert: BleRendezvous.Advert)
+
+    companion object {
+        private const val JOB_ID = 0x7057
+        private var pending: Handoff? = null
+
+        @android.annotation.SuppressLint("NewApi") // expedited executors are gated on API 31 above
+        /** Returns a JobScheduler result code, or -2 when this release cannot run expedited jobs. */
+        internal fun schedule(context: Context, exec: String, slot: String, config: JSONObject, device: BluetoothDevice,
+                              advert: BleRendezvous.Advert, received: Long): Int {
+            if (Build.VERSION.SDK_INT < 31 && exec.startsWith("job-exp")) return -2
+            synchronized(Companion) { pending = Handoff(slot, config, device, advert) }
+            val builder = JobInfo.Builder(JOB_ID, ComponentName(context, BleWakeJobService::class.java))
+                .setExtras(PersistableBundle().apply { putLong("received", received); putString("exec", exec) })
+            when (exec) {
+                "job-exp" -> builder.setExpedited(true)
+                "job-exp-net" -> builder.setExpedited(true).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                "job-exp-local" -> builder.setExpedited(true).setRequiredNetwork(NetworkRequest.Builder()
+                    .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build())
+                "job-regular" -> builder.setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                else -> return -3
+            }
+            return runCatching { context.getSystemService(JobScheduler::class.java).schedule(builder.build()) }
+                .getOrElse { BleWake.append(context, "job schedule failed ${it.javaClass.simpleName}"); -1 }
+        }
+    }
+}

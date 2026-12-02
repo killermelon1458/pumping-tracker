@@ -10,6 +10,9 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <application>
         <receiver android:name="app.pumping.sync.transport.bt.BleWakeReceiver" android:exported="false" />
+        <!-- Cycle 3 research: the woken peer's session as a (possibly expedited) JobScheduler job. -->
+        <service android:name="app.pumping.sync.transport.bt.BleWakeJobService" android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- Unattended battery-qualification workload driver (inexact allow-while-idle alarms; bounded run). -->
         <receiver android:name="app.pumping.sync.transport.session.BatteryLabReceiver" android:exported="false" />
         <receiver android:name="app.pumping.sync.transport.bt.BleWakeRestoreReceiver" android:exported="false">
