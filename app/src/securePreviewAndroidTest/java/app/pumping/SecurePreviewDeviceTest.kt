@@ -279,6 +279,19 @@ class SecurePreviewDeviceTest {
             a.send(relationship, a.pending(relationship).single(), loop)
             assertEquals("0 pumps · 1 feeds · 1 bags", b.counts())
 
+            // A later group may reach the inbox before its dependency by a different transport.
+            a.seed()
+            a.editSyntheticSession()
+            val (created, amended) = a.pending(relationship)
+            b.accept(a.prepare(relationship, amended))
+            b.close()
+            b = SecurePreview.open(context, slotB)
+            b.recoverInbox()
+            assertEquals(0, b.sessionCount())
+            a.send(relationship, created, loop)
+            a.send(relationship, amended, loop)
+            assertEquals("1 pumps · 1 feeds · 1 bags", b.counts())
+            assertTrue(a.pending(relationship).isEmpty())
         } finally {
             a.close()
             b.close()

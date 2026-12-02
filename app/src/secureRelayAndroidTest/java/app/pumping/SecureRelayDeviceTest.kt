@@ -2,6 +2,7 @@ package app.pumping
 
 import android.app.Activity
 import android.app.Application
+import android.app.job.JobScheduler
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -12,7 +13,20 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runAndroidComposeUiTest
 import androidx.test.platform.app.InstrumentationRegistry
+import app.pumping.observability.Observation
+import app.pumping.observability.ObservationEvent
+import app.pumping.observability.PathKind
+import app.pumping.observability.ResultCode
 import app.pumping.sync.preview.OperationalPreviewRelay
+import app.pumping.sync.preview.PREVIEW_PORT
+import app.pumping.sync.preview.PreviewCoordinator
+import app.pumping.sync.preview.PreviewLan
+import app.pumping.sync.preview.PreviewSyncJob
+import app.pumping.sync.transport.AndroidIpDiscovery
+import app.pumping.sync.transport.OpaqueSocketTransport
+import java.net.InetAddress
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import app.pumping.sync.preview.PairingCard
 import app.pumping.sync.preview.SecurePreview
 import app.pumping.sync.preview.SecurePreviewActivity
@@ -37,9 +51,19 @@ class SecureRelayDeviceTest {
         val slot = requireNotNull(args.getString("relaySlot"))
         require(slot.matches(Regex("arqs[a-z0-9]{5,16}")))
         val folder = File(context.filesDir, "secure-preview-fixtures/$slot").apply { mkdirs() }
-        val observe = (context.applicationContext as PumpingApp).observability::connection
+        val events = java.util.concurrent.ConcurrentLinkedQueue<ObservationEvent>()
+        val observe: (ObservationEvent) -> Unit = {
+            events += it
+            (context.applicationContext as PumpingApp).observability.connection(it)
+        }
+        val lanAddress = args.getString("relayLanAddress")
         val relay = OperationalPreviewRelay(context, observe, slot) {
             if (action == "interrupt") throw InterruptedCustody()
+        }
+        fun reportTiming(message: String) {
+            InstrumentationRegistry.getInstrumentation().sendStatus(0, Bundle().apply {
+                putString("multiResult", "MULTI_RESULT $message")
+            })
         }
         if (action == "open-and-receive" || action == "submit-offline") {
             if (action == "open-and-receive") {
@@ -68,9 +92,47 @@ class SecureRelayDeviceTest {
             }
             return@runBlocking
         }
+        if (action == "multi-background") {
+            SecurePreview.open(context, slot, observe).use { it.seed() }
+            val scheduler = context.getSystemService(JobScheduler::class.java)
+            val submitted = android.os.SystemClock.elapsedRealtime()
+            assertEquals(JobScheduler.RESULT_SUCCESS, scheduler.schedule(PreviewSyncJob.fixtureJob(context, slot)))
+            try {
+                withTimeout(50_000) {
+                    while (scheduler.getPendingJob(PreviewSyncJob.FIXTURE) != null) delay(250)
+                }
+                val completed = android.os.SystemClock.elapsedRealtime()
+                SecurePreview.open(context, slot, observe).use { preview ->
+                    val peer = preview.activeRelationship()
+                    assertEquals(1, preview.pending(peer).size)
+                    assertEquals(1, preview.relayCustodyCount(peer))
+                }
+                reportTiming("backgroundScheduleToCompletionMs=${completed - submitted}")
+            } finally {
+                scheduler.cancel(PreviewSyncJob.FIXTURE)
+            }
+            return@runBlocking
+        }
         SecurePreview.open(context, slot, observe).use { preview ->
             suspend fun checkCycle() = assertTrue(relay.cycle(preview))
             suspend fun pending() = preview.pending(preview.activeRelationship()).size
+            val coordinator = PreviewCoordinator(observe)
+            suspend fun coordinated(useRelay: Boolean, expectDirect: Boolean, pollDue: Boolean = true): PreviewCoordinator.Outcome {
+                val start = android.os.SystemClock.elapsedRealtime()
+                coordinator.retryDirect()
+                val outcome = OpaqueSocketTransport(observe = observe).use { socket ->
+                    coordinator.advance(preview, { peer ->
+                        PreviewLan(AndroidIpDiscovery(context)).connect(preview, peer, preview.peerRoute(peer), null,
+                            socket, allowDiscovery = false) {}
+                    }, relay.takeIf { useRelay }, pollDue)
+                }
+                assertEquals(expectDirect, outcome.directReceipts > 0)
+                reportTiming("direct=${outcome.direct} relay=${outcome.relay} pending=${outcome.pending} custody=${outcome.custody} passMs=${android.os.SystemClock.elapsedRealtime() - start}")
+                return outcome
+            }
+            fun card(artifact: String, hint: app.pumping.sync.preview.RelayHint?) =
+                if (lanAddress == null) PairingCard(artifact, "", emptyList(), 0, hint)
+                else PairingCard(artifact, "pumping-preview-0123456789abcdef", listOf(lanAddress), PREVIEW_PORT, hint)
             fun publish(card: PairingCard) {
                 File(folder, "fingerprint").writeText(preview.fingerprint())
                 File(folder, "card").writeText(card.encode())
@@ -78,17 +140,18 @@ class SecureRelayDeviceTest {
             when (action) {
                 "invite" -> {
                     relay.enable(requireNotNull(args.getString("relayOrigin")))
-                    publish(PairingCard(preview.invitation(), "", emptyList(), 0, requireNotNull(relay.invite())))
+                    publish(card(preview.invitation(), requireNotNull(relay.invite())))
                 }
                 "respond", "complete" -> {
                     if (action == "respond") relay.enable(requireNotNull(args.getString("relayOrigin")))
-                    val card = PairingCard.decode(File(folder, "incoming").readText())
-                    assertEquals(0, card.port)
-                    val inspected = preview.inspect(card.artifact)
+                    val remoteCard = PairingCard.decode(File(folder, "incoming").readText())
+                    assertEquals(if (lanAddress == null) 0 else PREVIEW_PORT, remoteCard.port)
+                    val inspected = preview.inspect(remoteCard.artifact)
                     assertEquals(File(folder, "compared").readText(), inspected.peerIdentityId.toHex())
                     val paired = preview.approvePhysicallyScanned(inspected)
-                    val route = relay.approve(paired.relationship, requireNotNull(card.relay), paired.response != null)
-                    paired.response?.let { publish(PairingCard(it, "", emptyList(), 0, requireNotNull(route))) }
+                    val route = relay.approve(paired.relationship, requireNotNull(remoteCard.relay), paired.response != null)
+                    preview.rememberPeerRoute(paired.relationship, remoteCard)
+                    paired.response?.let { publish(card(it, requireNotNull(route))) }
                 }
                 "interrupt" -> {
                     preview.seed()
@@ -111,6 +174,97 @@ class SecureRelayDeviceTest {
                 }
                 "confirmed" -> {
                     repeat(3) { checkCycle() }
+                    assertEquals(0, pending())
+                }
+                "multi-fallback" -> {
+                    preview.seed()
+                    preview.seedFeedingAndStash()
+                    val disabled = coordinator.advance(preview, null, null, pollDue = true)
+                    assertEquals(3, disabled.pending)
+                    assertEquals(0, disabled.custody)
+                    assertTrue(disabled.direct == null && disabled.relay == null)
+                    val first = coordinated(useRelay = true, expectDirect = false)
+                    assertEquals(3, first.pending)
+                    assertTrue(first.custody > 0)
+                    assertTrue(events.any { it.operation == Observation.ROUTE_FALLBACK && it.path == PathKind.ARQS &&
+                        it.result == ResultCode.QUEUED })
+                }
+                "multi-host" -> {
+                    val ready = File(folder, "ready")
+                    val expected = requireNotNull(args.getString("relayExpected")).toInt()
+                    OpaqueSocketTransport(observe = observe).use { socket ->
+                        socket.listen(InetAddress.getByName(requireNotNull(lanAddress)), PREVIEW_PORT) { wire ->
+                            runBlocking { preview.receive(wire) }
+                        }.use {
+                            ready.writeText("ready")
+                            withTimeout(40_000) {
+                                while (preview.sessionCount() < expected) delay(100)
+                            }
+                            // A pump alone is not enough. Keep the actual LAN listener alive for dependent groups.
+                            withTimeout(15_000) {
+                                while (preview.counts() != "$expected pumps · 1 feeds · 1 bags") delay(100)
+                            }
+                            delay(500)
+                            assertEquals("$expected pumps · 1 feeds · 1 bags", preview.counts())
+                        }
+                    }
+                }
+                "multi-direct" -> {
+                    var end = coordinated(useRelay = true, expectDirect = true)
+                    repeat(3) { if (end.pending != 0) end = coordinated(useRelay = true, expectDirect = true) }
+                    assertEquals(0, end.pending)
+                    assertEquals(0, end.custody)
+                    assertFalse(events.any { it.operation == Observation.RELAY_SEND && it.result == ResultCode.QUEUED })
+                }
+                "multi-receive-background" -> {
+                    repeat(2) { checkCycle() }
+                    assertEquals(4, preview.sessionCount())
+                }
+                "multi-drain-stale" -> {
+                    repeat(2) { checkCycle() }
+                    assertEquals("1 pumps · 1 feeds · 1 bags", preview.counts())
+                    assertTrue(events.any { it.operation == Observation.SECURE_ACCEPTANCE && it.result == ResultCode.DUPLICATE })
+                    assertTrue(events.any { it.operation == Observation.RELAY_ACK && it.result == ResultCode.SUCCESS })
+                }
+                "multi-relay-recovery" -> {
+                    preview.seed()
+                    val result = coordinated(useRelay = true, expectDirect = false)
+                    assertEquals(1, result.pending)
+                    assertTrue(result.relay == ResultCode.FAILURE || result.relay == ResultCode.TIMEOUT)
+                    File(folder, "relay-down").writeText("ready")
+                    withTimeout(30_000) {
+                        while (!File(folder, "lan-restored").isFile) delay(100)
+                    }
+                    assertEquals(0, coordinated(useRelay = true, expectDirect = true).pending)
+                    assertTrue(events.any { it.operation == Observation.ROUTE_FALLBACK && it.path == PathKind.IP &&
+                        it.fromPath == PathKind.ARQS && it.result == ResultCode.SUCCESS })
+                }
+                "multi-concurrent" -> {
+                    val expected = requireNotNull(args.getString("relayExpected")).toInt()
+                    preview.seed()
+                    OpaqueSocketTransport(observe = observe).use { socket ->
+                        socket.listen(InetAddress.getByName(requireNotNull(lanAddress)), PREVIEW_PORT) { wire ->
+                            runBlocking { preview.receive(wire) }
+                        }.use {
+                            File(folder, "ready").writeText("ready")
+                            withTimeout(35_000) {
+                                while (pending() != 0 || preview.sessionCount() != expected) {
+                                    coordinator.advance(preview, { peer ->
+                                        PreviewLan(AndroidIpDiscovery(context)).connect(preview, peer, preview.peerRoute(peer),
+                                            null, socket, allowDiscovery = false) {}
+                                    }, relay, pollDue = true)
+                                    delay(800)
+                                }
+                            }
+                            val summary = preview.groups().sortedBy { it.id }.joinToString("\n") { it.digest }
+                            File(folder, "journal").writeText(summary)
+                            delay(500)
+                        }
+                    }
+                }
+                "multi-verify-restart" -> {
+                    val expected = requireNotNull(args.getString("relayExpected")).toInt()
+                    assertEquals("$expected pumps · 1 feeds · 1 bags", preview.counts())
                     assertEquals(0, pending())
                 }
                 "disable" -> {

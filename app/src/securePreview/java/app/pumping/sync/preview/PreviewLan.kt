@@ -12,7 +12,7 @@ import us.voidpoint.arqs.e2ee.RelationshipId
 internal class PreviewLan(private val discovery: AndroidIpDiscovery) {
     suspend fun connect(
         replica: SecurePreview, peer: RelationshipId, card: PairingCard?, fallback: String?,
-        socket: OpaqueSocketTransport, discovering: () -> Unit,
+        socket: OpaqueSocketTransport, allowDiscovery: Boolean = true, discovering: () -> Unit,
     ): OpaqueRoute? {
         suspend fun authenticate(host: String, port: Int): OpaqueRoute? {
             val route = socket.route(RouteKind.IP, host, port)
@@ -29,6 +29,7 @@ internal class PreviewLan(private val discovery: AndroidIpDiscovery) {
         if (fallback != null) authenticate(fallback, PREVIEW_PORT)?.let { return it }
         if (card == null || card.port == 0) return null
         for (address in card.addresses.take(4)) authenticate(address, card.port)?.let { return it }
+        if (!allowDiscovery) return null
         discovering()
         val service = try {
             withTimeoutOrNull(4_000) {

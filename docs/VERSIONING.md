@@ -92,6 +92,7 @@ Version| Version code
 1.6.6-dev| 33 (unified pairing and authenticated LAN preview)
 1.6.7-dev| 34 (synthetic sync timings, route reuse and Profile launch shortcuts)
 1.6.8-dev| 35 (synthetic ARQS synchronization and static V1 review dependency)
+1.6.9-dev| 36 (combined synthetic LAN and ARQS coordinator)
 
 Development and beta builds of the same revision may share a version code because their Android application IDs differ.
 

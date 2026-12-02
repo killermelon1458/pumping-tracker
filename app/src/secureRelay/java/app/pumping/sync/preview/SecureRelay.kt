@@ -24,7 +24,7 @@ internal class SecureRelay(
 ) {
     private val serial = Mutex()
 
-    suspend fun cycle() = serial.withLock {
+    suspend fun cycle(submitPending: Boolean) = serial.withLock {
         val start = System.nanoTime()
         var result = ResultCode.SUCCESS
         try {
@@ -52,7 +52,7 @@ internal class SecureRelay(
                 }
             }
             var sent = 0
-            for (operation in preview.pending(peer)) {
+            for (operation in if (submitPending) preview.pending(peer) else emptyList()) {
                 val key = "operation:${peer.toHex()}:$local:$remote:${operation.id}"
                 if (!preview.relayRetryDue(key, System.currentTimeMillis())) continue
                 submit(key, preview.prepare(peer, operation), trackCustody = true)

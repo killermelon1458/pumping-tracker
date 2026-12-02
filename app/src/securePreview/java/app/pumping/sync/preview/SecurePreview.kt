@@ -14,6 +14,7 @@ import app.pumping.data.Session
 import app.pumping.data.saveFeeding
 import app.pumping.observability.Observation
 import app.pumping.observability.ObservationEvent
+import app.pumping.observability.PathKind
 import app.pumping.observability.ResultCode
 import app.pumping.sync.SyncGroup
 import app.pumping.sync.installSyncTriggers
@@ -144,15 +145,21 @@ internal class SecurePreview private constructor(
         val receiving = syncClock()
         val response = e2ee.open(returned).verifiedMessage ?: error("Unverified application receipt")
         require(response.relationshipId == peer)
-        acceptReceipt(response, group)
-        observe.timing(Observation.PREVIEW_RECEIPT, receiving)
+        acceptReceipt(response, group, PathKind.IP, receiving)
     }
 
-    private fun acceptReceipt(response: VerifiedMessage, group: SyncGroup) {
+    private fun acceptReceipt(response: VerifiedMessage, group: SyncGroup, path: PathKind, started: Long) {
         val receipt = decode(response.payload())
         require(receipt.getString("type") == "receipt" && receipt.getString("id") == group.id &&
             receipt.getString("digest") == group.digest)
+        var queuedAt: Long? = null
+        val prefix = "operation:${response.relationshipId.toHex()}:"
+        val suffix = ":${group.id}"
         val accepted = e2ee.acceptVerified(response) { _, _ ->
+            queuedAt = sql().query(
+                "SELECT min(queued_at) FROM preview_relay_custody WHERE substr(id,1,length(?))=? AND substr(id,-length(?))=?",
+                arrayOf(prefix, prefix, suffix, suffix),
+            ).use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
             sql().execSQL("DELETE FROM preview_outbox WHERE peer=? AND operation=?", arrayOf(response.relationshipId.toHex(), group.id))
             sql().execSQL(
                 "DELETE FROM preview_submissions WHERE substr(id,1,length(?))=? AND substr(id,-length(?))=?",
@@ -167,6 +174,14 @@ internal class SecurePreview private constructor(
             sql().execSQL("INSERT OR IGNORE INTO preview_confirmed VALUES (?, ?)", arrayOf(response.relationshipId.toHex(), group.id))
         }
         require(accepted.outcome == ReceiveOutcome.ACCEPTED || accepted.outcome == ReceiveOutcome.DUPLICATE)
+        observe(ObservationEvent(Observation.PREVIEW_RECEIPT,
+            if (accepted.outcome == ReceiveOutcome.ACCEPTED) ResultCode.SUCCESS else ResultCode.DUPLICATE,
+            path, durationMs = syncClock() - started))
+        queuedAt?.let { queued ->
+            val duration = System.currentTimeMillis() - queued
+            if (duration >= 0) observe(ObservationEvent(Observation.RELAY_CUSTODY_TO_RECEIPT,
+                ResultCode.SUCCESS, path, durationMs = duration))
+        }
     }
 
     suspend fun pending(peer: RelationshipId): List<SyncGroup> = withContext(Dispatchers.IO) {
@@ -178,6 +193,7 @@ internal class SecurePreview private constructor(
     /** The caller retains relay custody on any exception, including a failed reply submission. */
     suspend fun relayReceive(peer: RelationshipId, envelope: ByteArray, reply: suspend (ByteArray) -> Unit): Boolean =
         withContext(Dispatchers.IO) {
+            val started = syncClock()
             val open = e2ee.open(envelope)
             when (open.status) {
                 OpenResult.Status.PERMANENT_REJECT -> return@withContext true
@@ -198,7 +214,7 @@ internal class SecurePreview private constructor(
             when (body.optString("type")) {
                 "receipt" -> {
                     val group = room.syncDao().group(body.optString("id"))
-                    if (group != null && body.optString("digest") == group.digest) acceptReceipt(verified, group)
+                    if (group != null && body.optString("digest") == group.digest) acceptReceipt(verified, group, PathKind.ARQS, started)
                 }
                 "group" -> {
                     val group = try {
@@ -207,7 +223,7 @@ internal class SecurePreview private constructor(
                         return@withContext true
                     }
                     if (group.dataset != DATASET || group.kind == "checkpoint") return@withContext true
-                    val delivery = acceptVerified(verified, group)
+                    val delivery = acceptVerified(verified, group, PathKind.ARQS)
                     // Keep the server copy until apply and the return envelope's relay submission succeed.
                     reply(applyAndReply(delivery))
                 }
@@ -251,12 +267,14 @@ internal class SecurePreview private constructor(
         } else {
             val group = decodeGroup(body)
             require(group.dataset == DATASET && group.kind != "checkpoint")
-            applyAndReply(acceptVerified(opened, group))
+            applyAndReply(acceptVerified(opened, group, PathKind.IP))
         }
     }
 
     private suspend fun applyAndReply(delivery: AcceptedDelivery): ByteArray {
-        apply(delivery.relationship.toHex(), delivery.message, delivery.operation)
+        check(apply(delivery.relationship.toHex(), delivery.message, delivery.operation)) {
+            "Preview operation is awaiting reconciliation"
+        }
         val group = delivery.operation
         return e2ee.seal(delivery.relationship, JSONObject().put("type", "receipt").put("id", group.id)
             .put("digest", group.digest).toString().encodeToByteArray()).envelopeBytes()
@@ -269,7 +287,7 @@ internal class SecurePreview private constructor(
         acceptVerified(opened, group)
     }
 
-    private fun acceptVerified(opened: VerifiedMessage, group: SyncGroup): AcceptedDelivery {
+    private fun acceptVerified(opened: VerifiedMessage, group: SyncGroup, path: PathKind? = null): AcceptedDelivery {
         val message = opened.messageId.toHex()
         val peer = opened.relationshipId.toHex()
         val accepted = e2ee.acceptVerified(opened) { _, _ ->
@@ -281,7 +299,7 @@ internal class SecurePreview private constructor(
             ReceiveOutcome.DUPLICATE -> ResultCode.DUPLICATE
             else -> ResultCode.FAILURE
         }
-        observe(ObservationEvent(Observation.SECURE_ACCEPTANCE, result))
+        observe(ObservationEvent(Observation.SECURE_ACCEPTANCE, result, path))
         require(result != ResultCode.FAILURE)
         return AcceptedDelivery(opened.relationshipId, message, group, accepted.outcome)
     }
@@ -337,7 +355,7 @@ internal class SecurePreview private constructor(
         it.getInt(0)
     }
 
-    private suspend fun apply(peer: String, message: String, group: SyncGroup) {
+    private suspend fun apply(peer: String, message: String, group: SyncGroup): Boolean {
         val applying = syncClock()
         val applied = repository.sync.receive(group)
         observe.timing(Observation.PREVIEW_APPLY, applying,
@@ -346,9 +364,8 @@ internal class SecurePreview private constructor(
             withContext(Dispatchers.IO) {
                 sql().execSQL("DELETE FROM preview_inbox WHERE peer=? AND message=?", arrayOf(peer, message))
             }
-        } else {
-            error("Preview operation is awaiting reconciliation")
         }
+        return applied.outcome == "applied"
     }
 
     private fun storedEnvelope(peer: String, operation: String): ByteArray? =

@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Exercise a dedicated synthetic ARQS route on two USB-controlled Android devices."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import ipaddress
 import subprocess
+import time
 import uuid
 
 from secure_preview_lan import PACKAGE, RUNNER
@@ -12,6 +15,7 @@ def main():
     parser.add_argument("sender")
     parser.add_argument("receiver")
     parser.add_argument("--relay-origin", required=True, help="Authorized HTTPS test relay")
+    parser.add_argument("--combined", action="store_true", help="Exercise actual WLAN and HTTPS coordinator fallback")
     parser.add_argument("--adb", default="/home/obtuse/Android/Sdk/platform-tools/adb")
     args = parser.parse_args()
     if args.sender == args.receiver:
@@ -26,12 +30,18 @@ def main():
     def run_as(serial, *command):
         return adb(serial, "exec-out", "run-as", PACKAGE, *command)
 
-    def action(serial, name):
+    addresses = {}
+
+    def action(serial, name, expected=0):
+        route = ("-e", "relayLanAddress", addresses[serial], "-e", "relayExpected", str(expected)) if args.combined else ()
         output = adb(serial, "shell", "am", "instrument", "-w", "-e", "class",
                      "app.pumping.SecureRelayDeviceTest#relayOnly", "-e", "relaySlot", slot,
-                     "-e", "relayAction", name, "-e", "relayOrigin", args.relay_origin, RUNNER, timeout=120)
+                     "-e", "relayAction", name, "-e", "relayOrigin", args.relay_origin, *route, RUNNER, timeout=120)
         if b"OK (1 test)" not in output:
             raise RuntimeError(f"Android fixture failed during {name}:\n{output.decode(errors='replace')}")
+        for line in output.decode(errors="replace").splitlines():
+            if "multiResult=MULTI_RESULT " in line:
+                print(line.split("multiResult=", 1)[1], flush=True)
         print(f"{name}: passed", flush=True)
 
     def transfer_card(source, destination):
@@ -50,6 +60,47 @@ def main():
         if b"adb" not in functions or b"rndis" in functions or b"ncm" in functions:
             raise RuntimeError("Use USB for control without USB tethering")
 
+    if args.combined:
+        for serial in (args.sender, args.receiver):
+            rows = adb(serial, "shell", "ip", "-4", "-o", "addr", "show", "dev", "wlan0", "scope", "global").splitlines()
+            if not rows:
+                raise RuntimeError("Both dedicated devices must have a Wi-Fi IPv4 address")
+            addresses[serial] = str(ipaddress.ip_interface(rows[0].split()[3].decode()).ip)
+        if len(set(addresses.values())) != 2:
+            raise RuntimeError("Select two different physical WLAN peers")
+        for local, remote in ((args.sender, args.receiver), (args.receiver, args.sender)):
+            if b"wlan0" not in adb(local, "shell", "ip", "-4", "route", "get", addresses[remote]).split():
+                raise RuntimeError("Physical test peer must be routed via WLAN")
+
+    def wait_ready(serial, file, worker):
+        for _ in range(40):
+            if worker.done():
+                worker.result()
+                raise RuntimeError(f"{file} fixture exited before its peer advanced")
+            try:
+                if run_as(serial, "cat", f"{folder}/{file}") == b"ready":
+                    return
+            except subprocess.CalledProcessError:
+                pass
+            time.sleep(0.5)
+        raise RuntimeError(f"{file} fixture did not become ready")
+
+    def live_direct(expected, recovery=False):
+        run_as(args.receiver, "rm", "-f", f"{folder}/ready")
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            recovering = None
+            if recovery:
+                recovering = workers.submit(action, args.sender, "multi-relay-recovery")
+                wait_ready(args.sender, "relay-down", recovering)
+            listener = workers.submit(action, args.receiver, "multi-host", expected)
+            wait_ready(args.receiver, "ready", listener)
+            if recovering is None:
+                action(args.sender, "multi-direct")
+            else:
+                run_as(args.sender, "touch", f"{folder}/lan-restored")
+                recovering.result()
+            listener.result()
+
     linked = False
     try:
         action(args.sender, "invite")
@@ -59,6 +110,31 @@ def main():
         transfer_card(args.receiver, args.sender)
         action(args.sender, "complete")
         adb(args.receiver, "shell", "am", "force-stop", PACKAGE)
+        if args.combined:
+            action(args.sender, "multi-fallback")
+            live_direct(1)
+            action(args.receiver, "multi-drain-stale")
+            action(args.sender, "confirmed")
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                sender = workers.submit(action, args.sender, "multi-concurrent", 3)
+                receiver = workers.submit(action, args.receiver, "multi-concurrent", 3)
+                sender.result()
+                receiver.result()
+            if run_as(args.sender, "cat", f"{folder}/journal") != run_as(args.receiver, "cat", f"{folder}/journal"):
+                raise RuntimeError("Concurrent mutation journals did not converge")
+            adb(args.receiver, "shell", "am", "force-stop", PACKAGE)
+            action(args.sender, "multi-background")
+            action(args.receiver, "multi-receive-background")
+            action(args.sender, "confirmed")
+            adb(args.receiver, "shell", "am", "force-stop", PACKAGE)
+            action(args.receiver, "cleanup")
+            linked = False
+            live_direct(5, recovery=True)
+            for serial in (args.sender, args.receiver):
+                adb(serial, "shell", "am", "force-stop", PACKAGE)
+                action(serial, "multi-verify-restart", 5)
+            print("Physical combined LAN/ARQS fallback, stale relay drainage, convergence and restart passed", flush=True)
+            return
         action(args.sender, "interrupt")
         action(args.sender, "retry")
         def wake(serial):
