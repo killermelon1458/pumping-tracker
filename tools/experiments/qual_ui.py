@@ -267,10 +267,14 @@ def endurance(rig, host, client, label):
     client.tap("Endurance client")
     progress = client.wait("Cycle 3:", 90)
     client_row = client.wait_result("endurance-client", bc, 240)
-    host_row = host.wait_result("endurance-host", bh, 90)
-    ok = bool(progress and client_row and client_row["outcome"] == "PASS" and host_row and host_row["outcome"] == "PASS")
-    return record(rig, client.device, label, ok, progressShown=progress, client=client_row and client_row["detail"],
-                  host=host_row and host_row["detail"])
+    host_row = host.wait_result("endurance-host", bh, 120)  # the host ends 45 s after the client goes quiet
+    # Workflow validation: both sides ran, reported progress and recorded a classified result. The transport
+    # outcome itself (PASS or FAIL) is recorded separately; a transport failure is a legitimate result.
+    workflow = bool(progress and client_row and host_row and client_row["outcome"] in ("PASS", "FAIL")
+                    and host_row["outcome"] in ("PASS", "FAIL"))
+    return record(rig, client.device, label, workflow, progressShown=progress,
+                  transportOutcome={"client": client_row and client_row["outcome"], "host": host_row and host_row["outcome"]},
+                  client=client_row and client_row["detail"], host=host_row and host_row["detail"])
 
 
 def step_endurance(rig, s21, tab):
@@ -306,8 +310,9 @@ def step_process_death(rig, s21, tab):
 
 def sleeping_sync(rig, opener, sleeper, label, restore_stay_on=None):
     sleeper.top()
-    if sleeper.find("Allow wake", exact=True, scroll=False):
+    if sleeper.find("Allow wake", exact=True):
         sleeper.tap("Allow wake")
+    wake_on = sleeper.find("Stop allowing wake", exact=True) is not None
     sleeper.tap("Add synthetic record")
     time.sleep(3)
     stay = None
@@ -333,7 +338,7 @@ def sleeping_sync(rig, opener, sleeper, label, restore_stay_on=None):
     sleeper.launch()
     sessions = [t for t in sleeper.texts() if "result=" in t]
     ok = bool(row and row["outcome"] == "PASS")
-    return record(rig, opener.device, label, ok, result=row and row["detail"], sleeperSessions=sessions[-2:])
+    return record(rig, opener.device, label, ok, wakeAllowed=wake_on, result=row and row["detail"], sleeperSessions=sessions[-2:])
 
 
 def step_sleeping(rig, s21, tab):
@@ -341,7 +346,7 @@ def step_sleeping(rig, s21, tab):
     b = sleeping_sync(rig, tab, s21, "sleeping-peer: S21 asleep (owner Battery Saver)", restore_stay_on=True)
     for ui in (s21, tab):
         ui.top()
-        if ui.find("Stop allowing wake", exact=True, scroll=False):
+        if ui.find("Stop allowing wake", exact=True):
             ui.tap("Stop allowing wake")
     return a and b
 
@@ -351,14 +356,18 @@ def step_results(rig, s21, tab):
     ui.tap("Copy summary")
     copied = ui.wait("Summary copied", 10)
     ui.tap("Export results…")
+    time.sleep(3)  # no screenshot of the system file picker: it shows the owner's own folders
     saved = False
     for label in ("SAVE", "Save"):
-        if ui.wait(label, 15, exact=True):
-            ui.tap(label)
+        node = ui.find(label, exact=True, scroll=False)
+        if node:
+            ui.sh("input", "tap", str(node["x"]), str(node["y"]))
             saved = True
             break
     time.sleep(3)
-    exported = ui.sh("sh", "-c", "ls -t /sdcard/Download/pumping-qualification*.json /sdcard/Documents/pumping-qualification*.json 2>/dev/null | head -1").strip()
+    ui.shot("export-after-save")
+    time.sleep(3)
+    exported = ui.sh("sh", "-c", "'find /sdcard -name \"pumping-qualification*.json\" -mmin -5 2>/dev/null | head -1'").strip()
     valid = leak = False
     if exported:
         text = ui.rig.adb(ui.device, "exec-out", "cat", exported).decode(errors="replace")

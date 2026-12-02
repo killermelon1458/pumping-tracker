@@ -51,8 +51,9 @@ internal object EnduranceSuite {
      */
     suspend fun host(
         context: Context, cycles: Int, closePolicy: String, seconds: Long,
-        stop: () -> Boolean = { false }, ready: () -> Unit = {}, emit: (JSONObject) -> Unit,
+        stop: () -> Boolean = { false }, ready: () -> Unit = {}, idleAfterLastMs: Long = 0, emit: (JSONObject) -> Unit,
     ) {
+        val lastActivity = java.util.concurrent.atomic.AtomicLong(0)
         val server = BluetoothStream.listen(BluetoothStream.adapter(context), BluetoothChannel.L2CAP_LE)
         emit(event("host", 0, "LISTENING", 0))
         val done = AtomicBoolean()
@@ -72,6 +73,7 @@ internal object EnduranceSuite {
                     }.exceptionOrNull()?.javaClass?.simpleName ?: "SUCCESS"
                     runCatching { socket.close() }
                     Thread.sleep(200)
+                    lastActivity.set(SystemClock.elapsedRealtime())
                     emit(event("host", cycle, result, SystemClock.elapsedRealtime() - start, JSONObject().put("close", closePolicy)))
                 }
             } catch (_: IOException) {
@@ -83,7 +85,9 @@ internal object EnduranceSuite {
                 advertiser.start(server.psm, LabPurpose.token(LabPurpose.ENDURANCE), lowLatency = true)
                 ready()
                 val deadline = SystemClock.elapsedRealtime() + seconds * 1_000
-                while (SystemClock.elapsedRealtime() < deadline && acceptor.isAlive && !stop()) {
+                // With [idleAfterLastMs], the host also ends once the client has gone quiet after at least one connection.
+                fun idle() = idleAfterLastMs > 0 && lastActivity.get() > 0 && SystemClock.elapsedRealtime() - lastActivity.get() > idleAfterLastMs
+                while (SystemClock.elapsedRealtime() < deadline && acceptor.isAlive && !stop() && !idle()) {
                     coroutineContext.ensureActive()
                     delay(200)
                 }

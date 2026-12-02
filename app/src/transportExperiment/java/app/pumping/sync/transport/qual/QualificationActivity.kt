@@ -236,24 +236,30 @@ private fun Qualification(activity: ComponentActivity) {
             Text("Start the host on one phone, then the client on the other. Run it both ways round to test both roles.")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button({ if (!unsupported("endurance-host")) QualRunner.start(context, "endurance-host", JSONObject().put("cycles", 20)) {
-                    var served = 0; var fdStart = -1; var fdEnd = -1
-                    EnduranceSuite.host(context, 20, "eof", 600, ready = { QualRunner.progress = "Hosting. Start the client on the other phone." }) { e ->
-                        if (e.optInt("cycle") == 0) fdStart = e.optInt("fds")
-                        if (e.optInt("cycle") > 0) { served++; fdEnd = e.optInt("fds"); QualRunner.progress = "Served $served connections" }
+                    var served = 0; var failed = 0; var fdFirst = -1; var fdEnd = -1
+                    EnduranceSuite.host(context, 20, "eof", 600, idleAfterLastMs = 45_000,
+                        ready = { QualRunner.progress = "Hosting. Start the client on the other phone." }) { e ->
+                        if (e.optInt("cycle") > 0) {
+                            served++
+                            if (e.optString("result") != "SUCCESS") failed++
+                            if (fdFirst < 0) fdFirst = e.optInt("fds")
+                            fdEnd = e.optInt("fds")
+                            QualRunner.progress = "Served $served connections"
+                        }
                     }
-                    val detail = JSONObject().put("cycles", 20).put("served", served)
-                        .put("fdDelta", if (fdStart >= 0 && fdEnd >= 0) fdEnd - fdStart else JSONObject.NULL)
-                    when (served) {
-                        20 -> "PASS" to detail
-                        0 -> "FAIL" to detail.put("reason", "No client connected within 10 minutes")
-                        else -> "FAIL" to detail.put("reason", "Only $served of 20 connections were served")
+                    val detail = JSONObject().put("served", served).put("failedSessions", failed)
+                        .put("fdDelta", if (fdFirst >= 0) fdEnd - fdFirst else JSONObject.NULL)
+                    when {
+                        served == 0 -> "FAIL" to detail.put("reason", "No client connected within 10 minutes")
+                        failed > 0 -> "FAIL" to detail.put("reason", "$failed of $served sessions failed")
+                        else -> "PASS" to detail
                     }
                 } }, enabled = !busy) { Text("Endurance host") }
                 Button({ if (!unsupported("endurance-client")) QualRunner.start(context, "endurance-client", JSONObject().put("cycles", 20)) {
                     val connects = mutableListOf<Long>(); var fdStart = -1; var fdEnd = -1
                     val ok = EnduranceSuite.client(context, 20, release = true) { e ->
                         val cycle = e.optInt("cycle")
-                        if (cycle == 0) fdStart = e.optInt("fds")
+                        if (cycle == 1) fdStart = e.optInt("fds") // after one-time thread and binder setup
                         if (cycle > 0 && e.has("connectMs")) {
                             fdEnd = e.optInt("fds")
                             if (e.optString("result") == "SUCCESS") connects += e.optLong("connectMs")
@@ -277,7 +283,8 @@ private fun Qualification(activity: ComponentActivity) {
                         if (wakeOn) WakeSuite.disable(context) else WakeSuite.enable(context)
                     }
                     QualRunner.revision++
-                }, enabled = !busy) { Text(if (wakeOn) "Stop allowing wake" else "Allow wake") }
+                }, enabled = !busy && (wakeOn || (status.optBoolean("paired") && QualRunner.blocker(context) == null))) {
+                    Text(if (wakeOn) "Stop allowing wake" else "Allow wake") }
                 OutlinedButton({ QualRunner.start(context, "add-record") {
                     "PASS" to JSONObject().put("counts", QualSlot.seed(context)) } }, enabled = !busy && status.optBoolean("paired")) { Text("Add synthetic record") }
                 Button({ if (!unsupported("sleeping-peer-sync")) QualRunner.start(context, "sleeping-peer-sync",

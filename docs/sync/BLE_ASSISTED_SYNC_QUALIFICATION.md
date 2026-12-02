@@ -168,3 +168,35 @@ Each release took 25–90 ms. It runs only where a link is known to have existed
 - **The sleeping-S21 direction went from 0/5 to 5/5 over Bluetooth, including under Battery Saver.** That configuration had failed every Bluetooth trial since cycle 2. The difference is a stack without stuck links (cleared once before the batch, and none created during it). L2CAP needs no IP network, so Battery Saver's background network block does not apply. The reverse link won every race (the tablet dials the woken S21's offer). The S21's background slot open (median 9.1–9.5 s) is now the largest component.
 - **The no-release control did not reproduce accumulation** in 5 full sessions. Stuck links are sporadic in full sessions, while they were deterministic per endurance run. The evidence for release in full sessions is therefore indirect.
 - **The one stuck link in run 2ee7772c** was created at 10:55:06 by the tablet's forward dial, which lost the race to the S21's reverse dial and was cancelled mid-connect. Cancelled dials were not released. They now release asynchronously, off the winner's path. Verification is pending: an A rerun with a settled snapshot.
+
+## 6. Background execution under Battery Saver (cycle 3, workstream 2)
+
+Official basis (developer.android.com, `JobInfo.Builder#setExpedited`): an expedited job may "bypass Doze, app standby, and battery saver network restrictions (if the job has a `setRequiredNetwork`)". It runs for "at least 1 minute" while quota lasts. Only network, storage-not-low and persistence constraints are allowed. `schedule()` returns `RESULT_FAILURE` without quota. The BLE background guide recommends starting "a Worker and a Job" from a `PendingIntent` scan result. No Bluetooth-specific foreground-service start exemption exists.
+
+**WorkManager:** not a dependency, and not in the offline cache. On API ≥ 31 (both lab phones) its expedited work is implemented as expedited JobScheduler jobs. Below API 31 it falls back to a foreground service with a notification (`getForegroundInfo` is required). Measuring JobScheduler directly therefore covers both phones.
+
+**Implementation:** `bt/BleWakeJobService.kt`. The BLE wake broadcast still runs `WakeGate` first, then schedules one job with a fixed ID and returns immediately. The job runs the unchanged connect-back session. Untrusted advertisements therefore cannot spend expedited quota beyond the gate's bounds (dedupe, cooldown, backoff, 30 per hour), and at most one session job is pending.
+
+All rows below: S21 asleep (process dead, screen off), **owner's Battery Saver on**, tablet opens, 2026-12-02.
+
+| Executor (run) | Payload | Durable pass | Schedule → job start | Expedited | Job network | Trigger → complete (median) |
+|---|---|---|---|---|---|---|
+| Broadcast `goAsync` (116b2a63) | LAN | **0/3** (`IllegalStateException`: network blocked) | — | — | — | — |
+| Expedited, any network (2052d131) | LAN | **4/5** | 152–166 ms | true | yes | 20.7 s |
+| Expedited, request without INTERNET capability (5865ded2) | LAN | **3/3** | 151–160 ms | true | yes (Wi-Fi with internet) | 31.8 s |
+| Regular job, any network (59f7f33d) | LAN | **0/3** (the job never started within the 55 s window) | — | — | — | — |
+| Expedited, no network constraint (28446a26) | L2CAP | **5/5** | 150–164 ms | true | none needed | 14.3 s |
+| Broadcast `goAsync` (cca318ef, §5.5) | L2CAP | 5/5 | — | — | — | 14.9 s |
+
+**Findings:**
+- **Battery Saver blocks the woken app's IP network inside the broadcast**, and **an expedited job with a network constraint lifts it on One UI 6.** Regular jobs are deferred under Battery Saver and are unusable for prompt sync.
+- **BLE L2CAP needs no IP network**, so Battery Saver does not affect it in either executor.
+- **The job adds about 150 ms**, so it is a cheap and more robust place for the session. It is not subject to the 60 s broadcast ANR bound, and Android documents it as less likely to be killed.
+
+**Not yet established:**
+- **A LAN without internet access.** The "local" request matched the lab Wi-Fi, which has internet; this needs an internet-less network (owner action, or a local-only hotspot that needs user approval).
+- **Expedited quota exhaustion.** A gate-bounded flood test is still to run.
+- **Rare and restricted standby buckets**, where Android documents network access as disabled.
+- **Long Doze.** In these USB runs the phones were in light idle only.
+
+**Recommendation for integration:** the woken peer runs its session in an expedited job. Use a network constraint only when LAN is offered; BLE-only needs none. `WakeGate` stays in front of `schedule()`.
