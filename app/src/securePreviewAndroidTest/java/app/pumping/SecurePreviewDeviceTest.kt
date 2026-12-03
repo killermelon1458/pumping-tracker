@@ -7,10 +7,16 @@ import kotlin.coroutines.resume
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
 import androidx.test.core.app.ActivityScenario
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.runAndroidComposeUiTest
+import app.pumping.sync.preview.SecurePreviewActivity
 import app.pumping.sync.transport.TransportLabActivity
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pumping.sync.preview.PairingCard
 import app.pumping.sync.preview.PreviewLan
+import app.pumping.sync.preview.PreviewCoordinator
+import app.pumping.sync.preview.FreshnessCheck
 import app.pumping.sync.transport.AndroidIpDiscovery
 import app.pumping.sync.preview.SecurePreview
 import app.pumping.sync.preview.pairingQr
@@ -67,7 +73,11 @@ class SecurePreviewDeviceTest {
                         result.response?.let { output("artifact", it) }
                     }
                     "seed-unarmed" -> preview.seed()
-                    "host", "direct-host", "host-pull" -> {
+                    "seed-backlog" -> {
+                        preview.seedAccumulatedHistory()
+                        assertTrue(preview.pendingCount(preview.activeRelationship()) >= 36)
+                    }
+                    "host", "direct-host", "host-pull", "host-backlog" -> {
                         val direct = if (action == "direct-host") AndroidWifiDirect(instrumentation.targetContext) {
                             android.util.Log.i("PumpingDirectFixture", it)
                         } else null
@@ -79,7 +89,7 @@ class SecurePreviewDeviceTest {
                                 transport.listen(ip, 0) { envelope ->
                                     runBlocking {
                                         preview.receive(envelope).also {
-                                            val completed = if (action == "host-pull") {
+                                            val completed = if (action == "host-pull" || action == "host-backlog") {
                                                 preview.pendingCount(preview.activeRelationship()) == 0
                                             } else preview.sessionCount() == 1
                                             if (completed) received.complete(Unit)
@@ -109,19 +119,19 @@ class SecurePreviewDeviceTest {
                                     if (direct == null) output("route", PairingCard("test-route-only",
                                         "pumping-preview-0123456789abcdef", listOf(ip.hostAddress!!.substringBefore('%')),
                                         listener.port).encode())
-                                    withTimeout(60_000) { received.await() }
-                                    assertEquals(1, preview.sessionCount())
+                                    withTimeout(95_000) { received.await() }
+                                    assertEquals(if (action == "host-backlog") 11 else 1, preview.sessionCount())
                                     // Permit the transport worker to flush its completed reply before closing.
-                                    kotlinx.coroutines.delay(if (action == "host-pull") 2_000 else 800)
+                                    kotlinx.coroutines.delay(if (action in setOf("host-pull", "host-backlog")) 4_000 else 800)
                                 }
                             }
                         } finally {
                             direct?.disconnect()
                         }
                     }
-                    "send", "direct-send", "pull" -> {
+                    "send", "direct-send", "pull", "pull-backlog" -> {
                         assertEquals(0, preview.sessionCount())
-                        if (action != "pull") preview.seed()
+                        if (action !in setOf("pull", "pull-backlog")) preview.seed()
                         val committed = android.os.SystemClock.elapsedRealtime()
                         val direct = if (action == "direct-send") AndroidWifiDirect(instrumentation.targetContext) {
                             android.util.Log.i("PumpingDirectFixture", it)
@@ -148,7 +158,28 @@ class SecurePreviewDeviceTest {
                                     ) {})
                                 }
                                 val sending = android.os.SystemClock.elapsedRealtime()
-                                if (action == "pull") {
+                                if (action == "pull-backlog") {
+                                    assertEquals(0, preview.pendingCount(peer))
+                                    val coordinator = PreviewCoordinator(observe)
+                                    var check = true
+                                    var rounds = 0
+                                    var pulled = 0
+                                    var verified = false
+                                    withTimeout(90_000) {
+                                        while (check && !verified) {
+                                            val outcome = coordinator.advance(preview, { route }, null, pollDue = false,
+                                                checkDirect = check)
+                                            rounds++
+                                            pulled += outcome.pulled
+                                            verified = outcome.freshness == FreshnessCheck.VERIFIED
+                                            check = outcome.pulled > 0
+                                        }
+                                    }
+                                    assertTrue("Expected completed authenticated reconciliation", verified)
+                                    assertTrue("Expected multi-slice backlog, rounds=$rounds pulled=$pulled", rounds > 4 && pulled >= 36)
+                                    assertEquals("11 pumps · 12 feeds · 12 bags", preview.counts())
+                                    assertEquals(0, preview.pendingCount(peer))
+                                } else if (action == "pull") {
                                     assertEquals(0, preview.pendingCount(peer))
                                     assertEquals(app.pumping.sync.preview.FreshnessCheck.RECEIVED, preview.reconcileDirect(peer, route))
                                     assertEquals(app.pumping.sync.preview.FreshnessCheck.VERIFIED, preview.reconcileDirect(peer, route))
@@ -166,11 +197,140 @@ class SecurePreviewDeviceTest {
                         }
                     }
                     "verify" -> assertEquals(1, preview.sessionCount())
+                    "verify-backlog" -> {
+                        assertEquals("11 pumps · 12 feeds · 12 bags", preview.counts())
+                        assertEquals(0, preview.pendingCount(preview.activeRelationship()))
+                        output("digest", preview.groups().sortedBy { it.id }.joinToString(",") { it.digest })
+                    }
                     else -> error("Unknown test fixture action")
                 }
             }
         } finally {
             foreground?.close()
+        }
+    }
+
+    @Test fun seededPreviousApkUpgradeFixture() = runBlocking {
+        val registry = InstrumentationRegistry.getInstrumentation()
+        val phase = InstrumentationRegistry.getArguments().getString("syntheticUpgradePhase")
+        assumeTrue(phase in setOf("seed", "verify"))
+        val context = registry.targetContext
+        val expected = File(context.filesDir, "synthetic-upgrade-fixture-journal")
+        // Keep the calls in this upgrade fixture compatible with the packaged 1.6.10-dev preview.
+        SecurePreview.open(context, "upgradefixture").use { store ->
+            if (phase == "seed") {
+                assertEquals("0 pumps · 0 feeds · 0 bags", store.counts())
+                store.seed()
+                store.seedFeedingAndStash()
+            }
+            assertEquals("1 pumps · 1 feeds · 1 bags", store.counts())
+            val journal = store.groups().sortedBy { it.id }.joinToString("\n") { it.digest }
+            assertTrue(journal.isNotBlank())
+            if (phase == "seed") expected.writeText(journal) else assertEquals(expected.readText(), journal)
+        }
+    }
+
+    @Test fun expiredLocalResponseCannotBeRestoredForApproval() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val aSlot = UUID.randomUUID().toString().replace("-", "").take(12)
+        val bSlot = UUID.randomUUID().toString().replace("-", "").take(12)
+        SecurePreview.open(context, aSlot).use { a ->
+            SecurePreview.open(context, bSlot).use { b ->
+                val shortLived = a.invitation(lifetimeMillis = 1)
+                val response = requireNotNull(b.approvePhysicallyScanned(b.inspect(shortLived)).response)
+                kotlinx.coroutines.delay(10)
+                assertTrue(runCatching { a.inspectForReview(response) }.exceptionOrNull()
+                    is app.pumping.sync.preview.UnavailablePairingReview)
+                assertEquals(null, a.activeRelationshipOrNull())
+            }
+        }
+    }
+
+    @Test fun accumulatedMixedBacklogConvergesAndRecoversLostPullReceipt() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val sender = UUID.randomUUID().toString().replace("-", "").take(12)
+        val receiver = UUID.randomUUID().toString().replace("-", "").take(12)
+        SecurePreview.open(context, sender).use { a ->
+            SecurePreview.open(context, receiver).use { b ->
+                val invited = b.approvePhysicallyScanned(b.inspect(a.invitation()))
+                a.approvePhysicallyScanned(a.inspect(requireNotNull(invited.response)))
+                a.seedAccumulatedHistory()
+                val peer = b.activeRelationship()
+                assertEquals(0, b.pendingCount(peer))
+                val expected = a.pendingCount(a.activeRelationship())
+                assertTrue(expected >= 36)
+                OpaqueSocketTransport().use { transport ->
+                    var replies = 0
+                    val listener = transport.listen(InetAddress.getByName("127.0.0.1"), 0) { request ->
+                        val reply = runBlocking { a.receive(request) }
+                        // Fail one reply after authenticated acceptance; the route remains usable when retried.
+                        if (++replies == 8) throw java.io.EOFException("Fixture closed response")
+                        reply
+                    }
+                    listener.use {
+                        val route = transport.route(RouteKind.IP, "127.0.0.1", it.port)
+                        val coordinator = PreviewCoordinator {}
+                        var next = coordinator.advance(b, { route }, null, pollDue = false, checkDirect = true)
+                        var rounds = 1
+                        assertTrue("Initial slice: $next", next.pulled > 0)
+                        withTimeout(90_000) {
+                            while (next.needsDirectFollowup) {
+                                next = coordinator.advance(b, { route }, null, pollDue = false, checkDirect = true)
+                                rounds++
+                            }
+                        }
+                        assertTrue(rounds > 4)
+                        assertEquals(FreshnessCheck.VERIFIED, next.freshness)
+                        assertEquals("11 pumps · 12 feeds · 12 bags", b.counts())
+                        assertEquals(0, a.pendingCount(a.activeRelationship()))
+                        assertEquals(a.groups().map { it.digest }, b.groups().map { it.digest })
+                    }
+                }
+            }
+        }
+        SecurePreview.open(context, receiver).use {
+            assertEquals("11 pumps · 12 feeds · 12 bags", it.counts())
+            assertEquals(0, it.pendingCount(it.activeRelationship()))
+        }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun openingPreviewAutomaticallyDrainsMixedBacklogToVerified() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val aSlot = UUID.randomUUID().toString().replace("-", "").take(12)
+        val bSlot = UUID.randomUUID().toString().replace("-", "").take(12)
+        SecurePreview.open(context, aSlot).use { a ->
+            OpaqueSocketTransport().use { socket ->
+                socket.listen(null, 0) { request -> runBlocking { a.receive(request) } }.use { listener ->
+                    val card = PairingCard.forListener(context, a.invitation(),
+                        "pumping-preview-0123456789abcdef", listener.port)
+                    assumeTrue("This foreground fixture needs an app-visible Wi-Fi interface", card.addresses.isNotEmpty())
+                    SecurePreview.open(context, bSlot).use { b ->
+                        val pairing = b.approvePhysicallyScanned(b.inspect(card.artifact))
+                        a.approvePhysicallyScanned(a.inspect(requireNotNull(pairing.response)))
+                        b.rememberPeerRoute(pairing.relationship, card)
+                        assertEquals(0, b.pendingCount(pairing.relationship))
+                    }
+                    a.seedAccumulatedHistory()
+                    SecurePreviewActivity.instrumentationLanEnabled = true
+                    SecurePreviewActivity.instrumentationRelaySlot = bSlot
+                    try {
+                        runAndroidComposeUiTest<SecurePreviewActivity> {
+                            waitUntil(timeoutMillis = 85_000) {
+                                onAllNodesWithText("11 pumps · 12 feeds · 12 bags").fetchSemanticsNodes().isNotEmpty() &&
+                                    onAllNodesWithText("Both devices reconciled at the last check.").fetchSemanticsNodes().isNotEmpty()
+                            }
+                        }
+                    } finally {
+                        SecurePreviewActivity.instrumentationLanEnabled = false
+                        SecurePreviewActivity.instrumentationRelaySlot = null
+                    }
+                    assertEquals(0, a.pendingCount(a.activeRelationship()))
+                    SecurePreview.open(context, bSlot).use { b ->
+                        assertEquals(a.groups().map { it.digest }, b.groups().map { it.digest })
+                    }
+                }
+            }
         }
     }
 

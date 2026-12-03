@@ -72,7 +72,7 @@ internal class OpaqueSocketTransport(
     private val transfers = ThreadPoolExecutor(4, 4, 0, MILLISECONDS, ArrayBlockingQueue(4))
     private var closed = false
 
-    fun route(kind: RouteKind, host: String, port: Int, connected: (InetAddress) -> Unit = {}): OpaqueRoute {
+    fun route(kind: RouteKind, host: String, port: Int, connected: (InetAddress) -> Unit = {}, bind: ((Socket) -> Unit)? = null): OpaqueRoute {
         require(kind != RouteKind.ARQS && host.isNotBlank() && port in 1..65535)
         return object : OpaqueRoute {
             override val kind = kind
@@ -86,7 +86,7 @@ internal class OpaqueSocketTransport(
                 }
                 observe(ObservationEvent(operation, ResultCode.STARTED, kind.metricPath, bytes = message.size))
                 try {
-                    val response = this@OpaqueSocketTransport.exchange(host, port, message) { address ->
+                    val response = this@OpaqueSocketTransport.exchange(host, port, message, bind) { address ->
                         family.set(if (address is Inet6Address) AddressFamily.IPV6 else AddressFamily.IPV4)
                         connected(address)
                     }
@@ -100,7 +100,7 @@ internal class OpaqueSocketTransport(
         }
     }
 
-    private suspend fun exchange(host: String, port: Int, message: ByteArray, connected: (InetAddress) -> Unit): ByteArray {
+    private suspend fun exchange(host: String, port: Int, message: ByteArray, bind: ((Socket) -> Unit)?, connected: (InetAddress) -> Unit): ByteArray {
         OpaqueFrame.validateLength(message.size)
         return suspendCancellableCoroutine { continuation ->
             val socket = Socket()
@@ -117,6 +117,7 @@ internal class OpaqueSocketTransport(
                 val execute = Runnable {
                     try {
                         if (!continuation.isActive) return@Runnable
+                        bind?.invoke(socket)
                         socket.connect(InetSocketAddress(host, port), deadlineMillis)
                         connected(socket.inetAddress)
                         OpaqueFrame.write(DataOutputStream(socket.getOutputStream()), message)

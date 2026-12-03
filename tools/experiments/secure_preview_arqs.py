@@ -15,6 +15,8 @@ def main():
     parser.add_argument("sender")
     parser.add_argument("receiver")
     parser.add_argument("--relay-origin", required=True, help="Authorized HTTPS test relay")
+    parser.add_argument("--backlog", action="store_true", help="Open both foreground previews once over a mixed offline backlog")
+    parser.add_argument("--receiver-initiates", action="store_true", help="Reverse roles for the accumulated fixture")
     parser.add_argument("--combined", action="store_true", help="Exercise actual WLAN and HTTPS coordinator fallback")
     parser.add_argument("--force-fixture-job", action="store_true",
                         help="Run the isolated Android job on demand; does not measure natural scheduling")
@@ -22,7 +24,9 @@ def main():
     args = parser.parse_args()
     if args.sender == args.receiver:
         parser.error("Choose two separate test devices")
-    if args.force_fixture_job and not args.combined:
+    if args.receiver_initiates and not args.backlog:
+        parser.error("--receiver-initiates requires --backlog")
+    if args.force_fixture_job and (not args.combined or args.backlog):
         parser.error("--force-fixture-job requires --combined")
     slot = "arqs" + uuid.uuid4().hex[:10]
     folder = "files/secure-preview-fixtures/" + slot
@@ -40,7 +44,7 @@ def main():
         route = ("-e", "relayLanAddress", addresses[serial], "-e", "relayExpected", str(expected)) if args.combined else ()
         output = adb(serial, "shell", "am", "instrument", "-w", "-e", "class",
                      "app.pumping.SecureRelayDeviceTest#relayOnly", "-e", "relaySlot", slot,
-                     "-e", "relayAction", name, "-e", "relayOrigin", args.relay_origin, *route, RUNNER, timeout=120)
+                     "-e", "relayAction", name, "-e", "relayOrigin", args.relay_origin, *route, RUNNER, timeout=240 if args.backlog else 120)
         if b"OK (1 test)" not in output:
             raise RuntimeError(f"Android fixture failed during {name}:\n{output.decode(errors='replace')}")
         for line in output.decode(errors="replace").splitlines():
@@ -127,13 +131,27 @@ def main():
             worker.result()
 
     linked = False
+    initiator, responder = ((args.receiver, args.sender) if args.receiver_initiates else (args.sender, args.receiver))
     try:
-        action(args.sender, "invite")
-        transfer_card(args.sender, args.receiver)
-        action(args.receiver, "respond")
+        action(initiator, "invite")
+        transfer_card(initiator, responder)
+        action(responder, "respond")
         linked = True
-        transfer_card(args.receiver, args.sender)
-        action(args.sender, "complete")
+        transfer_card(responder, initiator)
+        action(initiator, "complete")
+        if args.backlog:
+            action(args.sender, "seed-backlog")
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                runs = [workers.submit(action, serial, "live-backlog") for serial in (args.sender, args.receiver)]
+                for run in runs:
+                    run.result()
+            for serial in (args.sender, args.receiver):
+                adb(serial, "shell", "am", "force-stop", PACKAGE)
+                action(serial, "verify-backlog")
+            if run_as(args.sender, "cat", f"{folder}/journal") != run_as(args.receiver, "cat", f"{folder}/journal"):
+                raise RuntimeError("The two restarted preview journals differ")
+            print("Accumulated foreground backlog drained through the configured route after launch alone", flush=True)
+            return
         adb(args.receiver, "shell", "am", "force-stop", PACKAGE)
         if args.combined:
             action(args.sender, "multi-fallback")
@@ -178,7 +196,7 @@ def main():
     finally:
         try:
             if linked:
-                action(args.receiver, "cleanup")
+                action(responder, "cleanup")
         finally:
             for serial in (args.sender, args.receiver):
                 action(serial, "remove-node")

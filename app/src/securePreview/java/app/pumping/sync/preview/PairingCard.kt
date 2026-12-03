@@ -3,6 +3,7 @@ package app.pumping.sync.preview
 import android.content.Context
 import android.net.ConnectivityManager
 import java.net.InetAddress
+import java.net.NetworkInterface
 import java.net.URI
 import java.util.UUID
 import android.net.NetworkCapabilities
@@ -56,14 +57,30 @@ internal data class PairingCard(
             })
         }
 
+        private val wifiInterface = Regex("(?:s?wlan|ap|softap|wifi)[0-9]+")
+        internal fun isWifiInterface(name: String): Boolean = wifiInterface.matches(name)
+
+        @Suppress("DEPRECATION") // Include non-default Wi-Fi networks in the bounded local routing hints.
         fun forListener(context: Context, artifact: String, service: String, port: Int): PairingCard {
             val connectivity = context.getSystemService(ConnectivityManager::class.java)
-            val network = connectivity.activeNetwork
-            val addresses = if (connectivity.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) {
-                connectivity.getLinkProperties(network)?.linkAddresses.orEmpty().map { it.address }
-                    .filterNot { it.isLinkLocalAddress || it.isLoopbackAddress || it.isAnyLocalAddress || it.isMulticastAddress }
-                    .sortedBy { it.address.size }.mapNotNull { it.hostAddress?.substringBefore('%') }.distinct().take(4)
-            } else emptyList()
+            val wifi = connectivity.allNetworks.flatMap { network ->
+                if (connectivity.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) != true) {
+                    emptyList()
+                } else connectivity.getLinkProperties(network)?.linkAddresses.orEmpty().map { it.address }
+            }
+            // SoftAP interfaces can be absent from ConnectivityManager's app-visible Networks.
+            // Limit this fallback to local addresses on Wi-Fi interfaces, not cellular or VPN.
+            val localWifi = runCatching {
+                NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+                    .filter { it.isUp && isWifiInterface(it.name) }
+                    .flatMap { it.inetAddresses.toList() }
+                    .filter { it.isSiteLocalAddress || it.address.size == 16 &&
+                        (it.address[0].toInt() and 0xfe) == 0xfc }
+            }.getOrDefault(emptyList())
+            val addresses = (localWifi + wifi)
+                .filterNot { it.isLinkLocalAddress || it.isLoopbackAddress || it.isAnyLocalAddress || it.isMulticastAddress }
+                .distinct().sortedBy { it.address.size }
+                .mapNotNull { it.hostAddress?.substringBefore('%') }.take(4)
             return PairingCard(artifact, service, addresses, port)
         }
     }

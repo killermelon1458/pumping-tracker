@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import us.voidpoint.arqs.ARQSClient
+import us.voidpoint.arqs.ARQSHTTPError
 import us.voidpoint.arqs.Link
 import us.voidpoint.arqs.NodeIdentity
 import us.voidpoint.arqs.TransportPolicy
@@ -34,12 +35,33 @@ internal class OperationalPreviewRelay(
 
     override fun enabled(): Boolean = preferences.getBoolean("enabled", false)
 
-    override suspend fun enable(server: String) = withContext(Dispatchers.IO) {
+    override suspend fun configuredOrigin(): String? = withContext(Dispatchers.IO) {
+        preferences.getString("configuredOrigin", null) ?: load()?.first
+    }
+
+    override suspend fun enable(server: String, retryUnconfirmed: Boolean) = withContext(Dispatchers.IO) {
         val origin = relayOrigin(server)
         val existing = load()
         if (existing == null) {
             val keyProtector = protector
-            val identity = client(origin, null).use { it.register("Pumping Tracker synthetic test $slot") }
+            if (preferences.getString("registrationInProgress", null) == origin && !retryUnconfirmed) {
+                throw UnconfirmedRelayRegistration()
+            }
+            check(preferences.edit().putString("configuredOrigin", origin)
+                .putString("registrationInProgress", origin).commit())
+            val identity = try {
+                client(origin, null).use { it.register("Pumping Tracker synthetic test $slot") }
+            } catch (failure: ARQSHTTPError) {
+                if (failure.statusCode in 400..499 && failure.statusCode !in setOf(408, 409)) {
+                    check(preferences.edit().remove("registrationInProgress").commit())
+                    throw failure
+                }
+                throw UnconfirmedRelayRegistration()
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                throw UnconfirmedRelayRegistration()
+            }
             try {
                 val bytes = JSONObject().put("server", origin).put("identity", identity.toJson()).toString().encodeToByteArray()
                 val wrapped = try { keyProtector.wrap(bytes, binding) } finally { bytes.fill(0) }
@@ -53,12 +75,15 @@ internal class OperationalPreviewRelay(
                 }
             } catch (failure: Exception) {
                 withContext(kotlinx.coroutines.NonCancellable) {
-                    runCatching { client(origin, identity.apiKey).use { it.deleteIdentity() } }
+                    if (runCatching { client(origin, identity.apiKey).use { it.deleteIdentity() } }.isSuccess) {
+                        preferences.edit().remove("registrationInProgress").commit()
+                    }
                 }
                 throw failure
             }
         } else require(existing.first == origin) { "This preview already has an identity on a different relay" }
-        check(preferences.edit().putBoolean("enabled", true).commit())
+        check(preferences.edit().putBoolean("enabled", true).putString("configuredOrigin", origin)
+            .remove("registrationInProgress").commit())
     }
 
     override suspend fun disable() = withContext(Dispatchers.IO) {
@@ -90,14 +115,14 @@ internal class OperationalPreviewRelay(
         if (responding) RelayHint(server, local, null) else null
     }
 
-    override suspend fun cycle(replica: SecurePreview, submitPending: Boolean, pollInbox: Boolean): Boolean = withContext(Dispatchers.IO) {
+    override suspend fun cycle(replica: SecurePreview, submitPending: Boolean, pollInbox: Boolean, checkProgress: Boolean): Boolean = withContext(Dispatchers.IO) {
         if (!enabled()) return@withContext false
         val peer = replica.activeRelationshipOrNull() ?: return@withContext false
         val remote = preferences.getString("peer:${peer.toHex()}", null)?.let(UUID::fromString)
             ?: return@withContext false
         val (server, identity) = requireNotNull(load())
         ArqsCarrier(server, identity.apiKey, observe = observe).use {
-            SecureRelay(replica, it, identity.defaultEndpointId, remote, peer, observe, afterCustody).cycle(submitPending, pollInbox)
+            SecureRelay(replica, it, identity.defaultEndpointId, remote, peer, observe, afterCustody).cycle(submitPending, pollInbox, checkProgress)
         }
         true
     }

@@ -17,6 +17,7 @@ import app.pumping.observability.ObservationEvent
 import app.pumping.observability.PathKind
 import app.pumping.observability.ResultCode
 import app.pumping.sync.SyncGroup
+import app.pumping.sync.SyncProgress
 import app.pumping.sync.installSyncTriggers
 import app.pumping.sync.transport.OpaqueRoute
 import java.io.Closeable
@@ -25,6 +26,8 @@ import java.util.UUID
 import java.util.concurrent.Callable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
@@ -56,7 +59,15 @@ internal class SecurePreview private constructor(
     private val repository = Repository(room, observe = observe)
     private val reconciliation = MutableStateFlow<Long?>(null)
     val lastReconciliation = reconciliation.asStateFlow()
+    private data class RelayProbe(val peer: RelationshipId, val id: UUID, val progress: SyncProgress, val started: Long)
+    private val relayProbe = java.util.concurrent.atomic.AtomicReference<RelayProbe>()
+    private val relayApplications = java.util.concurrent.atomic.AtomicInteger()
+    fun relayApplicationCount(): Int = relayApplications.get()
+    var lastRelayReconciliation: Long? = null
+        private set
     val committedChanges = room.syncDao().watchLocal().distinctUntilChanged()
+    private val inboundProgress = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val directInboundProgress = inboundProgress.asSharedFlow()
     private fun sql(): SupportSQLiteDatabase = room.openHelper.writableDatabase
 
     fun activeRelationshipOrNull() = e2ee.relationships()
@@ -65,8 +76,19 @@ internal class SecurePreview private constructor(
     fun activeRelationship() = requireNotNull(activeRelationshipOrNull()) { "No single active preview relationship" }
 
     fun fingerprint(): String = e2ee.identityId.toHex()
-    fun invitation() = e2ee.createInvitation().text()
+    fun invitation(lifetimeMillis: Long? = null) =
+        (if (lifetimeMillis == null) e2ee.createInvitation() else e2ee.createInvitation(lifetimeMillis)).text()
+
     fun inspect(text: String) = e2ee.inspect(text)
+
+    /** The local initiator is the authority for its pending invitation's expiry. */
+    fun inspectForReview(text: String): InspectedArtifact = inspect(text).also { artifact ->
+        if (artifact is InspectedResponse) {
+            val state = e2ee.listInvitations().singleOrNull { it.invitationId == artifact.invitationId }?.state
+            if (state == null || state == us.voidpoint.arqs.e2ee.store.InvitationState.EXPIRED ||
+                state == us.voidpoint.arqs.e2ee.store.InvitationState.CANCELLED) throw UnavailablePairingReview()
+        }
+    }
     fun previousPairing(artifact: InspectedArtifact): RelationshipId? =
         e2ee.relationships().singleOrNull { it.state == us.voidpoint.arqs.e2ee.store.RelationshipState.ACTIVE &&
             it.peerIdentityId == artifact.peerIdentityId }?.relationshipId
@@ -115,6 +137,24 @@ internal class SecurePreview private constructor(
 
     suspend fun deleteSyntheticSession() = repository.deleteSession(repository.dao.allSessions().single().id)
 
+    internal suspend fun seedAccumulatedHistory() {
+        // Fixed synthetic dates spread out the rows so the transport fixture tests reconciliation
+        // throughput independently of the separately tested overlap/duplicate review policy.
+        val base = 1_700_000_000_000L
+        repeat(12) { index ->
+            val start = base + index * 86_400_000L
+            repository.saveSession(Session(start = start, end = start + 60_000,
+                activeSeconds = 60, volume = 25_000L + index * 1_000L))
+            repository.addBag(Allocation(100_000, "Fridge", 4), start)
+            val bag = repository.dao.allBags().last()
+            repository.saveFeeding(Feeding(start = start, total = 30_000),
+                listOf(FeedingWithdrawalRequest(bagId = bag.id, amount = 40_000)))
+        }
+        val sessions = repository.dao.allSessions()
+        repository.saveSession(sessions.first().copy(volume = 42_000))
+        repository.deleteSession(sessions.last().id)
+    }
+
     suspend fun counts(): String = withContext(Dispatchers.IO) {
         "${queueSize("sessions")} pumps · ${queueSize("feedings")} feeds · ${queueSize("bags")} bags"
     }
@@ -145,7 +185,7 @@ internal class SecurePreview private constructor(
         }
     }
 
-    suspend fun send(peer: RelationshipId, group: SyncGroup, route: OpaqueRoute) = withContext(Dispatchers.IO) {
+    suspend fun send(peer: RelationshipId, group: SyncGroup, route: OpaqueRoute): Unit = withContext(Dispatchers.IO) {
         val preparing = syncClock()
         val wire = prepare(peer, group)
         observe.timing(Observation.PREVIEW_OUTBOX_READY, preparing)
@@ -158,7 +198,7 @@ internal class SecurePreview private constructor(
         acceptReceipt(response, group, PathKind.IP, receiving)
     }
 
-    private fun acceptReceipt(response: VerifiedMessage, group: SyncGroup, path: PathKind, started: Long) {
+    private fun acceptReceipt(response: VerifiedMessage, group: SyncGroup, path: PathKind, started: Long): Boolean {
         val receipt = decode(response.payload())
         require(receipt.getString("type") == "receipt" && receipt.getString("id") == group.id &&
             receipt.getString("digest") == group.digest)
@@ -194,6 +234,7 @@ internal class SecurePreview private constructor(
             if (duration >= 0) observe(ObservationEvent(Observation.RELAY_CUSTODY_TO_RECEIPT,
                 ResultCode.SUCCESS, path, durationMs = duration))
         }
+        return accepted.outcome == ReceiveOutcome.ACCEPTED && !previouslyConfirmed
     }
 
     private suspend fun pendingArguments(peer: RelationshipId): Array<String> {
@@ -293,6 +334,37 @@ internal class SecurePreview private constructor(
         return e2ee.seal(peer, bytes).envelopeBytes()
     }
 
+    /** A relay freshness challenge is short-lived and process-local. A restart creates a fresh challenge. */
+    suspend fun relayProgressRequest(peer: RelationshipId): Pair<UUID, ByteArray>? = withContext(Dispatchers.IO) {
+        val progress = repository.sync.progress()
+        val now = syncClock()
+        val previous = relayProbe.get()
+        if (previous != null && previous.peer == peer &&
+            now - previous.started < if (previous.progress == progress) 30_000 else 2_000) return@withContext null
+        val probe = RelayProbe(peer, UUID.randomUUID(), progress, now)
+        val json = JSONObject().put("type", "relay-progress-request-v1").put("challenge", probe.id.toString())
+        val wire = e2ee.seal(peer, json.toString().encodeToByteArray()).envelopeBytes()
+        if (relayProbe.compareAndSet(previous, probe)) probe.id to wire else null
+    }
+
+    private suspend fun verifyRelayProgress(verified: VerifiedMessage, body: JSONObject) {
+        val probe = relayProbe.get() ?: return
+        if (verified.relationshipId != probe.peer || body.optString("challenge") != probe.id.toString() ||
+            syncClock() - probe.started > 60_000) return
+        val remote = readProgress(body.getJSONObject("progress"))
+        val local = repository.sync.progress()
+        if (!relayProbe.compareAndSet(probe, null)) return
+        val same = local.complete && remote == local && probe.progress == local
+        if (same) {
+            val time = System.currentTimeMillis()
+            lastRelayReconciliation = time
+            reconciliation.value = time
+        }
+        observe(ObservationEvent(Observation.PREVIEW_RECONCILIATION,
+            if (same) ResultCode.SUCCESS else ResultCode.PENDING, PathKind.ARQS,
+            durationMs = syncClock() - probe.started))
+    }
+
     /** The caller retains relay custody on any exception, including a failed reply submission. */
     suspend fun relayReceive(peer: RelationshipId, envelope: ByteArray, reply: suspend (ByteArray) -> Unit): Boolean =
         withContext(Dispatchers.IO) {
@@ -315,6 +387,14 @@ internal class SecurePreview private constructor(
                 return@withContext true
             }
             when (body.optString("type")) {
+                "relay-progress-request-v1" -> {
+                    val challenge = body.optString("challenge")
+                    if (runCatching { UUID.fromString(challenge).toString() }.getOrNull() != challenge) return@withContext true
+                    val response = JSONObject().put("type", "relay-progress-response-v1")
+                        .put("challenge", challenge).put("progress", repository.sync.progress().json())
+                    reply(e2ee.seal(peer, response.toString().encodeToByteArray()).envelopeBytes())
+                }
+                "relay-progress-response-v1" -> verifyRelayProgress(verified, body)
                 "receipt" -> {
                     val group = room.syncDao().group(body.optString("id"))
                     if (group != null && body.optString("digest") == group.digest) acceptReceipt(verified, group, PathKind.ARQS, started)
@@ -326,9 +406,12 @@ internal class SecurePreview private constructor(
                         return@withContext true
                     }
                     if (group.dataset != DATASET || group.kind == "checkpoint") return@withContext true
+                    val appliedBefore = room.syncDao().receipt(group.id)?.outcome == "applied"
                     val delivery = acceptVerified(verified, group, PathKind.ARQS)
                     // Keep the server copy until apply and the return envelope's relay submission succeed.
-                    reply(applyAndReply(delivery))
+                    val receipt = applyAndReply(delivery)
+                    if (!appliedBefore) relayApplications.incrementAndGet()
+                    reply(receipt)
                 }
             }
             true
@@ -367,7 +450,7 @@ internal class SecurePreview private constructor(
             answerProgress(opened.relationshipId, body)
         } else if (body.optString("type") == "receipt") {
             val group = requireNotNull(room.syncDao().group(body.getString("id")))
-            acceptReceipt(opened, group, PathKind.IP, receiving)
+            if (acceptReceipt(opened, group, PathKind.IP, receiving)) inboundProgress.tryEmit(Unit)
             val result = JSONObject().put("type", "receipt-recorded-v1").put("id", group.id).put("digest", group.digest)
             e2ee.seal(opened.relationshipId, result.toString().encodeToByteArray()).envelopeBytes()
         } else if (body.optString("type") == "connect") {
@@ -377,7 +460,10 @@ internal class SecurePreview private constructor(
         } else {
             val group = decodeGroup(body)
             require(group.dataset == DATASET && group.kind != "checkpoint")
-            applyAndReply(acceptVerified(opened, group, PathKind.IP))
+            val alreadyApplied = room.syncDao().receipt(group.id)?.outcome == "applied"
+            applyAndReply(acceptVerified(opened, group, PathKind.IP)).also {
+                if (!alreadyApplied) inboundProgress.tryEmit(Unit)
+            }
         }
     }
 
@@ -570,6 +656,8 @@ internal class SecurePreview private constructor(
         }
     }
 }
+
+internal class UnavailablePairingReview : IllegalStateException()
 
 internal data class PairingResult(val relationship: RelationshipId, val response: String?)
 

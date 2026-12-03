@@ -49,7 +49,7 @@ class TransportLabActivity : ComponentActivity() {
 @Composable
 private fun TransportLab(activity: TransportLabActivity) {
     val scope = rememberCoroutineScope()
-    val observe = (activity.application as PumpingApp).observability::connection
+    val observe = (activity.application as PumpingApp).observability.testObserver(LocalObservability.TestScope.TRANSPORT_LAB)
     val ip = remember { AndroidIpDiscovery(activity) }
     var transport by remember { mutableStateOf(OpaqueSocketTransport(observe = observe)) }
     val deviceId = remember {
@@ -332,6 +332,10 @@ private fun TransportLab(activity: TransportLabActivity) {
             }
         }, enabled = target.isNotBlank() && owner != null) { Text("Test IP → Direct failover") }
         Text("Results", style = MaterialTheme.typography.titleLarge)
+        TestReportControls(LocalObservability.TestScope.TRANSPORT_LAB) {
+            org.json.JSONObject().put("foreground", foreground).put("listeners", hosts.size)
+                .put("directHost", directHost).put("directConnected", owner != null)
+        }
         TextButton({
             val report = "Pumping Transport Lab · ${app.pumping.BuildConfig.VERSION_NAME} · API ${Build.VERSION.SDK_INT} · Lab ID $deviceId\n" +
                 events.joinToString("\n")

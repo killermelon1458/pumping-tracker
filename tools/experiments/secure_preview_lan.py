@@ -20,6 +20,8 @@ def main():
     transport_options.add_argument("--direct", action="store_true")
     transport_options.add_argument("--ipv6", action="store_true")
     transport_options.add_argument("--pull", action="store_true", help="Retrieve an unscheduled remote mutation over WLAN IPv4")
+    transport_options.add_argument("--backlog", action="store_true",
+                                   help="Pull accumulated offline Pumping, Feeding and Stash changes over WLAN")
     parser.add_argument("--receiver-initiates", action="store_true")
     arguments = parser.parse_args()
     if arguments.sender == arguments.receiver:
@@ -46,7 +48,7 @@ def main():
 
     def action(device, name, *settings):
         result = subprocess.run(command(device, name, *settings), stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, timeout=60, check=True)
+                                stderr=subprocess.STDOUT, timeout=105 if arguments.backlog else 60, check=True)
         check(result.stdout, name)
         for line in result.stdout.decode(errors="replace").splitlines():
             if line.startswith("SYNTHETIC_LATENCY "):
@@ -112,7 +114,10 @@ def main():
 
     if arguments.pull:
         action(arguments.receiver, "seed-unarmed")
-    host_action = "direct-host" if arguments.direct else ("host-pull" if arguments.pull else "host")
+    if arguments.backlog:
+        action(arguments.receiver, "seed-backlog")
+    host_action = ("host-backlog" if arguments.backlog else
+                   "direct-host" if arguments.direct else "host-pull" if arguments.pull else "host")
     process = subprocess.Popen(command(arguments.receiver, host_action, *settings),
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
@@ -133,15 +138,20 @@ def main():
             write_fixture(arguments.sender, "peer", name)
         if not arguments.direct:
             write_fixture(arguments.sender, "route", run_as(arguments.receiver, "cat", f"{folder}/route"))
-        client_action = "direct-send" if arguments.direct else ("pull" if arguments.pull else "send")
+        client_action = ("pull-backlog" if arguments.backlog else
+                         "direct-send" if arguments.direct else "pull" if arguments.pull else "send")
         action(arguments.sender, client_action,
                *settings, "-e", "previewPort", port)
         receiver_log, _ = process.communicate(timeout=15)
         check(receiver_log, "receive")
         for device in devices:
-            action(device, "verify")
+            action(device, "verify-backlog" if arguments.backlog else "verify")
+        if arguments.backlog:
+            if run_as(devices[0], "cat", f"{folder}/digest") != run_as(devices[1], "cat", f"{folder}/digest"):
+                raise RuntimeError("The restarted replicas have different synthetic journal digests")
         transport = "Wi-Fi Direct" if arguments.direct else ("WLAN IPv6" if arguments.ipv6 else "WLAN IPv4")
-        operation = "incoming-only pull and verified freshness" if arguments.pull else "encrypted operation"
+        operation = ("multi-batch incoming-only backlog and verified freshness" if arguments.backlog else
+                     "incoming-only pull and verified freshness" if arguments.pull else "encrypted operation")
         print(f"Physical {transport} {operation}, receipt and process-restart persistence passed")
     finally:
         if process.poll() is None:

@@ -2,11 +2,15 @@ package app.pumping.sync.preview
 
 import us.voidpoint.arqs.e2ee.RelationshipId
 
+internal const val DEFAULT_ARQS_RELAY = "https://arqs.voidpoint.us"
+internal class UnconfirmedRelayRegistration : IllegalStateException()
+
 internal interface PreviewRelayPort {
-    suspend fun enable(server: String)
+    suspend fun enable(server: String, retryUnconfirmed: Boolean = false)
+    suspend fun configuredOrigin(): String?
     suspend fun disable()
     fun enabled(): Boolean
     suspend fun invite(): RelayHint?
     suspend fun approve(peer: RelationshipId, hint: RelayHint?, responding: Boolean): RelayHint?
-    suspend fun cycle(replica: SecurePreview, submitPending: Boolean = true, pollInbox: Boolean = true): Boolean
+    suspend fun cycle(replica: SecurePreview, submitPending: Boolean = true, pollInbox: Boolean = true, checkProgress: Boolean = false): Boolean
 }

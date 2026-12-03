@@ -92,6 +92,25 @@ class SecureRelayDeviceTest {
             }
             return@runBlocking
         }
+        if (action == "live-backlog") {
+            SecurePreviewActivity.instrumentationRelaySlot = slot
+            SecurePreviewActivity.instrumentationLanEnabled = lanAddress != null
+            val app = context.applicationContext as Application
+            app.registerActivityLifecycleCallbacks(SyntheticScreen)
+            try {
+                runAndroidComposeUiTest<SecurePreviewActivity> {
+                    waitUntil(timeoutMillis = 210_000) {
+                        onAllNodesWithText("11 pumps · 12 feeds · 12 bags").fetchSemanticsNodes().isNotEmpty() &&
+                            onAllNodesWithText("Both devices reconciled at the last check.").fetchSemanticsNodes().isNotEmpty()
+                    }
+                }
+            } finally {
+                app.unregisterActivityLifecycleCallbacks(SyntheticScreen)
+                SecurePreviewActivity.instrumentationRelaySlot = null
+                SecurePreviewActivity.instrumentationLanEnabled = false
+            }
+            return@runBlocking
+        }
         if (action == "multi-background") {
             SecurePreview.open(context, slot, observe).use { it.seed() }
             val scheduler = context.getSystemService(JobScheduler::class.java)
@@ -152,6 +171,15 @@ class SecureRelayDeviceTest {
                     val route = relay.approve(paired.relationship, requireNotNull(remoteCard.relay), paired.response != null)
                     preview.rememberPeerRoute(paired.relationship, remoteCard)
                     paired.response?.let { publish(card(it, requireNotNull(route))) }
+                }
+                "seed-backlog" -> {
+                    preview.seedAccumulatedHistory()
+                    assertTrue(pending() >= 36)
+                }
+                "verify-backlog" -> {
+                    assertEquals("11 pumps · 12 feeds · 12 bags", preview.counts())
+                    assertEquals(0, pending())
+                    File(folder, "journal").writeText(preview.groups().sortedBy { it.id }.joinToString("\n") { it.digest })
                 }
                 "interrupt" -> {
                     preview.seed()
@@ -274,6 +302,58 @@ class SecureRelayDeviceTest {
                 "cleanup" -> relay.revokeRoute(preview.activeRelationship())
                 "remove-node" -> relay.removeTestIdentity()
                 else -> error("Unsupported synthetic relay fixture action")
+            }
+        }
+    }
+
+    @Test fun accumulatedBacklogThroughRealRelayBothReplicas() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val origin = InstrumentationRegistry.getArguments().getString("relayOrigin")
+        assumeTrue(origin != null)
+        val context = instrumentation.targetContext
+        val aSlot = "arqs" + java.util.UUID.randomUUID().toString().replace("-", "").take(10)
+        val bSlot = "arqs" + java.util.UUID.randomUUID().toString().replace("-", "").take(10)
+        val arqsEvents = java.util.concurrent.ConcurrentLinkedQueue<ObservationEvent>()
+        val observe: (ObservationEvent) -> Unit = { arqsEvents.add(it) }
+        val aRelay = OperationalPreviewRelay(context, observe, aSlot)
+        val bRelay = OperationalPreviewRelay(context, observe, bSlot)
+        try {
+            aRelay.enable(requireNotNull(origin))
+            bRelay.enable(origin)
+            SecurePreview.open(context, aSlot, observe).use { a ->
+                SecurePreview.open(context, bSlot, observe).use { b ->
+                    val response = b.approvePhysicallyScanned(b.inspect(a.invitation()))
+                    val active = a.approvePhysicallyScanned(a.inspect(requireNotNull(response.response)))
+                    val relayResponse = requireNotNull(bRelay.approve(response.relationship, aRelay.invite(), true))
+                    aRelay.approve(active.relationship, relayResponse, false)
+                    a.seedAccumulatedHistory()
+                    val aCoordinator = PreviewCoordinator(observe)
+                    val bCoordinator = PreviewCoordinator(observe)
+                    // Run the same cycles as an active foreground loop, without supplying any direct route.
+                    // The repeated cycles are internal continuation; input is seeded once before the initial trigger.
+                    withTimeout(180_000) {
+                        while (a.pendingCount(active.relationship) > 0 || b.lastRelayReconciliation == null) {
+                            aCoordinator.advance(a, null, aRelay, pollDue = true)
+                            bCoordinator.advance(b, null, bRelay, pollDue = true)
+                            delay(300)
+                        }
+                    }
+                    assertEquals("11 pumps · 12 feeds · 12 bags", b.counts())
+                    assertEquals(0, a.pendingCount(active.relationship))
+                    assertEquals(0, a.relayCustodyCount(active.relationship))
+                    assertEquals(a.groups().map { it.digest }, b.groups().map { it.digest })
+                    assertTrue(arqsEvents.any { it.operation == Observation.PREVIEW_RECONCILIATION &&
+                        it.path == PathKind.ARQS && it.result == ResultCode.SUCCESS })
+                    assertFalse(arqsEvents.any { it.path == PathKind.IP })
+                    bRelay.revokeRoute(response.relationship)
+                }
+            }
+            SecurePreview.open(context, bSlot).use { assertEquals("11 pumps · 12 feeds · 12 bags", it.counts()) }
+        } finally {
+            try {
+                aRelay.removeTestIdentity()
+            } finally {
+                bRelay.removeTestIdentity()
             }
         }
     }

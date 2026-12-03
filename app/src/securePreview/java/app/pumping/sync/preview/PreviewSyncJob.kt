@@ -12,6 +12,7 @@ import android.os.UserManager
 import android.os.PersistableBundle
 import app.pumping.PumpingApp
 import app.pumping.observability.Observation
+import app.pumping.observability.LocalObservability.TestScope
 import app.pumping.observability.ObservationEvent
 import app.pumping.observability.ResultCode
 import app.pumping.sync.transport.AndroidIpDiscovery
@@ -39,7 +40,7 @@ class PreviewSyncJob : JobService() {
             ?.takeIf { it.matches(Regex("arqs[a-z0-9]{5,12}")) } ?: return false else "device"
         if (!getSystemService(UserManager::class.java).isUserUnlocked) return false
         if (slot == "device" && !enabled(this)) return false
-        val observe = (application as PumpingApp).observability::connection
+        val observe = (application as PumpingApp).observability.testObserver(TestScope.SYNTHETIC_SYNC)
         running[params.jobId] = scope.launch {
             val started = syncClock()
             if (params.jobId != PERIODIC) {
@@ -75,15 +76,22 @@ class PreviewSyncJob : JobService() {
         SecurePreview.open(this, slot, observe).use { preview ->
             preview.recoverInbox()
             OpaqueSocketTransport(observe = observe).use { socket ->
-                val lan = PreviewLan(AndroidIpDiscovery(this))
+                val lan = PreviewLan(AndroidIpDiscovery(this), this, observe)
                 val direct: (suspend (RelationshipId) -> OpaqueRoute?)? = if (lanEnabled) { peer ->
                     lan.connect(preview, peer, preview.peerRoute(peer), destination(this), socket,
                         allowDiscovery = false) {}
                 } else null
-                val outcome = PreviewCoordinator(observe).advance(preview, direct, relay, pollDue = true, checkDirect = true)
+                val coordinator = PreviewCoordinator(observe)
+                var outcome = coordinator.advance(preview, direct, relay, pollDue = true, checkDirect = true)
+                repeat(2) {
+                    if (outcome.needsDirectFollowup || outcome.receivedViaRelay > 0 || outcome.pending > outcome.custody &&
+                        (outcome.directProgress || outcome.relayReceipts > 0 || outcome.custody > 0)) {
+                        outcome = coordinator.advance(preview, direct, relay, pollDue = true, checkDirect = true)
+                    }
+                }
                 return when {
                     !outcome.paired -> ResultCode.SKIPPED
-                    outcome.pending > outcome.custody -> ResultCode.PENDING
+                    outcome.pending > outcome.custody || outcome.needsDirectFollowup -> ResultCode.PENDING
                     outcome.relay != null && outcome.relay != ResultCode.SUCCESS -> outcome.relay
                     else -> ResultCode.SUCCESS
                 }

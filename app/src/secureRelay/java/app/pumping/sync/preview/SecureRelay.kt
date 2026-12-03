@@ -24,7 +24,7 @@ internal class SecureRelay(
 ) {
     private val serial = Mutex()
 
-    suspend fun cycle(submitPending: Boolean, pollInbox: Boolean) = serial.withLock {
+    suspend fun cycle(submitPending: Boolean, pollInbox: Boolean, checkProgress: Boolean) = serial.withLock {
         val start = System.nanoTime()
         var result = ResultCode.SUCCESS
         try {
@@ -57,6 +57,12 @@ internal class SecureRelay(
                 if (!preview.relayRetryDue(key, System.currentTimeMillis())) continue
                 submit(key, preview.prepare(peer, operation), operation.id)
                 if (++sent == 2) break
+            }
+            if (checkProgress && preview.pendingCount(peer) == 0) {
+                preview.relayProgressRequest(peer)?.let { (challenge, wire) ->
+                    val queued = carrier.send(local, remote, challenge, wire)
+                    require(queued.packetId == challenge && queued.result in setOf("accepted", "duplicate"))
+                }
             }
         } catch (cancel: CancellationException) {
             result = ResultCode.CANCELLED

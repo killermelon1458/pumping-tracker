@@ -1,6 +1,16 @@
 package app.pumping
 
+import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.test.platform.app.InstrumentationRegistry
+import app.pumping.sync.preview.PairingCard
+import app.pumping.sync.preview.SecurePreview
+import java.util.UUID
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -17,10 +27,13 @@ class UnifiedPreviewUiTest {
     @Test fun manualExchangeIsVisibleAndInvalidDataCannotReachApproval() {
         val manual = "Enter pairing data manually"
         compose.waitUntil(10_000) {
-            compose.onAllNodesWithText(manual).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText("Ready").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("Fallback host only · port 38493").assertDoesNotExist()
-        compose.onNodeWithText(manual).performClick()
+        compose.onNodeWithText(manual).performScrollTo().assertIsEnabled().performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Invitation or response").fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithText("Invitation or response").performTextInput("not a pairing card")
         compose.onNodeWithText("Review data").performClick()
         val invalid = "Invalid or unsupported pairing data. Generate a new code in this version."
@@ -31,4 +44,48 @@ class UnifiedPreviewUiTest {
         compose.onNodeWithText("Connection options").performScrollTo().performClick()
         compose.onNodeWithText("Fallback host only · port 38493").performScrollTo().assertIsDisplayed()
     }
+
+    @Test fun offeredQrAndUnapprovedPeerSurviveRecreation() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val card = runBlocking {
+            SecurePreview.open(context, UUID.randomUUID().toString().replace("-", "").take(14)).use {
+                PairingCard(it.invitation(), "", emptyList(), 0).encode()
+            }
+        }
+        fun waitFor(label: String) = compose.waitUntil(15_000) {
+            compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+        }
+        waitFor("Ready")
+        compose.onNodeWithText("Show invitation QR").performScrollTo().performClick()
+        waitFor("On the other device, tap Scan pairing QR and scan this invitation directly from this screen.")
+        compose.activityRule.scenario.recreate()
+        compose.onNodeWithContentDescription("Pairing QR").performScrollTo().assertIsDisplayed()
+        waitFor("Ready")
+        compose.onNodeWithText("Enter pairing data manually").performScrollTo().assertIsEnabled().performClick()
+        waitFor("Invitation or response")
+        compose.onNodeWithText("Invitation or response").performTextInput(card)
+        compose.onNodeWithText("Review data").performClick()
+        waitFor("Approve invitation?")
+        repeat(2) {
+            compose.activityRule.scenario.recreate()
+            waitFor("Approve invitation?")
+            compose.onNodeWithText("Approve verified device").assertIsNotEnabled()
+        }
+        compose.onNodeWithText("Cancel", substring = false).performClick()
+        compose.activityRule.scenario.recreate()
+        waitFor("Show invitation QR")
+        compose.onNodeWithText("Approve invitation?").assertDoesNotExist()
+    }
+
+    @Test fun singleEnabledLauncherAndReachableReport() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val launchers = context.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER).setPackage(context.packageName), 0)
+        assertEquals(1, launchers.size)
+        assertEquals("Pumping Dev", launchers.single().loadLabel(context.packageManager).toString())
+        compose.onNodeWithText("Export test report").performScrollTo().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Save file").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Share").assertIsDisplayed()
+    }
+
 }

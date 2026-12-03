@@ -25,7 +25,8 @@ enum class Observation {
     NSD_DISCOVERY, DIRECT_DISCOVERY, DIRECT_GROUP, RELAY_SEND, RELAY_POLL,
     SYNC_GROUP, CHECKPOINT, LAB_FOREGROUND, SECURE_ACCEPTANCE, SECURE_RELAY_CYCLE, SECURE_BACKGROUND_SYNC,
     PREVIEW_LOCAL_COMMIT, PREVIEW_OUTBOX_READY, PREVIEW_SCHEDULE, PREVIEW_CONNECT,
-    PREVIEW_EXCHANGE, PREVIEW_AUTHENTICATE, PREVIEW_APPLY, PREVIEW_UI_UPDATE, PREVIEW_RECEIPT, RELAY_ACK, RELAY_CUSTODY_TO_RECEIPT, PREVIEW_JOB_DELAY, PREVIEW_RECONCILIATION, PREVIEW_TRIGGER
+    PREVIEW_EXCHANGE, PREVIEW_AUTHENTICATE, PREVIEW_APPLY, PREVIEW_UI_UPDATE, PREVIEW_RECEIPT, RELAY_ACK, RELAY_CUSTODY_TO_RECEIPT, PREVIEW_JOB_DELAY, PREVIEW_RECONCILIATION, PREVIEW_TRIGGER,
+    PREVIEW_LIFECYCLE, PREVIEW_PAIRING, PREVIEW_RELAY_ACTIVATION
 }
 
 enum class ResultCode {
@@ -49,6 +50,7 @@ data class ObservationEvent(
 
 class LocalObservability(context: Context, val engineeringBuild: Boolean = BuildConfig.CONNECTION_ANALYTICS) {
     enum class Stream { DIAGNOSTICS, CONNECTIONS }
+    enum class TestScope { SYNTHETIC_SYNC, TRANSPORT_LAB }
 
     private val preferences = context.getSharedPreferences("local-observability", Context.MODE_PRIVATE)
     private val diagnosticsState = MutableStateFlow(preferences.getBoolean("verbose", false))
@@ -58,6 +60,9 @@ class LocalObservability(context: Context, val engineeringBuild: Boolean = Build
     private val lock = ReentrantLock()
     private val diagnostics by lazy { LocalJournal(File(context.noBackupFilesDir, "diagnostics.json"), false) }
     private val connections by lazy { LocalJournal(File(context.noBackupFilesDir, "connection-metrics.json"), true) }
+    private val testJournals by lazy { TestScope.entries.associateWith {
+        LocalJournal(File(context.noBackupFilesDir, "test-${it.name.lowercase(java.util.Locale.ROOT)}.json"), true)
+    } }
     private val writer = ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, ArrayBlockingQueue(64))
     private val droppedDiagnostic = AtomicLong()
     private val droppedConnection = AtomicLong()
@@ -85,6 +90,28 @@ class LocalObservability(context: Context, val engineeringBuild: Boolean = Build
         if (verbose.value) record(Stream.DIAGNOSTICS, event)
     }
 
+    fun testObserver(scope: TestScope): (ObservationEvent) -> Unit = { event ->
+        if (analytics.value) record(Stream.CONNECTIONS, event, scope)
+        if (verbose.value) record(Stream.DIAGNOSTICS, event)
+    }
+
+    fun testReport(scope: TestScope, state: JSONObject): String = lock.withLock {
+        val journal = testJournals.getValue(scope)
+        journal.snapshot()
+            .put("schema", 1)
+            .put("scope", scope.name)
+            .put("build", BuildConfig.VERSION_NAME)
+            .put("versionCode", BuildConfig.VERSION_CODE)
+            .put("package", BuildConfig.APPLICATION_ID)
+            .put("api", Build.VERSION.SDK_INT)
+            .put("exportedAt", Instant.now().toString())
+            .put("enabled", analytics.value)
+            .put("summary", journal.summary())
+            .put("omittedSinceProcessStart", droppedConnection.get())
+            .put("state", state)
+            .toString(2)
+    }
+
     /** Best effort before the previous crash handler terminates the process. */
     fun recordCrash() {
         if (!lock.tryLock()) return
@@ -99,13 +126,16 @@ class LocalObservability(context: Context, val engineeringBuild: Boolean = Build
     private fun epoch(stream: Stream) = if (stream == Stream.DIAGNOSTICS) diagnosticEpoch else connectionEpoch
     private fun omitted(stream: Stream) = if (stream == Stream.DIAGNOSTICS) droppedDiagnostic else droppedConnection
 
-    private fun record(stream: Stream, event: ObservationEvent) {
+    private fun record(stream: Stream, event: ObservationEvent, scope: TestScope? = null) {
         val generation = epoch(stream).get()
         try {
             writer.execute {
                 lock.withLock {
                     if (epoch(stream).get() != generation || stream == Stream.CONNECTIONS && !analytics.value) return@withLock
-                    runCatching { journal(stream).add(event) }.onFailure { omitted(stream).incrementAndGet() }
+                    runCatching {
+                        journal(stream).add(event)
+                        scope?.let { testJournals.getValue(it).add(event) }
+                    }.onFailure { omitted(stream).incrementAndGet() }
                 }
             }
         } catch (_: java.util.concurrent.RejectedExecutionException) {
@@ -116,6 +146,7 @@ class LocalObservability(context: Context, val engineeringBuild: Boolean = Build
     fun clear(stream: Stream) = lock.withLock {
         epoch(stream).incrementAndGet()
         journal(stream).clear()
+        if (stream == Stream.CONNECTIONS) testJournals.values.forEach(LocalJournal::clear)
         omitted(stream).set(0)
     }
 

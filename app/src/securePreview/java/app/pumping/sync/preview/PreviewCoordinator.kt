@@ -24,7 +24,13 @@ internal class PreviewCoordinator(private val observe: (ObservationEvent) -> Uni
         val directReceipts: Int,
         val relayReceipts: Int,
         val freshness: FreshnessCheck? = null,
-    )
+        val pulled: Int = 0,
+        val receivedViaRelay: Int = 0,
+        val sentDirectly: Int = 0,
+    ) {
+        val directProgress get() = sentDirectly > 0 || pulled > 0
+        val needsDirectFollowup get() = directProgress && freshness != FreshnessCheck.VERIFIED
+    }
 
     private var relayFailed = false
     private var cached: Pair<RelationshipId, OpaqueRoute>? = null
@@ -41,14 +47,17 @@ internal class PreviewCoordinator(private val observe: (ObservationEvent) -> Uni
         val peer = withContext(Dispatchers.IO) { replica.activeRelationshipOrNull() }
             ?: return@coroutineScope Outcome(false, null, null, 0, 0, 0, 0)
         val before = replica.confirmedCount(peer)
+        val beforeIncoming = replica.relayApplicationCount()
+        val beforeRelayFreshness = replica.lastRelayReconciliation
         val initial = replica.pending(peer, if (relay == null) 4 else 1)
         val poll = if (relay != null && pollDue) async {
             attempt(5_000) {
-                if (relay.cycle(replica, submitPending = false)) ResultCode.SUCCESS else ResultCode.UNAVAILABLE
+                if (relay.cycle(replica, submitPending = false, checkProgress = direct == null)) ResultCode.SUCCESS else ResultCode.UNAVAILABLE
             }
         } else null
         var directResult: ResultCode? = null
         var directReceipts = 0
+        var pulled = 0
         var freshness: FreshnessCheck? = null
         if (direct != null && (initial.isNotEmpty() || checkDirect)) {
             val started = syncClock()
@@ -60,7 +69,13 @@ internal class PreviewCoordinator(private val observe: (ObservationEvent) -> Uni
                     replica.send(peer, group, route)
                     directReceipts++
                 }
-                if (initial.isEmpty()) freshness = replica.reconcileDirect(peer, route)
+                // Always give the remote outbox a turn, including while we have our own backlog.
+                // Small slices let ARQS polling and lifecycle cancellation stay responsive.
+                repeat(if (relay == null) 4 else 1) {
+                    freshness = replica.reconcileDirect(peer, route)
+                    if (freshness != FreshnessCheck.RECEIVED) return@attempt ResultCode.SUCCESS
+                    pulled++
+                }
                 ResultCode.SUCCESS
             }
             if (directResult != ResultCode.SUCCESS) retryDirect()
@@ -73,12 +88,14 @@ internal class PreviewCoordinator(private val observe: (ObservationEvent) -> Uni
             }
         }
 
-        val offerRelay = replica.pendingCount(peer) > 0 && directResult != ResultCode.SUCCESS
-        val submission = if (relay != null && offerRelay) {
+        val directUnavailable = directResult != ResultCode.SUCCESS
+        val offerRelay = replica.pendingCount(peer) > 0 && directUnavailable
+        val checkViaRelay = direct != null && directUnavailable && pollDue
+        val submission = if (relay != null && (offerRelay || checkViaRelay)) {
             if (directResult != null) observe(ObservationEvent(Observation.ROUTE_FALLBACK, ResultCode.STARTED,
                 PathKind.ARQS, fromPath = PathKind.IP))
             attempt(6_000) {
-                if (relay.cycle(replica, pollInbox = poll == null)) ResultCode.SUCCESS else ResultCode.UNAVAILABLE
+                if (relay.cycle(replica, submitPending = offerRelay, pollInbox = poll == null, checkProgress = checkViaRelay)) ResultCode.SUCCESS else ResultCode.UNAVAILABLE
             }.also { result ->
                 if (directResult != null) observe(ObservationEvent(Observation.ROUTE_FALLBACK, when {
                     result != ResultCode.SUCCESS -> result
@@ -92,8 +109,12 @@ internal class PreviewCoordinator(private val observe: (ObservationEvent) -> Uni
         if (relayResult != null && relayResult != ResultCode.SUCCESS) relayFailed = true
         val confirmed = (replica.confirmedCount(peer) - before).coerceAtLeast(0)
         val viaDirect = directReceipts.coerceAtMost(confirmed)
+        val verifiedViaRelay = replica.lastRelayReconciliation != beforeRelayFreshness
         Outcome(true, directResult, relayResult, replica.pendingCount(peer), replica.relayCustodyCount(peer),
-            viaDirect, confirmed - viaDirect, freshness)
+            viaDirect, confirmed - viaDirect,
+            freshness.takeIf { directResult == ResultCode.SUCCESS }
+                ?: FreshnessCheck.VERIFIED.takeIf { verifiedViaRelay },
+            pulled, replica.relayApplicationCount() - beforeIncoming, directReceipts)
     }
 
     private suspend fun attempt(budgetMs: Long, block: suspend () -> ResultCode): ResultCode =
