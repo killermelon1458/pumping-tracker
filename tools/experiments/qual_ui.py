@@ -57,16 +57,24 @@ class Ui:
     def texts(self):
         return [n["text"] or n["desc"] for n in self.nodes() if n["text"] or n["desc"]]
 
-    def find(self, text, exact=False, scroll=True, tries=6):
-        for attempt in range(tries):
+    def find(self, text, exact=False, scroll=True, tries=8):
+        """Looks on the current screen; with [scroll], goes to the top and then scrolls down step by step."""
+        def look():
             for n in self.nodes():
                 label = n["text"] or n["desc"]
                 if (label == text) if exact else (text in label):
                     return n
-            if not scroll:
-                return None
-            self.swipe(up=attempt < tries // 2 + 1)
-        return None
+            return None
+        found = look()
+        if found or not scroll:
+            return found
+        self.top()
+        for _ in range(tries):
+            found = look()
+            if found:
+                return found
+            self.swipe(up=True)
+        return look()
 
     def swipe(self, up=True):
         size = re.search(r"(\d+)x(\d+)", self.sh("wm", "size"))
@@ -76,7 +84,7 @@ class Ui:
         time.sleep(0.6)
 
     def top(self):
-        for _ in range(4):
+        for _ in range(6):
             self.swipe(up=False)
 
     def tap(self, text, exact=True):

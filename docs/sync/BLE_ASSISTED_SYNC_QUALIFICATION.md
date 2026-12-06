@@ -225,3 +225,35 @@ All rows below: S21 asleep (process dead, screen off), **owner's Battery Saver o
 - **Transport observation:** with the tablet dialling the S21, endurance occasionally completes 18–19 of 20 cycles. The S21-dials-tablet direction was 20/20 in every run. After about two hours of UI testing there were 0 stuck LE links.
 - **Lab-only affordance:** a private marker file (created through `run-as` only) lets the screen show over a secure keyguard, so the tablet could be driven. It was removed after validation.
 - **Not validated by automation:** the Android 8–9 "unsupported" path (no device) and a genuinely first-time permission dialog.
+
+## 8. Pumping Transport (Transport-001 candidate) owner-workflow validation (2026-12-06)
+**Candidate:** `faa8574`, `dev-builds/transport-work/candidates/T001-candidate-faa857437adb.apk`
+(SHA-256 `9cc692e253c62a310c71156f436666548f352aeecc465c40d62b2f3901389aeb`). Installed in place on both lab phones.
+
+**How each run started:**
+- **S21:** with the ordinary Pumping Transport icon in the app drawer, then Profile → Development tools.
+- **Tab S6:** its secure keyguard PIN is unknown to the agent, so the home screen is unreachable. The driver sends
+  the launcher's own MAIN/LAUNCHER intent, then navigates by taps. A lab-only marker, created over USB and removed
+  afterwards, lets the app's screens show over the keyguard.
+
+**Run `1fd1cd3c` (`qual_ui.py all`):**
+
+| Step | Result | Notes |
+|---|---|---|
+| identity, S21 | PASS | 1 launcher entry (MainActivity). 1 drawer icon labelled Pumping Transport. A fresh launch opens the main app. All four tools are listed. "Transport build 001" shows on Profile and the qualification screen. System settings shows "Pumping Transport". Pumping Dev 1.6.11-dev is installed alongside. |
+| identity, Tab | not passed (driver) | The tools list was present (screenshot verified), but the driver's search scrolled asymmetrically and lost the item on the tall screen. Driver fixed; re-run pending. |
+| navigation, both | PASS | Every tool opens from Development tools and returns by "← Development tools" and by Back. |
+| startup, permissions, reset, pairing (TOFU), cancel, process death | PASS | Unchanged behaviour, now reached through in-app navigation. |
+| endurance, S21 hosts | workflow PASS | Transport FAIL: 18/20 (tablet dialling). Both sides recorded matching counts. |
+| endurance, Tab hosts | workflow PASS | Transport FAIL: 18/20. This direction was 20/20 in earlier runs. |
+| endurance both directions (automatic role reversal) | workflow PASS | Roles swapped by themselves. Tablet→S21 19/20, S21→tablet 20/20. Both phones classify the run FAIL consistently. |
+| sleeping-peer: tablet asleep | PASS | The tablet recorded its own woken-sync row. |
+| sleeping-peer: S21 asleep, owner Battery Saver | PASS | |
+| sleeping-peer, home Wi-Fi first: S21 asleep, Battery Saver | PASS | route=lan, 2.15 s. S21 row: exec `job-exp-net`, transport lan, saver true. |
+| Sync 5 times: tablet asleep | PASS 5/5 | |
+| battery sampler start/stop | PASS | |
+| copy summary, export through the file picker, ADB retrieval | PASS | |
+| light and dark themes | PASS | Night mode restored. |
+
+**Open transport observation:** endurance now shows 18–19/20 in both directions in some runs. Earlier runs had
+S21→tablet at 20/20. It needs investigation (no new transports). The interface classifies these runs correctly.
