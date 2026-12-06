@@ -46,8 +46,12 @@ Status:
   --commit faa8574`. Do not change app code before staging: any app change needs a new full validation run.
 - Hardware was handed back to primary on 2026-12-06 at about 14:45
   (`coordination/TRANSPORT_HARDWARE_HANDBACK.md`). Do not take the lock until primary posts that it is finished.
-- Candidate for Transport-002: record per-cycle endurance failure exception names in the result detail. Endurance
-  now shows 18–19/20 in both directions in some runs.
+- Transport-002 work (after `faa8574`; does not affect the pinned Transport-001 APK): `e4f7ecc` keeps each failed
+  endurance connection's exception class, connect time and link-release outcome in the result and export. In run
+  `1fd1cd3c` every failure was a client connect that never reached the host (host: 0 failed sessions), 18–19/20 in
+  both directions. The cycle-3 `trials.jsonl` has no failures from real (non-wrong-PSM) runs to compare against.
+- Primary was still qualifying at 16:03 (released between sub-batches and re-acquired for relay/hotspot). Transport
+  waits for a primary completion note, or for the lock to stay free for 20 minutes after a primary release.
 - Shared files touched (minimal, mirroring primary's own launcher correction on `main`): the debug and securePreview
   manifests (launcher filters removed), `ProfileScreen` (tool list), and one `DevToolBar` line each in
   `SecurePreviewActivity` and `TransportLabActivity`.
