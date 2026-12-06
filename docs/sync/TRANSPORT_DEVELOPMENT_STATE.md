@@ -19,6 +19,29 @@ Primary objective unchanged: prompt, reliable sync when either caregiver opens t
 5. **Mandatory autonomous validation before owner testing:** build at an exact commit, install, and drive the real UI with UI automation, covering setup, pairing, run, progress, failure, process death, cancel, persistence, export, ADB retrieval, light/dark, denied permissions and unsupported capabilities. Then deliver the path, checksum, commit, install steps, what was tested and the limitations.
 6. RFCOMM/GATT probes are allowed only as comparative diagnostics if L2CAP shows a persistent platform failure. Android 8 compatibility is kept, with capability gating.
 
+## Cycle 4 objective (2026-12-06, owner direction): owner testing blocker
+The owner installed the qualification APK and reached only the low-level Bluetooth Lab. Diagnosis: the `ca164cb` APK
+had five launcher icons ("Pumping Dev" for the main app, the same name as the real development app, plus Synthetic
+Sync, Transport Lab, Pumping Qualification and Pumping Bluetooth Lab), and Profile did not link the transport
+tools. Requirements:
+- the app is named **Pumping Transport** (app ID unchanged) with exactly one launcher, which opens the normal app;
+- every tool is reached through Profile -> Development tools, with a visible return button and Android Back;
+- each test has self-explanatory instructions, plus automatic role reversal and repetition;
+- owner APKs are `dev-builds/Transport-NNN.apk` plus a byte-identical `dev-builds/Transport-Latest.apk`;
+- the build number is visible in the app and exports, with a build history in `docs/sync/TRANSPORT_BUILD_HISTORY.md`;
+- validation must start from the launcher icon on both lab phones before anything is staged;
+- the app stays hardware-independent with a minimum of Android 8;
+- no owner testing is requested until the build is ready.
+
+Status:
+- Implemented in `76b4379`. Candidate T001 is `dev-builds/transport-work/candidates/T001-candidate-76b437925454.apk`
+  (SHA-256 ab5fd6d0…).
+- The default build passes unit tests, lint and the release compile (`default-verify-t001.log`).
+- **Not yet validated on devices; not staged.** Both lab phones were off USB on 2026-12-06.
+- Shared files touched (minimal, mirroring primary's own launcher correction on `main`): the debug and securePreview
+  manifests (launcher filters removed), `ProfileScreen` (tool list), and one `DevToolBar` line each in
+  `SecurePreviewActivity` and `TransportLabActivity`.
+
 ## Decisions
 1. **Isolated experiment identity.** `-PpumpingTransportExperiment=<tag>` sets `applicationIdSuffix .debug.xport` and versionName `<base>-dev+xport.<tag>`, keeps versionCode 35, and skips official staging. It requires `-PpumpingSecurePreviewRepository`. *Why:* the primary agent's 1.6.9-dev/code 36 and its synthetic state are installed on the shared devices and must not be overwritten. No competing official code is allocated.
 2. **Experiment sources** are in `app/src/transportExperiment/` (code plus a manifest overlay through `variant.sources.manifests.addStaticManifestFile`), `transportExperimentAndroidTest/` and `transportExperimentTest/`. *Why:* the secure-preview manifest is already the debug manifest, so an overlay avoids touching it.
