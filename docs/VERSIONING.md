@@ -94,6 +94,7 @@ Version| Version code
 1.6.8-dev| 35 (synthetic ARQS synchronization and static V1 review dependency)
 1.6.9-dev| 36 (combined synthetic LAN and ARQS coordinator)
 1.6.10-dev| 37 (durable synthetic scheduling and authenticated LAN freshness)
+1.6.11-dev| 38 (accumulated synthetic backlog recovery, pairing, and transport corrections)
 
 Development and beta builds of the same revision may share a version code because their Android application IDs differ.
 

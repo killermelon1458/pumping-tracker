@@ -257,7 +257,9 @@ class SecureRelayDeviceTest {
                             withTimeout(15_000) {
                                 while (preview.counts() != "$expected pumps · 1 feeds · 1 bags") delay(100)
                             }
-                            delay(500)
+                            withTimeout(30_000) {
+                                while (!File(folder, "host-finish").isFile) delay(100)
+                            }
                             assertEquals("$expected pumps · 1 feeds · 1 bags", preview.counts())
                         }
                     }

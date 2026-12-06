@@ -51,6 +51,20 @@ class OpaqueSocketTransportTest {
         }
     }
 
+    @Test fun listenerCanRestartOnTheSamePortAfterAnExchange() = runBlocking {
+        val port = OpaqueSocketTransport().use { transport ->
+            transport.listen(loopback, 0) { it }.use { listener ->
+                assertArrayEquals(sample, transport.route(RouteKind.IP, "127.0.0.1", listener.port).exchange(sample))
+                listener.port
+            }
+        }
+        OpaqueSocketTransport().use { transport ->
+            transport.listen(loopback, port) { it }.use {
+                assertArrayEquals(sample, transport.route(RouteKind.IP, "127.0.0.1", port).exchange(sample))
+            }
+        }
+    }
+
     @Test fun timeoutAndConcurrentCancellationCloseTheConnection() = runBlocking {
         ServerSocket().use { server ->
             server.bind(InetSocketAddress(loopback, 0))

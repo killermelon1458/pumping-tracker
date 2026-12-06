@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
 import androidx.test.core.app.ActivityScenario
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -83,7 +84,7 @@ class SecurePreviewDeviceTest {
                 while (!ready()) kotlinx.coroutines.delay(100)
             }
         }
-        if (action == "live-backlog" || action == "live-backlog-pause") {
+        if (action == "live-backlog" || action == "live-backlog-pause" || action == "live-backlog-peer") {
             SecurePreviewActivity.instrumentationRelaySlot = slot
             SecurePreviewActivity.instrumentationLanEnabled = true
             try {
@@ -103,7 +104,8 @@ class SecurePreviewDeviceTest {
                                     node.config.getOrNull(SemanticsProperties.Text).orEmpty().any {
                                         it.text != "0 pumps · 0 feeds · 0 bags" && it.text != total
                                     }
-                                }
+                                } && onAllNodesWithText("Last verified reconciliation ·", substring = true)
+                                .fetchSemanticsNodes(atLeastOneRootRequired = false).isEmpty()
                         }
                         val running = requireNotNull(activity)
                         runOnUiThread { assertTrue(running.moveTaskToBack(true)) }
@@ -112,10 +114,31 @@ class SecurePreviewDeviceTest {
                         awaitFlag(30_000) { File(folder, "resume").exists() }
                         context.startActivity(Intent(context, SecurePreviewActivity::class.java)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                        awaitFlag(15_000) { running.lifecycle.currentState == Lifecycle.State.RESUMED }
+                        output("resumed", "ready")
                     }
-                    waitUntil(timeoutMillis = 115_000) {
-                        onAllNodesWithText(total).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() &&
-                            onAllNodesWithText("Both devices reconciled at the last check.").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+                    if (action == "live-backlog-peer") {
+                        // Keep the producer's actual listener available while the other device is paused and catching up.
+                        waitUntil(timeoutMillis = 155_000) {
+                            File(folder, "opener-verified").isFile || File(folder, "finish").isFile
+                        }
+                    }
+                    try {
+                        waitUntil(timeoutMillis = if (action == "live-backlog-peer") 45_000 else 115_000) {
+                            val complete = onAllNodesWithText(total)
+                                .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+                            val verified = onAllNodesWithText("Both devices reconciled at the last check.")
+                                .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+                            complete && verified
+                        }
+                    } catch (timeout: ComposeTimeoutException) {
+                        val reachedTotal = onAllNodesWithText(total)
+                            .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+                        throw AssertionError(
+                            "Foreground reconciliation timed out (lifecycle=${activity?.lifecycle?.currentState}, " +
+                                "expected record counts reached=$reachedTotal)",
+                            timeout
+                        )
                     }
                     output("verified", "matched")
                     awaitFlag(120_000) { File(folder, "finish").exists() }

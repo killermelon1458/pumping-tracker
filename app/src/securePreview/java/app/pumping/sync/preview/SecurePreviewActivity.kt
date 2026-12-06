@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -60,7 +61,15 @@ import com.journeyapps.barcodescanner.BarcodeEncoder
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableJob
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.runBlocking
@@ -105,6 +114,7 @@ class SecurePreviewActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize()) {
                     val scope = rememberCoroutineScope()
                     var preview by remember { mutableStateOf<SecurePreview?>(null) }
+                    var storeWork by remember { mutableStateOf<CompletableJob?>(null) }
                     var transport by remember { mutableStateOf<OpaqueSocketTransport?>(null) }
                     var listener by remember { mutableStateOf<OpaqueSocketTransport.Listener?>(null) }
                     val discovery = remember { AndroidIpDiscovery(this@SecurePreviewActivity) }
@@ -179,12 +189,15 @@ class SecurePreviewActivity : ComponentActivity() {
 
                     fun task(action: suspend (SecurePreview) -> Unit) {
                         val connection = preview ?: return
+                        val work = storeWork ?: return
                         if (busy) return
                         busy = true
                         scope.launch {
                             try {
-                                action(connection)
-                                count = connection.counts()
+                                withStoreWork(work) {
+                                    action(connection)
+                                    count = connection.counts()
+                                }
                             } catch (cancel: CancellationException) {
                                 throw cancel
                             } catch (_: Exception) {
@@ -221,32 +234,47 @@ class SecurePreviewActivity : ComponentActivity() {
                         }
                     }
 
-                    LaunchedEffect(foreground) {
-                        if (!foreground) return@LaunchedEffect
+                    LaunchedEffect(Unit) {
                         suspend fun openStore() {
+                            val started = syncClock()
                             try {
                                 val opened = SecurePreview.open(this@SecurePreviewActivity, slot, observer)
                                 opened.use {
-                                    it.recoverInbox()
-                                    count = it.counts()
-                                    preview = it
-                                    if (lanEnabled && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                                        transport = OpaqueSocketTransport(observe = observer)
+                                    val work = SupervisorJob()
+                                    try {
+                                        it.recoverInbox()
+                                        count = it.counts()
+                                        storeWork = work
+                                        preview = it
+                                        if (lanEnabled && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                                            transport = OpaqueSocketTransport(observe = observer)
+                                        }
+                                        observer.timing(Observation.PREVIEW_STORE_OPEN, started)
+                                        status = "Ready"
+                                        kotlinx.coroutines.awaitCancellation()
+                                    } finally {
+                                        // Socket callbacks and coordinator work can still be unwinding after disconnect.
+                                        withContext(NonCancellable) { work.cancelAndJoin() }
                                     }
-                                    status = "Ready"
-                                    kotlinx.coroutines.awaitCancellation()
                                 }
                             } catch (cancel: CancellationException) {
                                 throw cancel
-                            } catch (_: Exception) {
+                            } catch (failure: Exception) {
+                                observer.timing(Observation.PREVIEW_STORE_OPEN, started, ResultCode.FAILURE)
+                                android.util.Log.w("PumpingSyncPreview",
+                                    "Store open failed: ${failure.javaClass.simpleName}/${failure.cause?.javaClass?.simpleName}")
                                 status = "Synthetic security storage unavailable."
                             }
                         }
-                        if (fixtureSlot != null) openStore()
-                        else try {
-                            PreviewSyncJob.storeLease.withLock { openStore() }
-                        } finally {
-                            PreviewSyncJob.trigger(this@SecurePreviewActivity)
+                        // A stopped Compose window can miss the false value of a UI state key.
+                        // Subscribe to the lifecycle itself so the previous store closes before reopening.
+                        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                            if (fixtureSlot != null) openStore()
+                            else try {
+                                PreviewSyncJob.storeLease.withLock { openStore() }
+                            } finally {
+                                PreviewSyncJob.trigger(this@SecurePreviewActivity)
+                            }
                         }
                     }
                     DisposableEffect(lanEnabled) {
@@ -263,6 +291,7 @@ class SecurePreviewActivity : ComponentActivity() {
                                     observer(ObservationEvent(Observation.PREVIEW_LIFECYCLE, ResultCode.BACKGROUND))
                                     foreground = false
                                     preview = null
+                                    storeWork = null
                                     transport?.close()
                                     transport = null
                                     if (listener != null) status = "Listener stopped in the background."
@@ -281,22 +310,25 @@ class SecurePreviewActivity : ComponentActivity() {
 
                     val live = transport
                     val replica = preview
-                    LaunchedEffect(live, replica) {
-                        if (live == null || replica == null) return@LaunchedEffect
+                    val work = storeWork
+                    LaunchedEffect(live, replica, work) {
+                        if (live == null || replica == null || work == null) return@LaunchedEffect
+                        val openedAt = syncClock()
                         try {
                             val owned = withContext(Dispatchers.IO) {
                                 live.listen(null, PREVIEW_PORT) { packet ->
-                                    runBlocking { replica.receive(packet) }.also {
+                                    runBlocking(work) { replica.receive(packet) }.also {
                                         val applied = syncClock()
                                         scope.launch {
                                             if (!foreground || preview !== replica) return@launch
-                                            count = replica.counts()
+                                            count = withStoreWork(work) { replica.counts() }
                                             observer.timing(Observation.PREVIEW_UI_UPDATE, applied)
                                         }
                                     }
                                 }
                             }
                             listener = owned
+                            observer.timing(Observation.PREVIEW_LISTENER, openedAt)
                             try {
                                 discovery.advertise(owned.port, service).collect { }
                             } catch (cancel: CancellationException) {
@@ -307,7 +339,9 @@ class SecurePreviewActivity : ComponentActivity() {
                             }
                         } catch (cancel: CancellationException) {
                             throw cancel
-                        } catch (_: Exception) {
+                        } catch (failure: Exception) {
+                            observer.timing(Observation.PREVIEW_LISTENER, openedAt,
+                                if (failure.cause is java.net.BindException) ResultCode.BUSY else ResultCode.FAILURE)
                             lanStatus = "Listener unavailable. Reopen this preview and retry."
                         }
                     }
@@ -329,7 +363,7 @@ class SecurePreviewActivity : ComponentActivity() {
                                 scope.launch { schedule() }
                             }
                             override fun onLost(network: Network) {
-                                scope.launch { freshness = null }
+                                scope.launch { schedule() }
                             }
                         }
                         val registered = if (foreground && (lanEnabled || relayEnabled)) {
@@ -345,8 +379,8 @@ class SecurePreviewActivity : ComponentActivity() {
                         onDispose { if (registered) manager.unregisterNetworkCallback(callback) }
                     }
                     val coordinator = remember(live) { PreviewCoordinator(observer) }
-                    LaunchedEffect(live, replica, foreground, lanEnabled, relayEnabled) {
-                        if (!foreground || replica == null || (!lanEnabled && !relayEnabled)) return@LaunchedEffect
+                    LaunchedEffect(live, replica, work, foreground, lanEnabled, relayEnabled) {
+                        if (!foreground || replica == null || work == null || (!lanEnabled && !relayEnabled)) return@LaunchedEffect
                         var pollAt = 0L
                         var relayInterval = 8_000L
                         var failureInterval = 2_000L
@@ -368,8 +402,10 @@ class SecurePreviewActivity : ComponentActivity() {
                                 } else null
                             checking = true
                             val result = try {
-                                coordinator.advance(replica, direct, relay.takeIf { relayEnabled },
-                                    pollDue = explicitWake || syncClock() >= pollAt, checkDirect = explicitWake || followup)
+                                withStoreWork(work) {
+                                    coordinator.advance(replica, direct, relay.takeIf { relayEnabled },
+                                        pollDue = explicitWake || syncClock() >= pollAt, checkDirect = explicitWake || followup)
+                                }
                             } catch (cancel: CancellationException) {
                                 throw cancel
                             } catch (_: Exception) {
@@ -406,12 +442,14 @@ class SecurePreviewActivity : ComponentActivity() {
                                 result.relay != null -> "ARQS route unavailable. Pending changes stay queued."
                                 else -> relayStatus
                             }
-                            count = replica.counts()
+                            count = withStoreWork(work) { replica.counts() }
                             if (result.relay != null) {
                                 pollAt = syncClock() + if (relayProgress) 800L else relayInterval
                                 relayInterval = if (relayProgress) 8_000 else (relayInterval * 2).coerceAtMost(60_000)
                             }
-                            val stalledPull = (explicitWake || followup) && result.direct != null && result.direct != ResultCode.SUCCESS
+                            val stalledPull = (explicitWake || followup) &&
+                                (result.direct != null && result.direct != ResultCode.SUCCESS ||
+                                    result.freshness == FreshnessCheck.DIFFERENT)
                             retryPull = if (directProgress || explicitWake) 0 else retryPull
                             if (stalledPull && !directProgress) retryPull++
                             followup = result.needsDirectFollowup ||
@@ -663,6 +701,15 @@ class SecurePreviewActivity : ComponentActivity() {
         }
     }
 
+}
+
+private suspend fun <T> withStoreWork(owner: Job, action: suspend () -> T): T {
+    val request = CoroutineScope(currentCoroutineContext().minusKey(Job) + owner).async { action() }
+    return try {
+        request.await()
+    } finally {
+        request.cancel()
+    }
 }
 
 @Composable

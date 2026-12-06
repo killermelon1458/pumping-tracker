@@ -148,6 +148,8 @@ internal class OpaqueSocketTransport(
     fun listen(address: InetAddress?, port: Int, reply: (ByteArray) -> ByteArray): Listener {
         val server = ServerSocket()
         try {
+            // A resumed foreground preview must reclaim the port while old TCP connections expire.
+            server.reuseAddress = true
             server.bind(InetSocketAddress(address, port), 4)
             synchronized(this) {
                 if (closed || listeners.size >= 2) throw TransportException(TransportFailure.UNAVAILABLE)

@@ -1,6 +1,8 @@
 package app.pumping
 
 import android.content.Intent
+import android.os.Build
+import android.view.WindowManager
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -18,11 +20,37 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import app.pumping.sync.preview.SecurePreviewActivity
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
 
 class UnifiedPreviewUiTest {
-    @get:Rule val compose = createAndroidComposeRule<SecurePreviewActivity>()
+    @get:Rule(order = 0) val isolatedPreview: ExternalResource = object : ExternalResource() {
+        override fun before() {
+            SecurePreviewActivity.instrumentationRelaySlot = UUID.randomUUID().toString().replace("-", "").take(14)
+        }
+
+        override fun after() {
+            SecurePreviewActivity.instrumentationRelaySlot = null
+        }
+    }
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<SecurePreviewActivity>()
+
+    @Before fun keepTestWindowVisible() {
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (Build.VERSION.SDK_INT >= 27) {
+                activity.setTurnScreenOn(true)
+                activity.setShowWhenLocked(true)
+            }
+        }
+    }
+
+    private fun recreatePreview() {
+        compose.activityRule.scenario.recreate()
+        keepTestWindowVisible()
+    }
 
     @Test fun manualExchangeIsVisibleAndInvalidDataCannotReachApproval() {
         val manual = "Enter pairing data manually"
@@ -58,7 +86,7 @@ class UnifiedPreviewUiTest {
         waitFor("Ready")
         compose.onNodeWithText("Show invitation QR").performScrollTo().performClick()
         waitFor("On the other device, tap Scan pairing QR and scan this invitation directly from this screen.")
-        compose.activityRule.scenario.recreate()
+        recreatePreview()
         compose.onNodeWithContentDescription("Pairing QR").performScrollTo().assertIsDisplayed()
         waitFor("Ready")
         compose.onNodeWithText("Enter pairing data manually").performScrollTo().assertIsEnabled().performClick()
@@ -67,12 +95,12 @@ class UnifiedPreviewUiTest {
         compose.onNodeWithText("Review data").performClick()
         waitFor("Approve invitation?")
         repeat(2) {
-            compose.activityRule.scenario.recreate()
+            recreatePreview()
             waitFor("Approve invitation?")
             compose.onNodeWithText("Approve verified device").assertIsNotEnabled()
         }
         compose.onNodeWithText("Cancel", substring = false).performClick()
-        compose.activityRule.scenario.recreate()
+        recreatePreview()
         waitFor("Show invitation QR")
         compose.onNodeWithText("Approve invitation?").assertDoesNotExist()
     }

@@ -2,7 +2,9 @@
 
 1.6.10-dev failed owner acceptance. The successful earlier fixture results still describe the particular paths and data sizes in [its verification record](TRANSPORT_VERIFICATION.md#owner-acceptance-of-1610-dev--failed). The replacement candidate is development-only and all records used below must be synthetic.
 
-## One short retest after the candidate passes the engineering gate
+## Owner acceptance
+
+Engineering qualification of 1.6.11-dev is complete. The remaining acceptance item is the live two-way camera exchange in step 2. Steps 3–5 are available if you want to check your own network and relay setup or capture a problem.
 
 1. Upgrade in place on both test devices. Start **Pumping Dev**, then open **Profile → Development tools → Synthetic Sync**. Verify the existing synthetic history is present. The primary app should have one launcher entry. Use the independent app separately if installed.
 2. Start a new pairing only if the test requires it. On the first device generate the invitation. On the second scan it, rotate before approving, and approve explicitly. Rotate the responder while the response QR is displayed. Scan that QR from the initiator and complete approval. Check the QR in portrait and landscape. If focus hunts, hold the entire code in the window and move slightly farther away. A canceled or expired request should require review again or a fresh QR.
@@ -42,8 +44,20 @@ On the corrected S21 APK, the Android Documents picker saved a readable Syntheti
 
 The tablet’s operating system reported a cover-triggered sleep reason and held the display in Dozing even while USB power was set to keep the tablet awake. The attempted foreground and camera runs under those conditions did not qualify the tablet. One receiving Activity was stopped with incomplete data, but the foreground fixture did not finish verified convergence. The shared reservation was released and the original USB wake setting restored. Both devices rejected the shell-started SoftAP test before a valid test network existed. That result does not establish whether the app can synchronize on a working Samsung hotspot. The next hotspot fixture uses Android's local-only hotspot API and is separate from the final check of the phone’s normal Mobile Hotspot setting.
 
-### Interrupted ARQS-only run
+### Resumed ARQS and foreground qualification
 
-Both physical devices completed the screen-independent ARQS-only coordinator test. Its checks required all 38 changes applied, no pending operations, and authenticated freshness. One post-restart verification finished before the run was stopped. The second restart and the final journal comparison have no recorded result. Test-route cleanup also has no recorded result. On December 6, ADB listed neither device under the hardware reservation, so this remains a partial physical pass. No versioned 1.6.11-dev APK has been staged.
+Both physical devices completed the screen-independent ARQS-only test with all 38 changes applied, zero pending operations, and verified freshness. After the hardware handoff on December 6, the recovery helper identified the interrupted fixture and compared both saved restart journals. All 38 digests matched. The route and both dedicated synthetic registrations were removed successfully.
 
-When the devices return, first identify the interrupted fixture by its matching synthetic slot and its completion markers in the two app-private fixture folders. Verify the remaining restarted journal and compare the two journal digests. Remove only that fixture’s test relay registrations through the existing fixture cleanup actions. Then run the remaining foreground checks with both screens available, including pause/reopen, combined LAN/ARQS, the two hotspot host roles and a hands-on scan of both QR codes.
+The same hardware passed the combined 38-operation backlog after one launch, including a restart digest comparison. A separate run verified fallback to HTTPS custody, authenticated direct receipt recovery, stale relay duplicate drainage, concurrent changes, relay outage recovery over LAN, and restart. A forced synthetic JobScheduler invocation exercised background relay submission. These USB-powered runs did not measure natural battery scheduling.
+
+The Tab S6 also passed the physical camera preview check in portrait, landscape, and portrait again. That test verified an active preview and scan region with continuous autofocus configured. It did not involve aiming the tablet and phone at each other's displayed QR codes.
+
+Both devices hosted an isolated Wi-Fi subnet in separate tests. The S21 used Samsung Mobile Hotspot, and the Tab S6 used Android's native local-only hotspot. Each client joined the host's subnet, connected automatically using the pairing hints, reconciled the backlog, and produced matching restarted journals. The tablet was locked during the ordinary Settings check. The native test verifies the tablet's radio and on-link routing without internet access. The original WLAN and scoped USB wake settings were restored.
+
+On the latest product candidate, three pairing and launcher checks passed on each handset. The S21 also wrote and read back a Synthetic Sync report using the Android system document picker. Pairing approval tests used separate synthetic replica slots and preserved explicit approval across recreation.
+
+### Pause and reopen
+
+The final package passed in both receiving directions. Each receiving Activity stopped with an incomplete backlog, resumed without a manual sync request, reached verified freshness and matched the peer's 38-group journal after restart. Synthetic record operations stayed in the isolated preview. USB carried control and public pairing fixtures. The encrypted backlog traveled over the physical WLAN.
+
+The foreground store now follows Android's actual lifecycle rather than a Compose state transition that can be missed while the Activity is stopped. Shutdown drains its own canceled socket and coordinator work before closing Room. The listener can reuse its port when reopened, and authenticated progress checks have bounded follow-up attempts. Earlier attempts exposed two test timing issues. The driver mistook missing-file output for a ready marker, and the sender could stop before the receiving tablet completed its check. The corrected tests require exact readiness markers, keep the producer available while Compose advances, and still require the verified UI status, zero pending operations and complete restart journals.

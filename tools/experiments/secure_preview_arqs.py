@@ -98,7 +98,7 @@ def main():
         raise RuntimeError(f"{file} fixture did not become ready")
 
     def live_direct(expected, recovery=False):
-        run_as(args.receiver, "rm", "-f", f"{folder}/ready")
+        run_as(args.receiver, "rm", "-f", f"{folder}/ready", f"{folder}/host-finish")
         with ThreadPoolExecutor(max_workers=2) as workers:
             recovering = None
             if recovery:
@@ -106,11 +106,14 @@ def main():
                 wait_ready(args.sender, "relay-down", recovering)
             listener = workers.submit(action, args.receiver, "multi-host", expected)
             wait_ready(args.receiver, "ready", listener)
-            if recovering is None:
-                action(args.sender, "multi-direct")
-            else:
-                run_as(args.sender, "touch", f"{folder}/lan-restored")
-                recovering.result()
+            try:
+                if recovering is None:
+                    action(args.sender, "multi-direct")
+                else:
+                    run_as(args.sender, "touch", f"{folder}/lan-restored")
+                    recovering.result()
+            finally:
+                run_as(args.receiver, "touch", f"{folder}/host-finish")
             listener.result()
 
     def background():

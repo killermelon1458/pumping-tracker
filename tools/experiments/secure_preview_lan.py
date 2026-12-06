@@ -3,6 +3,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import ipaddress
+import re
 import subprocess
 import time
 import uuid
@@ -94,13 +95,16 @@ def main():
             print(f"{'Opener' if device == opener else 'Producer'} advertised {size} IP candidates", flush=True)
         action(producer, "seed-backlog")
 
-        def wait_for(device, marker, future, deadline):
+        def wait_for(device, marker, expected, future, deadline, peer=None):
             while time.monotonic() < deadline:
                 if future.done():
                     future.result()
                     raise RuntimeError("Preview exited before dependent step")
+                if peer is not None and peer.done():
+                    peer.result()
+                    raise RuntimeError("The producer preview stopped before its peer verified")
                 try:
-                    if run_as(device, "cat", f"{folder}/{marker}").strip():
+                    if run_as(device, "cat", f"{folder}/{marker}").strip() == expected:
                         return
                 except subprocess.CalledProcessError:
                     pass
@@ -111,17 +115,21 @@ def main():
             adb(device, "shell", "input", "keyevent", "KEYCODE_WAKEUP")
             adb(device, "shell", "wm", "dismiss-keyguard")
         with ThreadPoolExecutor(max_workers=2) as pool:
-            producer_run = pool.submit(action, producer, "live-backlog")
+            producer_run = pool.submit(action, producer, "live-backlog-peer" if arguments.pause_opener else "live-backlog")
             opener_run = pool.submit(action, opener, "live-backlog-pause" if arguments.pause_opener else "live-backlog")
             try:
                 if arguments.pause_opener:
-                    wait_for(opener, "backgrounded", opener_run, time.monotonic() + 85)
+                    wait_for(opener, "backgrounded", b"partial", opener_run, time.monotonic() + 85)
                     print("Receiving Activity stopped with incomplete data", flush=True)
                     time.sleep(5)
                     write_fixture(opener, "resume", b"resume")
+                    wait_for(opener, "resumed", b"ready", opener_run, time.monotonic() + 20)
+                    print("Receiving Activity resumed without requesting manual synchronization", flush=True)
                 deadline = time.monotonic() + 125
-                wait_for(opener, "verified", opener_run, deadline)
-                wait_for(producer, "verified", producer_run, deadline)
+                wait_for(opener, "verified", b"matched", opener_run, deadline, peer=producer_run)
+                if arguments.pause_opener:
+                    write_fixture(producer, "opener-verified", b"matched")
+                wait_for(producer, "verified", b"matched", producer_run, time.monotonic() + 52)
             finally:
                 for device in devices:
                     write_fixture(device, "finish", b"finish")
@@ -129,7 +137,10 @@ def main():
             producer_run.result()
         for device in devices:
             action(device, "verify-backlog")
-        if run_as(opener, "cat", f"{folder}/digest") != run_as(producer, "cat", f"{folder}/digest"):
+        journals = [run_as(device, "cat", f"{folder}/digest").strip() for device in devices]
+        if not all(re.fullmatch(rb"[a-f0-9]{64}(?:,[a-f0-9]{64}){37}", digest) for digest in journals):
+            raise RuntimeError("An expected 38-group preview journal is missing")
+        if journals[0] != journals[1]:
             raise RuntimeError("The two reopened preview journals differ")
         print("Both foreground previews converged from launch, using only authenticated LAN and automatic routing", flush=True)
         return
