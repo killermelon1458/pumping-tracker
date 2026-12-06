@@ -165,6 +165,12 @@ Release APKs and independent release-verification metadata continue using `test-
 
 Development APKs, reports and all generated build artifacts are not tracked by Git. Both artifact directories must be ignored.
 
+Keep the three most recent completed official builds under `dev-builds/` for Syncthing. At each completed build handoff, archive older completed directories at `~/archives/pumping-tracker/dev-builds/` after confirming that destination is outside Syncthing. Verify the original APK against its recorded checksum and the entire directory against the archive copy before removing the synchronized copy. Keep active work, incomplete candidates, and testing dependencies in place. Never replace a different archived copy or delete archived builds without owner approval.
+
+Maintain `dev-builds/BUILD_HISTORY.json` with versions, codes, APK hashes, source commits, qualification, owner acceptance and current paths. Historical builds whose exact source cannot be established remain indexed with unknown provenance. The independent transport track manages its own three-build rotation under a separate archive and index.
+
+After writing the completed build's report, run `python3 tools/archive_dev_builds.py` to refresh the index and review candidates. Once both tracks have identified any older dependencies, use `python3 tools/archive_dev_builds.py --apply` with repeatable `--keep VERSION` options for those dependencies. Keep this step out of Gradle's ordinary APK task, which can also produce unfinished candidates.
+
 Keep prior versioned APKs when practical. Never overwrite an existing, different build under the same versioned filename without explicitly identifying and resolving the version collision.
 
 A new code change intended for distribution or installation testing should ordinarily receive a new revision and version code.
