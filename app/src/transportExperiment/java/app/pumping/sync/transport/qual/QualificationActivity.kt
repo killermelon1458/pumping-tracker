@@ -159,6 +159,7 @@ internal object EnduranceRuns {
 
     suspend fun client(context: Context, scanMs: Long, label: String = "Connecting"): Pair<String, JSONObject> {
         val connects = mutableListOf<Long>(); var fdStart = -1; var fdEnd = -1
+        val failures = org.json.JSONArray() // per failed connection: cycle, exception class, connect ms, release outcome
         QualRunner.progress = "$label: looking for the hosting phone…"
         val ok = EnduranceSuite.client(context, CYCLES, release = true, scanMs = scanMs) { e ->
             val cycle = e.optInt("cycle")
@@ -166,13 +167,15 @@ internal object EnduranceRuns {
             if (cycle > 0 && e.has("connectMs")) {
                 fdEnd = e.optInt("fds")
                 if (e.optString("result") == "SUCCESS") connects += e.optLong("connectMs")
+                else failures.put(JSONObject().put("cycle", cycle).put("error", e.optString("result"))
+                    .put("connectMs", e.optLong("connectMs")).put("release", e.optString("release")))
                 QualRunner.progress = "$label: connection $cycle of $CYCLES ${e.optString("result")} (${e.optLong("connectMs")} ms)"
             }
         }
         return (if (ok == CYCLES) "PASS" else "FAIL") to JSONObject().put("role", "client").put("cycles", CYCLES).put("successes", ok)
             .put("medianConnectMs", connects.sorted().getOrNull(connects.size / 2) ?: JSONObject.NULL)
             .put("fdDelta", if (fdStart >= 0 && fdEnd >= 0) fdEnd - fdStart else JSONObject.NULL)
-            .also { if (ok < CYCLES) it.put("reason", "${CYCLES - ok} of $CYCLES connections failed") }
+            .also { if (ok < CYCLES) it.put("reason", "${CYCLES - ok} of $CYCLES connections failed").put("failures", failures) }
     }
 
     /**
