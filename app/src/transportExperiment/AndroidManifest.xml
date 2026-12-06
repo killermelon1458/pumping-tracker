@@ -14,6 +14,8 @@
     <application android:label="Pumping Transport" tools:replace="android:label">
         <meta-data android:name="app.pumping.transportBuild" android:value="${transportBuild}" />
         <meta-data android:name="app.pumping.transportCommit" android:value="git:${transportCommit}" />
+        <provider android:name="app.pumping.sync.transport.qual.LabLockScreen"
+            android:authorities="${applicationId}.lablockscreen" android:exported="false" />
         <receiver android:name="app.pumping.sync.transport.bt.BleWakeReceiver" android:exported="false" />
         <!-- Cycle 3 research: the woken peer's session as a (possibly expedited) JobScheduler job. -->
         <service android:name="app.pumping.sync.transport.bt.BleWakeJobService" android:exported="false"

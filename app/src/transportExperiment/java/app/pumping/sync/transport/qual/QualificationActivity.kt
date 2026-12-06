@@ -58,24 +58,9 @@ import org.json.JSONObject
 class QualificationActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Lab-only: when USB test control has created this marker (run-as), show over the keyguard so the real
-        // screen can be driven on a phone with a secure lock. Off by default; synthetic data only.
-        applyLabLockScreenFlag()
         // Only a new process can have lost a test; a recreated activity in a live process still owns its test.
         if (QualRunner.job?.isActive != true) QualRunner.recovered = QualStore.recoverInterrupted(applicationContext) ?: QualRunner.recovered
         setContent { PumpingTheme(isSystemInDarkTheme()) { Surface(Modifier.fillMaxSize()) { Qualification(this) } } }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        applyLabLockScreenFlag()
-    }
-
-    private fun applyLabLockScreenFlag() {
-        if (android.os.Build.VERSION.SDK_INT < 27) return
-        val on = java.io.File(noBackupFilesDir, "qualification/show-when-locked").exists()
-        setShowWhenLocked(on)
-        setTurnScreenOn(on)
     }
 }
 

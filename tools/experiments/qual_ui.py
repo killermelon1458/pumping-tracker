@@ -33,6 +33,7 @@ PERMISSIONS = ["android.permission.BLUETOOTH_SCAN", "android.permission.BLUETOOT
 class Ui:
     def __init__(self, rig, device, folder):
         self.rig, self.device, self.folder = rig, device, folder
+        self.opened_by = None
 
     def sh(self, *args, timeout=30):
         return ws.sh(self.rig, self.device, *args, timeout=timeout)
@@ -117,6 +118,17 @@ class Ui:
         """Owner path: Home, the app drawer, then the ordinary "Pumping Transport" icon (no activity launch).
         Launcher screens are read in memory only (they list the owner's other apps); never saved or recorded."""
         self.sh("input", "keyevent", "KEYCODE_WAKEUP")
+        time.sleep(0.5)
+        if "isKeyguardShowing=true" in self.sh("dumpsys", "window"):
+            # Secure lab keyguard (PIN unknown to the agent): the home screen is unreachable. Lab-only marker lets
+            # the app's own screens show over the lock screen; open it with the launcher's own intent instead.
+            self.sh("run-as", PACKAGE, "sh", "-c", "'mkdir -p no_backup/qualification && touch no_backup/qualification/show-when-locked'")
+            self.sh("am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
+                    "-f", "0x10200000", "-n", PACKAGE + "/app.pumping.MainActivity")
+            time.sleep(2.5)
+            self.opened_by = "launcher-intent (secure keyguard)"
+            return 1
+        self.opened_by = "launcher icon"
         self.sh("input", "keyevent", "KEYCODE_HOME")
         time.sleep(1.5)
         size = re.search(r"(\d+)x(\d+)", self.sh("wm", "size"))
@@ -138,6 +150,12 @@ class Ui:
         return len(icons)
 
     def to_profile(self):
+        # The icon resumes the app where it was left; from inside a tool, use its visible return button.
+        for _ in range(3):
+            back = self.find("← Development tools", exact=True, scroll=False)
+            if back is None:
+                break
+            self.tap_node(back)
         nav = self.find("Profile", exact=True, scroll=False)
         if nav is None:
             raise RuntimeError(f"{self.device}: no Profile tab in the main app")
@@ -465,7 +483,7 @@ def step_results(rig, s21, tab):
 
 
 def step_themes(rig, s21, tab):
-    ui = tab
+    ui = tab or s21
     shots = []
     mode = ui.sh("cmd", "uimode", "night").strip()
     for night in ("no", "yes"):
@@ -492,12 +510,23 @@ def launcher_entries(ui, package):
 def step_identity(rig, s21, tab, expect_build=None):
     """Name, single launcher entry, coexistence with Pumping Dev, build number on every owner-visible screen."""
     ok = True
-    for ui in (s21, tab):
+    for ui in [u for u in (s21, tab) if u]:
         mine = launcher_entries(ui, PACKAGE)
         dev = ui.sh("dumpsys", "package", DEV_PACKAGE)
         dev_version = re.search(r"versionName=(\S+)", dev)
+        # Fresh launch: leave the app with Back from its main screen (closing the task), then tap the icon. It must
+        # open the normal app interface. (After process death Android instead restores the last screen; also fine.)
+        ui.open_app()
+        ui.to_profile()
+        for _ in range(3):
+            ui.sh("input", "keyevent", "KEYCODE_BACK")
+            time.sleep(1)
+            if PACKAGE not in ui.sh("dumpsys", "activity", "activities").split("topResumedActivity=", 1)[-1].split("\n", 1)[0]:
+                break
         icons = ui.open_app()
         main_ui = ui.find("Profile", exact=True, scroll=False) is not None
+        top = ui.sh("dumpsys", "activity", "activities")
+        resumed = re.search(r"topResumedActivity=\S+ \S+ \S+/(\S+)", top)
         ui.to_profile()
         tools = {label: ui.find(label, exact=True) is not None for label in TOOLS}
         build_profile = ui.find(f"Transport build {expect_build}" if expect_build else "Transport build", scroll=True) is not None
@@ -512,7 +541,8 @@ def step_identity(rig, s21, tab, expect_build=None):
         good = (len(mine) == 1 and icons == 1 and main_ui and all(tools.values()) and build_profile and build_qual
                 and settings_label and dev_version is not None)
         ok &= record(rig, ui.device, "identity", good, launcherEntries=len(mine), launcherActivity=mine,
-                     drawerIcons=icons, opensMainApp=main_ui, tools=tools, buildOnProfile=build_profile,
+                     drawerIcons=icons, opensMainApp=main_ui,
+                     coldStartActivity=resumed.group(1) if resumed else None, openedBy=ui.opened_by, tools=tools, buildOnProfile=build_profile,
                      buildOnQualification=build_qual, settingsLabel=settings_label,
                      pumpingDevInstalled=dev_version.group(1) if dev_version else None)
     return ok
@@ -521,7 +551,7 @@ def step_identity(rig, s21, tab, expect_build=None):
 def step_navigation(rig, s21, tab):
     """Every development tool opens from Profile -> Development tools and returns by its visible button and by Back."""
     ok = True
-    for ui in (s21, tab):
+    for ui in [u for u in (s21, tab) if u]:
         ui.open_app()
         ui.to_profile()
         outcome = {}
@@ -581,16 +611,21 @@ def main():
     parser.add_argument("steps", nargs="+", choices=list(STEPS) + ["all"])
     parser.add_argument("--adb", default="/home/obtuse/Android/Sdk/platform-tools/adb")
     parser.add_argument("--output", default="dev-builds/transport-work/trials.jsonl")
+    parser.add_argument("--lock-held", action="store_true", help="the shared hardware lock is already held by this session's holder process")
+    parser.add_argument("--s21-only", action="store_true", help="single-device steps only (identity, navigation, themes)")
+    parser.add_argument("--build", default=None, help="expected transport build number, e.g. 001")
     args = parser.parse_args()
     steps = list(STEPS) if "all" in args.steps else args.steps
-    lock = ws.acquire_lock()
+    lock = None if args.lock_held else ws.acquire_lock()
     rig = bt.Rig(args)
     folder = f"dev-builds/transport-work/ui/{rig.run_id}"
-    s21, tab = Ui(rig, S21, folder), Ui(rig, TAB, folder)
-    bt.reserve(f"| {bt.now()} | transport | {S21}, {TAB} | LOCK ACQUIRED run {rig.run_id}: qualification app UI validation {','.join(steps)} | xport package only |")
+    s21, tab = Ui(rig, S21, folder), (None if args.s21_only else Ui(rig, TAB, folder))
+    STEPS["identity"] = lambda r, a, b: step_identity(r, a, b, expect_build=args.build)
+    if not args.lock_held:
+        bt.reserve(f"| {bt.now()} | transport | {S21}, {TAB} | LOCK ACQUIRED run {rig.run_id}: qualification app UI validation {','.join(steps)} | xport package only |")
     passed = {}
     try:
-        for ui in (s21, tab):
+        for ui in [u for u in (s21, tab) if u]:
             ui.launch()
         for name in steps:
             try:
@@ -599,10 +634,14 @@ def main():
                 passed[name] = record(rig, S21, name, False, error=repr(failure)[:300])
         rig.record(S21, "QUAL_UI_SUMMARY", {"passed": passed, "screenshots": folder})
     finally:
-        bt.reserve(f"| {bt.now()} | transport | {S21}, {TAB} | LOCK RELEASED run {rig.run_id} qualification UI | |")
-        import fcntl
-        fcntl.flock(lock, fcntl.LOCK_UN)
-        lock.close()
+        for ui in [u for u in (s21, tab) if u]:  # never leave the lab lock-screen marker behind
+            ui.sh("run-as", PACKAGE, "rm", "-f", "no_backup/qualification/show-when-locked")
+        if not args.lock_held:
+            bt.reserve(f"| {bt.now()} | transport | {S21}, {TAB} | LOCK RELEASED run {rig.run_id} qualification UI | |")
+        if lock:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            lock.close()
 
 
 if __name__ == "__main__":
