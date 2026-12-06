@@ -18,7 +18,7 @@ import bt_transport_trials as bt  # noqa: E402
 import ble_wake_sync as ws  # noqa: E402
 
 PACKAGE = bt.PACKAGE
-LAB = PACKAGE + "/app.pumping.sync.transport.bt.BluetoothLabActivity"
+LAB = PACKAGE + "/app.pumping.MainActivity"  # the single launcher entry: how a user reopens the app
 APK = "app/build/outputs/apk/debug/app-debug.apk"
 
 
@@ -86,7 +86,7 @@ def t_forcestop(ctx):
     ctx.note("am force-stop xport (lifecycle test)", "xport only")
     ctx.probe("forcestop", "after genuine am force-stop", expect="platform-dependent; Android 15 cancels PendingIntents")
     # Legitimate reactivation: the user opens the app. Then leave it and let the process go.
-    ctx.sh("am", "start", "-n", LAB)
+    ctx.sh("am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", LAB)
     time.sleep(4)
     ctx.sh("am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME")
     time.sleep(2)
@@ -123,7 +123,7 @@ def t_permission(ctx):
 
 
 def t_restart(ctx):
-    ctx.sh("am", "start", "-n", LAB)
+    ctx.sh("am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", LAB)
     time.sleep(4)
     ctx.sh("am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME")
     time.sleep(2)
