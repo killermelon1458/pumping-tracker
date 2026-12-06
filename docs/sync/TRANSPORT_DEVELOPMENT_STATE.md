@@ -37,7 +37,17 @@ Status:
 - Implemented in `76b4379`. Candidate T001 is `dev-builds/transport-work/candidates/T001-candidate-76b437925454.apk`
   (SHA-256 ab5fd6d0…).
 - The default build passes unit tests, lint and the release compile (`default-verify-t001.log`).
-- **Not yet validated on devices; not staged.** Both lab phones were off USB on 2026-12-06.
+- Validated candidate: `faa8574` (`T001-candidate-faa857437adb.apk`, SHA-256 9cc692e2…). It adds the lab-only
+  keyguard provider. UI run `1fd1cd3c` passed every step except the tablet identity step, where the failure was in
+  the driver's scrolling (fixed in `9347f2d`) and the app showed the tools list correctly. Results are in
+  BLE_ASSISTED_SYNC_QUALIFICATION §8.
+- **Next (hardware, after primary's 1.6.11-dev qualification):** re-run `qual_ui.py identity --build 001` on both
+  phones with the same installed `faa8574` APK. If it passes, stage that same file with `stage_transport.py --build 001
+  --commit faa8574`. Do not change app code before staging: any app change needs a new full validation run.
+- Hardware was handed back to primary on 2026-12-06 at about 14:45
+  (`coordination/TRANSPORT_HARDWARE_HANDBACK.md`). Do not take the lock until primary posts that it is finished.
+- Candidate for Transport-002: record per-cycle endurance failure exception names in the result detail. Endurance
+  now shows 18–19/20 in both directions in some runs.
 - Shared files touched (minimal, mirroring primary's own launcher correction on `main`): the debug and securePreview
   manifests (launcher filters removed), `ProfileScreen` (tool list), and one `DevToolBar` line each in
   `SecurePreviewActivity` and `TransportLabActivity`.
