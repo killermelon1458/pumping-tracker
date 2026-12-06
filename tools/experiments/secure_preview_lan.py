@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run the app's synthetic Android E2EE fixture on two dedicated USB-controlled devices."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import ipaddress
 import subprocess
 import time
@@ -22,8 +23,13 @@ def main():
     transport_options.add_argument("--pull", action="store_true", help="Retrieve an unscheduled remote mutation over WLAN IPv4")
     transport_options.add_argument("--backlog", action="store_true",
                                    help="Pull accumulated offline Pumping, Feeding and Stash changes over WLAN")
+    transport_options.add_argument("--app-backlog", action="store_true",
+                                   help="Qualify auto-routed Synthetic Sync foreground with no IP input")
+    parser.add_argument("--pause-opener", action="store_true", help="Background the receiving app mid-transfer and reopen")
     parser.add_argument("--receiver-initiates", action="store_true")
     arguments = parser.parse_args()
+    if arguments.pause_opener and not arguments.app_backlog:
+        parser.error("--pause-opener requires --app-backlog")
     if arguments.sender == arguments.receiver:
         parser.error("Select two distinct dedicated test devices")
     devices = (arguments.sender, arguments.receiver)
@@ -48,7 +54,7 @@ def main():
 
     def action(device, name, *settings):
         result = subprocess.run(command(device, name, *settings), stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, timeout=105 if arguments.backlog else 60, check=True)
+                                stderr=subprocess.STDOUT, timeout=240 if arguments.app_backlog else 105 if arguments.backlog else 60, check=True)
         check(result.stdout, name)
         for line in result.stdout.decode(errors="replace").splitlines():
             if line.startswith("SYNTHETIC_LATENCY "):
@@ -74,6 +80,59 @@ def main():
         functions = adb(device, "shell", "getprop", "sys.usb.config").lower()
         if b"rndis" in functions or b"ncm" in functions:
             raise RuntimeError("USB tethering is active")
+
+    if arguments.app_backlog:
+        initiator, responder = devices[::-1] if arguments.receiver_initiates else devices
+        action(initiator, "invite-card")
+        transfer(initiator, responder)
+        action(responder, "respond-card")
+        transfer(responder, initiator)
+        action(initiator, "complete-card")
+        opener, producer = devices
+        for device in devices:
+            size = int(run_as(device, "cat", f"{folder}/hint-count"))
+            print(f"{'Opener' if device == opener else 'Producer'} advertised {size} IP candidates", flush=True)
+        action(producer, "seed-backlog")
+
+        def wait_for(device, marker, future, deadline):
+            while time.monotonic() < deadline:
+                if future.done():
+                    future.result()
+                    raise RuntimeError("Preview exited before dependent step")
+                try:
+                    if run_as(device, "cat", f"{folder}/{marker}").strip():
+                        return
+                except subprocess.CalledProcessError:
+                    pass
+                time.sleep(0.4)
+            raise TimeoutError(f"Preview never reached {marker}")
+
+        for device in devices:
+            adb(device, "shell", "input", "keyevent", "KEYCODE_WAKEUP")
+            adb(device, "shell", "wm", "dismiss-keyguard")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            producer_run = pool.submit(action, producer, "live-backlog")
+            opener_run = pool.submit(action, opener, "live-backlog-pause" if arguments.pause_opener else "live-backlog")
+            try:
+                if arguments.pause_opener:
+                    wait_for(opener, "backgrounded", opener_run, time.monotonic() + 85)
+                    print("Receiving Activity stopped with incomplete data", flush=True)
+                    time.sleep(5)
+                    write_fixture(opener, "resume", b"resume")
+                deadline = time.monotonic() + 125
+                wait_for(opener, "verified", opener_run, deadline)
+                wait_for(producer, "verified", producer_run, deadline)
+            finally:
+                for device in devices:
+                    write_fixture(device, "finish", b"finish")
+            opener_run.result()
+            producer_run.result()
+        for device in devices:
+            action(device, "verify-backlog")
+        if run_as(opener, "cat", f"{folder}/digest") != run_as(producer, "cat", f"{folder}/digest"):
+            raise RuntimeError("The two reopened preview journals differ")
+        print("Both foreground previews converged from launch, using only authenticated LAN and automatic routing", flush=True)
+        return
 
     family = "-6" if arguments.ipv6 else "-4"
 

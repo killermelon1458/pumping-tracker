@@ -16,6 +16,7 @@ def main():
     parser.add_argument("receiver")
     parser.add_argument("--relay-origin", required=True, help="Authorized HTTPS test relay")
     parser.add_argument("--backlog", action="store_true", help="Open both foreground previews once over a mixed offline backlog")
+    parser.add_argument("--headless", action="store_true", help="Test the physical relay coordinator without a foreground UI")
     parser.add_argument("--receiver-initiates", action="store_true", help="Reverse roles for the accumulated fixture")
     parser.add_argument("--combined", action="store_true", help="Exercise actual WLAN and HTTPS coordinator fallback")
     parser.add_argument("--force-fixture-job", action="store_true",
@@ -24,6 +25,8 @@ def main():
     args = parser.parse_args()
     if args.sender == args.receiver:
         parser.error("Choose two separate test devices")
+    if args.headless and (not args.backlog or args.combined):
+        parser.error("--headless requires an ARQS-only backlog fixture")
     if args.receiver_initiates and not args.backlog:
         parser.error("--receiver-initiates requires --backlog")
     if args.force_fixture_job and (not args.combined or args.backlog):
@@ -80,8 +83,9 @@ def main():
             if b"wlan0" not in adb(local, "shell", "ip", "-4", "route", "get", addresses[remote]).split():
                 raise RuntimeError("Physical test peer must be routed via WLAN")
 
-    def wait_ready(serial, file, worker):
-        for _ in range(40):
+    def wait_ready(serial, file, worker, timeout=20):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
             if worker.done():
                 worker.result()
                 raise RuntimeError(f"{file} fixture exited before its peer advanced")
@@ -141,16 +145,31 @@ def main():
         action(initiator, "complete")
         if args.backlog:
             action(args.sender, "seed-backlog")
+            devices = (args.sender, args.receiver)
+            for serial in devices:
+                adb(serial, "shell", "input", "keyevent", "KEYCODE_WAKEUP")
+                adb(serial, "shell", "wm", "dismiss-keyguard")
             with ThreadPoolExecutor(max_workers=2) as workers:
-                runs = [workers.submit(action, serial, "live-backlog") for serial in (args.sender, args.receiver)]
-                for run in runs:
+                fixture = "engine-backlog" if args.headless else "live-backlog"
+                runs = {serial: workers.submit(action, serial, fixture) for serial in devices}
+                try:
+                    deadline = time.monotonic() + 220
+                    for serial in devices:
+                        wait_ready(serial, "ui-verified", runs[serial], timeout=deadline - time.monotonic())
+                finally:
+                    for serial in devices:
+                        run_as(serial, "touch", f"{folder}/ui-finish")
+                for run in runs.values():
                     run.result()
             for serial in (args.sender, args.receiver):
                 adb(serial, "shell", "am", "force-stop", PACKAGE)
                 action(serial, "verify-backlog")
             if run_as(args.sender, "cat", f"{folder}/journal") != run_as(args.receiver, "cat", f"{folder}/journal"):
                 raise RuntimeError("The two restarted preview journals differ")
-            print("Accumulated foreground backlog drained through the configured route after launch alone", flush=True)
+            if args.headless:
+                print("Physical ARQS-only coordinator drained the accumulated backlog and verified freshness", flush=True)
+            else:
+                print("Accumulated foreground backlog drained through the configured route after launch alone", flush=True)
             return
         adb(args.receiver, "shell", "am", "force-stop", PACKAGE)
         if args.combined:

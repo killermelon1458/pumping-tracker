@@ -9,12 +9,16 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import androidx.test.core.app.ActivityScenario
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.lifecycle.Lifecycle
 import androidx.compose.ui.test.runAndroidComposeUiTest
 import app.pumping.sync.preview.SecurePreviewActivity
 import app.pumping.sync.transport.TransportLabActivity
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pumping.sync.preview.PairingCard
 import app.pumping.sync.preview.PreviewLan
+import app.pumping.sync.preview.PREVIEW_PORT
 import app.pumping.sync.preview.PreviewCoordinator
 import app.pumping.sync.preview.FreshnessCheck
 import app.pumping.sync.transport.AndroidIpDiscovery
@@ -31,6 +35,9 @@ import app.pumping.sync.transport.RouteKind
 import java.io.File
 import java.net.InetAddress
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.withTimeout
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
@@ -38,11 +45,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import android.content.Context
+import android.content.Intent
+import android.view.WindowManager
 import org.junit.Assume.assumeTrue
 
 /** Only this synthetic test runner creates the two isolated preview replicas. */
 class SecurePreviewDeviceTest {
     /** USB supplies public pairing fixtures and test commands. TCP carries the sealed operation and receipt. */
+    @OptIn(ExperimentalTestApi::class)
     @Test fun twoDeviceFixture() = runBlocking<Unit> {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val args = InstrumentationRegistry.getArguments()
@@ -57,6 +68,64 @@ class SecurePreviewDeviceTest {
         }
         val context = instrumentation.targetContext
         val observe = (context.applicationContext as PumpingApp).observability::connection
+        fun pack(artifact: String): String {
+            val prefs = context.getSharedPreferences("preview-lan", Context.MODE_PRIVATE)
+            val name = prefs.getString("service", null) ?: ("pumping-preview-" +
+                UUID.randomUUID().toString().replace("-", "").take(16)).also {
+                check(prefs.edit().putString("service", it).commit())
+            }
+            val card = PairingCard.forListener(context, artifact, name, PREVIEW_PORT)
+            output("hint-count", card.addresses.size.toString())
+            return card.encode()
+        }
+        suspend fun awaitFlag(timeoutMillis: Long, ready: () -> Boolean) = withContext(Dispatchers.IO) {
+            withTimeout(timeoutMillis) {
+                while (!ready()) kotlinx.coroutines.delay(100)
+            }
+        }
+        if (action == "live-backlog" || action == "live-backlog-pause") {
+            SecurePreviewActivity.instrumentationRelaySlot = slot
+            SecurePreviewActivity.instrumentationLanEnabled = true
+            try {
+                runAndroidComposeUiTest<SecurePreviewActivity>(testTimeout = 4.minutes) {
+                    runOnUiThread {
+                        activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        if (Build.VERSION.SDK_INT >= 27) {
+                            activity?.setTurnScreenOn(true)
+                            activity?.setShowWhenLocked(true)
+                        }
+                    }
+                    val total = "11 pumps · 12 feeds · 12 bags"
+                    if (action == "live-backlog-pause") {
+                        waitUntil(timeoutMillis = 65_000) {
+                            onAllNodesWithText("pumps ·", substring = true).fetchSemanticsNodes(atLeastOneRootRequired = false)
+                                .any { node ->
+                                    node.config.getOrNull(SemanticsProperties.Text).orEmpty().any {
+                                        it.text != "0 pumps · 0 feeds · 0 bags" && it.text != total
+                                    }
+                                }
+                        }
+                        val running = requireNotNull(activity)
+                        runOnUiThread { assertTrue(running.moveTaskToBack(true)) }
+                        awaitFlag(15_000) { !running.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
+                        output("backgrounded", "partial")
+                        awaitFlag(30_000) { File(folder, "resume").exists() }
+                        context.startActivity(Intent(context, SecurePreviewActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                    }
+                    waitUntil(timeoutMillis = 115_000) {
+                        onAllNodesWithText(total).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() &&
+                            onAllNodesWithText("Both devices reconciled at the last check.").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+                    }
+                    output("verified", "matched")
+                    awaitFlag(120_000) { File(folder, "finish").exists() }
+                }
+            } finally {
+                SecurePreviewActivity.instrumentationLanEnabled = false
+                SecurePreviewActivity.instrumentationRelaySlot = null
+            }
+            return@runBlocking
+        }
         val foreground = if (action?.startsWith("direct-") == true) ActivityScenario.launch(TransportLabActivity::class.java) else null
         try {
             SecurePreview.open(context, slot, observe).use { preview ->
@@ -71,6 +140,19 @@ class SecurePreviewDeviceTest {
                         val result = preview.approvePhysicallyScanned(artifact)
                         output("fingerprint", preview.fingerprint())
                         result.response?.let { output("artifact", it) }
+                    }
+                    "invite-card" -> {
+                        output("artifact", pack(preview.invitation()))
+                        output("fingerprint", preview.fingerprint())
+                    }
+                    "respond-card", "complete-card" -> {
+                        val card = PairingCard.decode(input("incoming"))
+                        val artifact = preview.inspectForReview(card.artifact)
+                        assertEquals(input("compared"), artifact.peerIdentityId.toHex())
+                        val result = preview.approvePhysicallyScanned(artifact)
+                        preview.rememberPeerRoute(result.relationship, card)
+                        output("fingerprint", preview.fingerprint())
+                        result.response?.let { output("artifact", pack(it)) }
                     }
                     "seed-unarmed" -> preview.seed()
                     "seed-backlog" -> {
@@ -317,8 +399,8 @@ class SecurePreviewDeviceTest {
                     try {
                         runAndroidComposeUiTest<SecurePreviewActivity> {
                             waitUntil(timeoutMillis = 85_000) {
-                                onAllNodesWithText("11 pumps · 12 feeds · 12 bags").fetchSemanticsNodes().isNotEmpty() &&
-                                    onAllNodesWithText("Both devices reconciled at the last check.").fetchSemanticsNodes().isNotEmpty()
+                                onAllNodesWithText("11 pumps · 12 feeds · 12 bags").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() &&
+                                    onAllNodesWithText("Both devices reconciled at the last check.").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
                             }
                         }
                     } finally {

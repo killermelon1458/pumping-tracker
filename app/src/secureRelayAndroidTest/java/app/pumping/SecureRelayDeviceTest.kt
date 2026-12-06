@@ -26,6 +26,9 @@ import app.pumping.sync.transport.AndroidIpDiscovery
 import app.pumping.sync.transport.OpaqueSocketTransport
 import java.net.InetAddress
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.withTimeout
 import app.pumping.sync.preview.PairingCard
 import app.pumping.sync.preview.SecurePreview
@@ -76,14 +79,14 @@ class SecureRelayDeviceTest {
                 runAndroidComposeUiTest<SecurePreviewActivity> {
                     if (action == "submit-offline") {
                         val add = "Add synthetic feed and stash"
-                        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Ready").fetchSemanticsNodes().isNotEmpty() }
+                        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Ready").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
                         onNodeWithText("Connection options").performScrollTo().performClick()
                         onNodeWithText(add).performScrollTo().performClick()
                     }
                     waitUntil(timeoutMillis = 45_000) {
                         val expected = if (action == "submit-offline") "Relay custody · 3 awaiting application receipts"
                             else "1 pumps · 1 feeds · 1 bags"
-                        onAllNodesWithText(expected).fetchSemanticsNodes().isNotEmpty()
+                        onAllNodesWithText(expected).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
                     }
                 }
             } finally {
@@ -98,10 +101,16 @@ class SecureRelayDeviceTest {
             val app = context.applicationContext as Application
             app.registerActivityLifecycleCallbacks(SyntheticScreen)
             try {
-                runAndroidComposeUiTest<SecurePreviewActivity> {
+                runAndroidComposeUiTest<SecurePreviewActivity>(testTimeout = 5.minutes) {
                     waitUntil(timeoutMillis = 210_000) {
-                        onAllNodesWithText("11 pumps · 12 feeds · 12 bags").fetchSemanticsNodes().isNotEmpty() &&
-                            onAllNodesWithText("Both devices reconciled at the last check.").fetchSemanticsNodes().isNotEmpty()
+                        onAllNodesWithText("11 pumps · 12 feeds · 12 bags").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() &&
+                            onAllNodesWithText("Both devices reconciled at the last check.").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+                    }
+                    File(folder, "ui-verified").writeText("ready")
+                    withContext(Dispatchers.IO) {
+                        withTimeout(120_000) {
+                            while (!File(folder, "ui-finish").isFile) delay(100)
+                        }
                     }
                 }
             } finally {
@@ -171,6 +180,22 @@ class SecureRelayDeviceTest {
                     val route = relay.approve(paired.relationship, requireNotNull(remoteCard.relay), paired.response != null)
                     preview.rememberPeerRoute(paired.relationship, remoteCard)
                     paired.response?.let { publish(card(it, requireNotNull(route))) }
+                }
+                "engine-backlog" -> {
+                    // Android can keep the tablet screen unavailable while the physical relay still works.
+                    // This fixture uses the coordinator directly and makes no foreground UI claim.
+                    withTimeout(200_000) {
+                        while (true) {
+                            val outcome = coordinator.advance(preview, null, relay, pollDue = true)
+                            if (outcome.pending == 0 && preview.lastRelayReconciliation != null &&
+                                preview.counts() == "11 pumps · 12 feeds · 12 bags") break
+                            delay(800)
+                        }
+                    }
+                    File(folder, "ui-verified").writeText("ready")
+                    withTimeout(40_000) {
+                        while (!File(folder, "ui-finish").isFile) delay(100)
+                    }
                 }
                 "seed-backlog" -> {
                     preview.seedAccumulatedHistory()
@@ -303,6 +328,42 @@ class SecureRelayDeviceTest {
                 "remove-node" -> relay.removeTestIdentity()
                 else -> error("Unsupported synthetic relay fixture action")
             }
+        }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun defaultRelayActivationViaSyntheticSyncUi() = runBlocking<Unit> {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val origin = InstrumentationRegistry.getArguments().getString("relayOrigin")
+        assumeTrue(origin == app.pumping.sync.preview.DEFAULT_ARQS_RELAY)
+        val context = instrumentation.targetContext
+        val slot = "arqs" + java.util.UUID.randomUUID().toString().replace("-", "").take(10)
+        val relay = OperationalPreviewRelay(context, {}, slot)
+        val app = context.applicationContext as Application
+        SecurePreviewActivity.instrumentationRelaySlot = slot
+        app.registerActivityLifecycleCallbacks(SyntheticScreen)
+        try {
+            assertFalse(relay.enabled())
+            assertEquals(null, relay.configuredOrigin())
+            runAndroidComposeUiTest<SecurePreviewActivity> {
+                fun shown(label: String) = waitUntil(timeoutMillis = 25_000) {
+                    onAllNodesWithText(label).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+                }
+                shown("Ready")
+                onNodeWithText("Connection options").performScrollTo().performClick()
+                onNodeWithText(requireNotNull(origin)).performScrollTo().assertExists()
+                onNodeWithText("Enable ARQS relay").performScrollTo().performClick()
+                shown("Disable ARQS relay")
+                assertTrue(relay.enabled())
+                onNodeWithText("Disable ARQS relay").performScrollTo().performClick()
+                shown("ARQS disabled.")
+                assertFalse(relay.enabled())
+            }
+            assertEquals(origin, relay.configuredOrigin())
+        } finally {
+            app.unregisterActivityLifecycleCallbacks(SyntheticScreen)
+            SecurePreviewActivity.instrumentationRelaySlot = null
+            relay.removeTestIdentity()
         }
     }
 
