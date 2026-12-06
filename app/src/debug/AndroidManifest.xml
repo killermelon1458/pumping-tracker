@@ -10,11 +10,6 @@
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation" />
     <application>
         <activity android:name="app.pumping.sync.transport.TransportLabActivity"
-            android:label="Pumping Transport Lab" android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
+            android:label="Pumping Transport Lab" android:exported="false" />
     </application>
 </manifest>

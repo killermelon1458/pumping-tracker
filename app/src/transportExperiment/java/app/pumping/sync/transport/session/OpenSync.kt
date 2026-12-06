@@ -62,6 +62,8 @@ internal class OpenSyncInitiator(
         // Peers we dialled whose LE link existed (connected, or refused quickly): released at the end.
         val dialledLinks = java.util.concurrent.ConcurrentHashMap<String, android.bluetooth.BluetoothDevice>()
         val result = JSONObject().put("l2cap", l2cap).put("lan", lan)
+        // Which route carried the peer's requests (the woken peer chooses: home network first when offered).
+        val requestsBy = ConcurrentHashMap<String, Int>()
         fun mark(name: String) = result.put(name, SystemClock.elapsedRealtime() - triggerElapsed)
         // Listeners and the advertisement start first; opening the database and keys overlaps with the
         // peer's wake-up. Requests that arrive early wait (bounded) for the session host.
@@ -72,9 +74,10 @@ internal class OpenSyncInitiator(
         var listener: java.io.Closeable? = null
         var host: SyncSessionHost? = null
         try {
-            server = if (l2cap) BluetoothStreamServer(context, BluetoothChannel.L2CAP_LE, idleMillis = 10_000, reply = ::handle) else null
+            server = if (l2cap) BluetoothStreamServer(context, BluetoothChannel.L2CAP_LE, idleMillis = 10_000) {
+                requestsBy.merge("l2cap", 1, Int::plus); handle(it) } else null
             socket = if (lan) OpaqueSocketTransport(deadlineMillis = 5_000) else null
-            listener = socket?.listen(null, lanPort, ::handle)
+            listener = socket?.listen(null, lanPort) { requestsBy.merge("lan", 1, Int::plus); handle(it) }
             BleAdvertiser(context).use { advertiser ->
                 val flags = (if (l2cap) BleRendezvous.FLAG_L2CAP else 0) or (if (lan) BleRendezvous.FLAG_LAN else 0)
                 val token = BleRendezvous.newToken()
@@ -154,7 +157,7 @@ internal class OpenSyncInitiator(
                 app.pumping.sync.transport.bt.LeLinkRelease.release(context, it)
             })
         }
-        return result.put("reverseConnects", reverseConnects.get()).put("reverseFailures", reverseFailures.get())
+        return result.put("requestsBy", JSONObject(requestsBy.toMap())).put("reverseConnects", reverseConnects.get()).put("reverseFailures", reverseFailures.get())
             .put("reverseFailureReasons", reverseReasons.joinToString(","))
             .put("acceptance", JSONObject(outcomes.toMap())).put("cpuMs", Process.getElapsedCpuTime())
             .put("sinceProcessStartMs", SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime())

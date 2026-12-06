@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- Independent transport experiments only. Overlaid on the debug variant with -PpumpingTransportExperiment. -->
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
@@ -8,7 +9,11 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- Re-register an enabled research wake scan after boot (first unlock) or an app upgrade. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <application>
+    <!-- Owner-facing identity of the independent transport build: one launcher, labelled Pumping Transport, that
+         opens the normal app. Every development tool is reached in-app through Profile -> Development tools. -->
+    <application android:label="Pumping Transport" tools:replace="android:label">
+        <meta-data android:name="app.pumping.transportBuild" android:value="${transportBuild}" />
+        <meta-data android:name="app.pumping.transportCommit" android:value="git:${transportCommit}" />
         <receiver android:name="app.pumping.sync.transport.bt.BleWakeReceiver" android:exported="false" />
         <!-- Cycle 3 research: the woken peer's session as a (possibly expedited) JobScheduler job. -->
         <service android:name="app.pumping.sync.transport.bt.BleWakeJobService" android:exported="false"
@@ -26,20 +31,11 @@
         <activity android:name="app.pumping.sync.transport.session.OpenSyncActivity"
             android:label="Pumping Open Sync" android:exported="true" android:excludeFromRecents="true"
             android:taskAffinity="" android:permission="android.permission.DUMP" />
-        <!-- Self-contained physical qualification (cycle 3): usable without ADB, root or a server. -->
+        <!-- Self-contained physical qualification (cycle 3): usable without ADB, root or a server. Internal: opened from
+             Profile -> Development tools, never from its own launcher entry. -->
         <activity android:name="app.pumping.sync.transport.qual.QualificationActivity"
-            android:label="Pumping Qualification" android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
+            android:label="Transport Qualification" android:exported="false" />
         <activity android:name="app.pumping.sync.transport.bt.BluetoothLabActivity"
-            android:label="Pumping Bluetooth Lab" android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
+            android:label="Bluetooth Lab" android:exported="false" />
     </application>
 </manifest>

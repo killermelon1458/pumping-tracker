@@ -293,6 +293,11 @@ class BleWakeReceiver : BroadcastReceiver() {
             }
             BleWake.append(context, "session result=$outcome exec=$executor transport=$transport $detail receiverMs=${now - received} " +
                 "cpuMs=${Process.getElapsedCpuTime()} sinceProcessStartMs=${now - Process.getStartElapsedRealtime()}")
+            // Qualification app: the woken phone's own result row, visible in its Results and exports.
+            if (config.optBoolean("qualification")) runCatching {
+                app.pumping.sync.transport.qual.QualStore.recordWoken(context, outcome, executor, transport, detail,
+                    now - received, config.optLong("armedWallMs", 0))
+            }
             busy.set(false)
             finish()
         }

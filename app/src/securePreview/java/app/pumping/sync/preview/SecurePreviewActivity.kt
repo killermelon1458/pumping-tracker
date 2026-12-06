@@ -338,7 +338,7 @@ class SecurePreviewActivity : ComponentActivity() {
                     }
                     val enabled = preview != null && !busy
                     Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp)) {
-                        Text("Synthetic synchronization", style = MaterialTheme.typography.headlineSmall)
+                        app.pumping.ui.DevToolBar(this@SecurePreviewActivity, "Synthetic Sync")
                         Text("Use only these generated records. Pair while both test devices are physically present.")
                         Text(status)
                         if (lanEnabled) Text(lanStatus)

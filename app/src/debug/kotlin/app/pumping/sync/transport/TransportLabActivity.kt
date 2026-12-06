@@ -209,7 +209,7 @@ private fun TransportLab(activity: TransportLabActivity) {
 
     Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState())
         .padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Transport Lab", style = MaterialTheme.typography.headlineMedium)
+        app.pumping.ui.DevToolBar(activity, "Transport Lab")
         Text("Synthetic probes only · Lab ID $deviceId")
         events.lastOrNull()?.let { Text("Latest · $it") }
         Text("IP network · ${if (ip.hasActiveNetwork()) "available" else "no active network"}")

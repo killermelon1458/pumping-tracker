@@ -74,9 +74,12 @@ class BleWakeJobService : JobService() {
 
         @android.annotation.SuppressLint("NewApi") // expedited executors are gated on API 31 above
         /** Returns a JobScheduler result code, or -2 when this release cannot run expedited jobs. */
-        internal fun schedule(context: Context, exec: String, slot: String, config: JSONObject, device: BluetoothDevice,
+        internal fun schedule(context: Context, requested: String, slot: String, config: JSONObject, device: BluetoothDevice,
                               advert: BleRendezvous.Advert, received: Long): Int {
-            if (Build.VERSION.SDK_INT < 31 && exec.startsWith("job-exp")) return -2
+            // job-auto (qualification app default): expedited, with a network requirement only when the request offers
+            // the home network (the measured Battery Saver bypass), so Bluetooth-only wakes never wait for a network.
+            val exec = if (requested == "job-auto") (if (advert.lan) "job-exp-net" else "job-exp") else requested
+            if (Build.VERSION.SDK_INT < 31 && (exec.startsWith("job-exp") || requested == "job-auto")) return -2
             synchronized(Companion) { pending = Handoff(slot, config, device, advert) }
             val builder = JobInfo.Builder(JOB_ID, ComponentName(context, BleWakeJobService::class.java))
                 .setExtras(PersistableBundle().apply { putLong("received", received); putString("exec", exec) })

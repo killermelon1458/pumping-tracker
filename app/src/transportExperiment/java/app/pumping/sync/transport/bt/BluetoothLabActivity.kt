@@ -63,8 +63,10 @@ private fun BluetoothLab(activity: BluetoothLabActivity) {
 
     Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Bluetooth Lab", style = MaterialTheme.typography.headlineMedium)
-        Text("Synthetic probes only · BLE L2CAP with BLE rendezvous")
+        app.pumping.ui.DevToolBar(activity, "Bluetooth Lab")
+        Text("Low-level engineering probes: one Bluetooth LE connection at a time, run by hand. For the automated, " +
+            "repeatable tests (endurance in both directions, sleeping-phone sync, Battery Saver) use Transport Qualification instead. " +
+            "Synthetic probes only.", style = MaterialTheme.typography.bodySmall)
         Text(capabilities.report(), style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("bt-caps"))
         capabilities.l2capBlocker()?.let { Text("L2CAP unavailable · ${it.name}") }
         TextButton({ permission.launch(BluetoothCapabilities.requiredPermissions().toTypedArray()) }) {

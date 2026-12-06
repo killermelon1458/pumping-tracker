@@ -22,7 +22,10 @@ import bt_transport_trials as bt  # noqa: E402
 import ble_wake_sync as ws  # noqa: E402
 
 PACKAGE = bt.PACKAGE
-ACTIVITY = PACKAGE + "/app.pumping.sync.transport.qual.QualificationActivity"
+DEV_PACKAGE = "dev.killermelon1458.pumping.debug"
+APP_LABEL = "Pumping Transport"
+TOOLS = {"Transport Qualification": "Transport Qualification", "Bluetooth Lab": "Bluetooth Lab",
+         "Transport Lab": "Transport Lab", "Synthetic Sync": "Synthetic Sync"}
 S21, TAB = "R5CR3050Z7T", "R52N10VMWAA"
 PERMISSIONS = ["android.permission.BLUETOOTH_SCAN", "android.permission.BLUETOOTH_CONNECT", "android.permission.BLUETOOTH_ADVERTISE"]
 
@@ -106,12 +109,55 @@ class Ui:
             time.sleep(1.5)
         return None
 
-    def launch(self):
-        # Secure-keyguard phones: let the experiment's qualification screen show over the lock screen (lab flag).
-        self.sh("run-as", PACKAGE, "sh", "-c", "'mkdir -p no_backup/qualification && touch no_backup/qualification/show-when-locked'")
+    def tap_node(self, node):
+        self.sh("input", "tap", str(node["x"]), str(node["y"]))
+        time.sleep(1.2)
+
+    def open_app(self):
+        """Owner path: Home, the app drawer, then the ordinary "Pumping Transport" icon (no activity launch).
+        Launcher screens are read in memory only (they list the owner's other apps); never saved or recorded."""
         self.sh("input", "keyevent", "KEYCODE_WAKEUP")
-        self.sh("am", "start", "-W", "-n", ACTIVITY)
-        if not self.wait("Transport qualification", 20):
+        self.sh("input", "keyevent", "KEYCODE_HOME")
+        time.sleep(1.5)
+        size = re.search(r"(\d+)x(\d+)", self.sh("wm", "size"))
+        w, h = (int(size.group(1)), int(size.group(2))) if size else (1080, 2200)
+        self.sh("input", "swipe", str(w // 2), str(int(h * 0.85)), str(w // 2), str(int(h * 0.25)), "300")  # open the drawer
+        time.sleep(1.5)
+        icons = []
+        for page in range(8):
+            nodes = self.nodes()
+            icons = [n for n in nodes if (n["text"] or n["desc"]) == APP_LABEL]
+            if icons:
+                break
+            self.sh("input", "swipe", str(int(w * 0.85)), str(h // 2), str(int(w * 0.15)), str(h // 2), "250")  # next page
+            time.sleep(1.0)
+        if not icons:
+            raise RuntimeError(f"{self.device}: no '{APP_LABEL}' icon in the app drawer")
+        self.tap_node(icons[0])
+        time.sleep(2)
+        return len(icons)
+
+    def to_profile(self):
+        nav = self.find("Profile", exact=True, scroll=False)
+        if nav is None:
+            raise RuntimeError(f"{self.device}: no Profile tab in the main app")
+        self.tap_node(nav)
+        if self.find("Development tools", exact=True) is None:
+            raise RuntimeError(f"{self.device}: Profile has no Development tools")
+
+    def open_tool(self, label):
+        node = self.find(label, exact=True)
+        if node is None:
+            raise RuntimeError(f"{self.device}: Development tools has no '{label}'")
+        self.tap_node(node)
+        time.sleep(1.5)
+
+    def launch(self):
+        """Launcher icon -> main app -> Profile -> Development tools -> Transport Qualification."""
+        self.open_app()
+        self.to_profile()
+        self.open_tool("Transport Qualification")
+        if not self.wait("← Development tools", 20):
             raise RuntimeError(f"{self.device}: qualification screen did not appear")
 
     def shot(self, name):
@@ -262,10 +308,10 @@ def step_pairing(rig, s21, tab):
 def endurance(rig, host, client, label):
     bh, bc = host.count("endurance-host"), client.count("endurance-client")
     host.tap("Endurance host")
-    if not host.wait("Hosting. Start the client", 20):
+    if not host.wait("waiting for the other phone to connect", 20):
         return record(rig, host.device, label, False, reason="host not ready")
     client.tap("Endurance client")
-    progress = client.wait("Cycle 3:", 90)
+    progress = client.wait("connection 3 of 20", 90)
     client_row = client.wait_result("endurance-client", bc, 240)
     host_row = host.wait_result("endurance-host", bh, 120)  # the host ends 45 s after the client goes quiet
     # Workflow validation: both sides ran, reported progress and recorded a classified result. The transport
@@ -286,7 +332,7 @@ def step_endurance(rig, s21, tab):
 def step_cancel(rig, s21, tab):
     before = tab.count("endurance-host")
     tab.tap("Endurance host")
-    tab.wait("Hosting. Start the client", 20)
+    tab.wait("waiting for the other phone to connect", 20)
     tab.tap("Cancel test")
     row = tab.wait_result("endurance-host", before, 30)
     # Cleanup check: an immediately following host/client run still works (advertiser and server released).
@@ -297,7 +343,7 @@ def step_cancel(rig, s21, tab):
 def step_process_death(rig, s21, tab):
     before = tab.count("endurance-host")
     tab.tap("Endurance host")
-    tab.wait("Hosting. Start the client", 20)
+    tab.wait("waiting for the other phone to connect", 20)
     # Process death as Android does it: the app goes to the background and its process is reclaimed
     # (am kill only kills processes that are not in the foreground, like the low-memory killer).
     tab.sh("input", "keyevent", "KEYCODE_HOME")
@@ -312,7 +358,27 @@ def step_process_death(rig, s21, tab):
     return record(rig, TAB, "process death", ok and killed, processKilled=killed, bannerShown=shown, result=row and row["outcome"])
 
 
-def sleeping_sync(rig, opener, sleeper, label, restore_stay_on=None):
+def set_switch(ui, label, on):
+    """Sets the Compose switch that sits on the same row as [label]; returns its previous state."""
+    node = ui.find(label)
+    if node is None:
+        raise RuntimeError(f"{ui.device}: no switch '{label}'")
+    raw = ui.rig.adb(ui.device, "exec-out", "cat", "/sdcard/qual-ui.xml", timeout=30).decode(errors="replace")
+    for m in re.finditer(r'checkable="true" checked="(true|false)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', raw):
+        x, y = (int(m.group(2)) + int(m.group(4))) // 2, (int(m.group(3)) + int(m.group(5))) // 2
+        if abs(y - node["y"]) < 60 and x < node["x"]:
+            checked = m.group(1) == "true"
+            if checked != on:
+                ui.sh("input", "tap", str(x), str(y))
+                time.sleep(1)
+            return checked
+    raise RuntimeError(f"{ui.device}: switch for '{label}' not found")
+
+
+def sleeping_sync(rig, opener, sleeper, label, restore_stay_on=None, lan=False, button="Sync now",
+                  test="sleeping-peer-sync", timeout=90):
+    opener.top()
+    set_switch(opener, "Try home Wi-Fi first", lan)
     sleeper.top()
     if sleeper.find("Allow wake", exact=True):
         sleeper.tap("Allow wake")
@@ -330,27 +396,36 @@ def sleeping_sync(rig, opener, sleeper, label, restore_stay_on=None):
     sleeper.sh("am", "kill", PACKAGE)
     time.sleep(15)
     try:
-        before = opener.count("sleeping-peer-sync")
+        before = opener.count(test)
+        woken_before = sleeper.count("woken-sync")
         opener.top()
-        row = run_test(opener, "Sync now", "sleeping-peer-sync", 90, before)
+        row = run_test(opener, button, test, timeout, before)
     finally:
         if stay is not None:
             sleeper.sh("settings", "put", "global", "stay_on_while_plugged_in", stay)
             bt.reserve(f"| {bt.now()} | transport | {sleeper.device} | stay_on_while_plugged_in restored to {stay} | device setting restored |")
     sleeper.launch()
-    sessions = [t for t in sleeper.texts() if "result=" in t]
-    ok = bool(row and row["outcome"] == "PASS")
-    return record(rig, opener.device, label, ok, wakeAllowed=wake_on, result=row and row["detail"], sleeperSessions=sessions[-2:])
+    woken = [r for r in sleeper.results() if r.get("test") == "woken-sync"][woken_before:]
+    shown = sleeper.find("woken-sync") is not None
+    # Workflow: the opener recorded a classified result and the woken phone recorded its own rows.
+    workflow = bool(row and row["outcome"] in ("PASS", "FAIL") and woken and shown)
+    return record(rig, opener.device, label, workflow, wakeAllowed=wake_on, transportOutcome=row and row["outcome"],
+                  result=row and row["detail"], wokenRows=[{"outcome": r["outcome"], **{k: r["detail"].get(k) for k in
+                  ("exec", "transport", "saver", "minutesSinceWakeAllowed", "failure")}} for r in woken], wokenRowShown=shown)
 
 
 def step_sleeping(rig, s21, tab):
     a = sleeping_sync(rig, s21, tab, "sleeping-peer: Tab asleep")
     b = sleeping_sync(rig, tab, s21, "sleeping-peer: S21 asleep (owner Battery Saver)", restore_stay_on=True)
+    c = sleeping_sync(rig, tab, s21, "sleeping-peer LAN: S21 asleep (owner Battery Saver), home Wi-Fi first",
+                      restore_stay_on=True, lan=True)
+    d = sleeping_sync(rig, s21, tab, "sleeping-peer x5: Tab asleep", button="Sync 5 times",
+                      test="sleeping-peer-sync-x5", timeout=420)
     for ui in (s21, tab):
         ui.top()
         if ui.find("Stop allowing wake", exact=True):
             ui.tap("Stop allowing wake")
-    return a and b
+    return a and b and c and d
 
 
 def step_results(rig, s21, tab):
@@ -369,7 +444,7 @@ def step_results(rig, s21, tab):
     time.sleep(3)
     ui.shot("export-after-save")
     time.sleep(3)
-    name = ui.sh("sh", "-c", "'ls -t /sdcard/Download/ | grep pumping-qualification | head -1'").strip()
+    name = ui.sh("sh", "-c", "'ls -t /sdcard/Download/ | grep pumping-transport-results | head -1'").strip()
     exported = f"/sdcard/Download/{name}" if name else ""
     valid = leak = False
     detail = {"found": bool(exported)}
@@ -408,9 +483,97 @@ def step_themes(rig, s21, tab):
     return record(rig, ui.device, "themes", True, screenshots=shots, restoredNightMode=original)
 
 
-STEPS = {"startup": step_startup, "permissions": step_permissions, "reset": step_reset, "pairing": step_pairing,
+def launcher_entries(ui, package):
+    out = ui.sh("cmd", "package", "query-activities", "--brief", "--user", "0", "-a", "android.intent.action.MAIN",
+                "-c", "android.intent.category.LAUNCHER")
+    return sorted({l.strip() for l in out.splitlines() if l.strip().startswith(package + "/")})
+
+
+def step_identity(rig, s21, tab, expect_build=None):
+    """Name, single launcher entry, coexistence with Pumping Dev, build number on every owner-visible screen."""
+    ok = True
+    for ui in (s21, tab):
+        mine = launcher_entries(ui, PACKAGE)
+        dev = ui.sh("dumpsys", "package", DEV_PACKAGE)
+        dev_version = re.search(r"versionName=(\S+)", dev)
+        icons = ui.open_app()
+        main_ui = ui.find("Profile", exact=True, scroll=False) is not None
+        ui.to_profile()
+        tools = {label: ui.find(label, exact=True) is not None for label in TOOLS}
+        build_profile = ui.find(f"Transport build {expect_build}" if expect_build else "Transport build", scroll=True) is not None
+        ui.open_tool("Transport Qualification")
+        build_qual = ui.find(f"Transport build {expect_build}" if expect_build else "Transport build", scroll=False) is not None
+        # System app settings shows the same label (opened by test control; the app itself is not launched this way).
+        ui.sh("am", "start", "-a", "android.settings.APPLICATION_DETAILS_SETTINGS", "-d", f"package:{PACKAGE}")
+        time.sleep(2.5)
+        settings_label = ui.find(APP_LABEL, exact=True, scroll=False) is not None
+        ui.sh("input", "keyevent", "KEYCODE_BACK")
+        time.sleep(1)
+        good = (len(mine) == 1 and icons == 1 and main_ui and all(tools.values()) and build_profile and build_qual
+                and settings_label and dev_version is not None)
+        ok &= record(rig, ui.device, "identity", good, launcherEntries=len(mine), launcherActivity=mine,
+                     drawerIcons=icons, opensMainApp=main_ui, tools=tools, buildOnProfile=build_profile,
+                     buildOnQualification=build_qual, settingsLabel=settings_label,
+                     pumpingDevInstalled=dev_version.group(1) if dev_version else None)
+    return ok
+
+
+def step_navigation(rig, s21, tab):
+    """Every development tool opens from Profile -> Development tools and returns by its visible button and by Back."""
+    ok = True
+    for ui in (s21, tab):
+        ui.open_app()
+        ui.to_profile()
+        outcome = {}
+        for label, title in TOOLS.items():
+            for way in ("button", "back"):
+                ui.open_tool(label)
+                opened = ui.find(title, exact=True, scroll=False) is not None and ui.find("← Development tools", exact=True, scroll=False) is not None
+                if way == "button":
+                    ui.tap("← Development tools")
+                else:
+                    ui.sh("input", "keyevent", "KEYCODE_BACK")
+                    time.sleep(1.5)
+                back = ui.find("Development tools", exact=True) is not None
+                outcome[f"{label}/{way}"] = opened and back
+        ok &= record(rig, ui.device, "navigation", all(outcome.values()), tools=outcome)
+    return ok
+
+
+def step_endurance_both(rig, s21, tab):
+    """Automatic role reversal: one tap per phone runs both orientations."""
+    bf, bs = s21.count("endurance-both-first"), tab.count("endurance-both-second")
+    s21.top(); tab.top()
+    s21.tap("Both directions: start first")
+    if not s21.wait("waiting for the other phone to connect", 20):
+        return record(rig, S21, "endurance both directions", False, reason="first phone did not start hosting")
+    tab.tap("Both directions: start second")
+    swapped = s21.wait("Direction 2 of 2", 240)
+    first = s21.wait_result("endurance-both-first", bf, 420)
+    second = tab.wait_result("endurance-both-second", bs, 300)
+    workflow = bool(first and second and first["outcome"] in ("PASS", "FAIL") and second["outcome"] in ("PASS", "FAIL"))
+    return record(rig, S21, "endurance both directions", workflow and swapped, rolesSwapped=swapped,
+                  transportOutcome={"first": first and first["outcome"], "second": second and second["outcome"]},
+                  first=first and first["detail"], second=second and second["detail"])
+
+
+def step_battery(rig, s21, tab):
+    """The unattended battery sampler can be started and stopped from the UI (no unplugged run here)."""
+    ui = tab
+    b1, b2 = ui.count("battery-start"), ui.count("battery-stop")
+    ui.tap("Start battery sampler (hourly, 12 h)")
+    started = ui.wait_result("battery-start", b1, 20)
+    running = ui.find("Sampler: running") is not None
+    ui.tap("Stop battery sampler")
+    stopped = ui.wait_result("battery-stop", b2, 20)
+    idle = ui.find("Sampler: stopped") is not None
+    return record(rig, ui.device, "battery sampler", bool(started and stopped and running and idle), shownRunning=running, shownStopped=idle)
+
+
+STEPS = {"identity": step_identity, "navigation": step_navigation, "startup": step_startup, "permissions": step_permissions, "reset": step_reset, "pairing": step_pairing,
          "endurance": step_endurance, "cancel": step_cancel, "process-death": step_process_death,
-         "sleeping": step_sleeping, "results": step_results, "themes": step_themes}
+         "sleeping": step_sleeping, "endurance-both": step_endurance_both, "battery": step_battery,
+         "results": step_results, "themes": step_themes}
 
 
 def main():

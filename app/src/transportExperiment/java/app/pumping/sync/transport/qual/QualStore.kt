@@ -54,6 +54,24 @@ internal object QualStore {
         return running.optString("test")
     }
 
+    /**
+     * Result row written by the woken (sleeping) phone itself after a wake-triggered session: executor, route,
+     * power state at the time, and minutes since wake was allowed (the long-idle test). Metrics only.
+     */
+    @Synchronized fun recordWoken(context: Context, outcome: String, executor: String, transport: String, session: String,
+                                  durationMs: Long, armedWallMs: Long) {
+        val power = PowerStatus.snapshot(context)
+        val detail = JSONObject().put("exec", executor).put("transport", transport).put("durationMs", durationMs)
+            .put("saver", power.opt("batterySaver")).put("doze", power.opt("deviceIdle"))
+            .put("bucket", power.opt("standbyBucket")).put("plugged", power.opt("plugged"))
+            .put("minutesSinceWakeAllowed", if (armedWallMs > 0) (System.currentTimeMillis() - armedWallMs) / 60_000 else JSONObject.NULL)
+            .put("session", session.take(400))
+        if (outcome != "SUCCESS") detail.put("failure", outcome)
+        resultsFile(context).appendText(JSONObject().put("id", UUID.randomUUID().toString().take(8)).put("time", stamp())
+            .put("test", "woken-sync").put("outcome", if (outcome == "SUCCESS") "PASS" else "FAIL").put("detail", detail)
+            .toString() + "\n")
+    }
+
     fun results(context: Context): List<JSONObject> = resultsFile(context).takeIf { it.exists() }?.readLines()
         ?.mapNotNull { line -> runCatching { JSONObject(line) }.getOrNull() }.orEmpty()
 
@@ -61,6 +79,12 @@ internal object QualStore {
         resultsFile(context).delete()
         marker(context).delete()
     }
+
+    /** Transport build number, application version and exact source commit of the installed APK. */
+    fun build(context: Context): JSONObject = JSONObject()
+        .put("transportBuild", app.pumping.ui.DevBuildInfo.transportBuild(context) ?: JSONObject.NULL)
+        .put("versionName", app.pumping.BuildConfig.VERSION_NAME).put("versionCode", app.pumping.BuildConfig.VERSION_CODE)
+        .put("sourceCommit", app.pumping.ui.DevBuildInfo.transportCommit(context) ?: JSONObject.NULL)
 
     fun device(): JSONObject = JSONObject().put("manufacturer", Build.MANUFACTURER).put("model", Build.MODEL)
         .put("api", Build.VERSION.SDK_INT).put("release", Build.VERSION.RELEASE)
@@ -70,7 +94,8 @@ internal object QualStore {
         appendLine(header)
         results(context).takeLast(40).forEach { r ->
             val d = r.optJSONObject("detail") ?: JSONObject()
-            val keys = listOf("cycles", "successes", "completeMs", "medianConnectMs", "fdDelta", "reason", "failure", "saver")
+            val keys = listOf("cycles", "successes", "completeMs", "medianCompleteMs", "medianConnectMs", "fdDelta", "route", "transport",
+                "exec", "minutesSinceWakeAllowed", "reason", "failure", "saver")
                 .filter { d.has(it) }.joinToString(" ") { "$it=${d.opt(it)}" }
             appendLine("${r.optString("time")} ${r.optString("test")} ${r.optString("outcome")} $keys".trim())
         }
@@ -78,7 +103,7 @@ internal object QualStore {
 
     /** Full export bundle: device, capability and power snapshot, results, and the wake and battery logs. */
     fun export(context: Context, snapshot: JSONObject): String = JSONObject()
-        .put("format", "pumping-transport-qualification/1").put("exported", stamp()).put("device", device())
+        .put("format", "pumping-transport-qualification/1").put("exported", stamp()).put("build", build(context)).put("device", device())
         .put("snapshot", snapshot).put("results", JSONArray(results(context)))
         .put("wakeLog", JSONArray(logLines(File(context.noBackupFilesDir, "ble-wake.log"))))
         .put("batteryLog", JSONArray(logLines(File(context.noBackupFilesDir, "battery-run.log"))))

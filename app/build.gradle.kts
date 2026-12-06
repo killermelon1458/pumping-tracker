@@ -76,6 +76,14 @@ if (arqsRepository != null) {
 val transportExperiment = providers.gradleProperty("pumpingTransportExperiment").orNull?.also {
     require(it.matches(Regex("[a-z0-9]{1,16}"))) { "pumpingTransportExperiment must be 1-16 lowercase letters/digits." }
 }
+// Owner-facing sequential transport build number (Transport-001, ...) and its exact source commit, shown in the
+// app and exports. Independent of the official version code. Absent: an unnumbered engineering build.
+val transportBuild = providers.gradleProperty("pumpingTransportBuild").orNull?.also {
+    require(it.matches(Regex("[0-9]{3}"))) { "pumpingTransportBuild must be three digits, for example 001." }
+}
+val transportCommit = providers.gradleProperty("pumpingTransportCommit").orNull?.also {
+    require(it.matches(Regex("[0-9a-f]{7,40}"))) { "pumpingTransportCommit must be a git commit hash." }
+}
 
 // Experimental transport and Keystore integration use the frozen upstream V1 review checkpoint.
 val securePreviewRepo = providers.gradleProperty("pumpingSecurePreviewRepository").orNull
@@ -122,6 +130,8 @@ android {
         getByName("debug") {
             applicationIdSuffix = if (transportExperiment == null) ".debug" else ".debug.xport"
             versionNameSuffix = if (transportExperiment == null) "-dev" else "-dev+xport.$transportExperiment"
+            manifestPlaceholders["transportBuild"] = transportBuild?.let { "Transport-$it" } ?: "Transport-unnumbered"
+            manifestPlaceholders["transportCommit"] = transportCommit ?: "unknown"
             buildConfigField("boolean", "CONNECTION_ANALYTICS", "true")
             isDebuggable = true
             signingConfig = signingConfigs.getByName("debug")

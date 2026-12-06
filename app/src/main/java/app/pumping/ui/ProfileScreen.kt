@@ -33,20 +33,31 @@ fun ProfileScreen(
         item { ObservabilityControls(vm) }
         if (BuildConfig.DEBUG) {
             item {
+                // Development tools are internal activities reached only from here (no extra launcher entries).
+                // Each entry appears only when this build contains it.
                 val launchers = remember(context) {
                     listOf(
-                        "Pumping Synthetic Sync" to "app.pumping.sync.preview.SecurePreviewActivity",
-                        "Pumping Transport Lab" to "app.pumping.sync.transport.TransportLabActivity",
-                    ).mapNotNull { (label, className) ->
+                        Triple("Transport Qualification", "app.pumping.sync.transport.qual.QualificationActivity",
+                            "Start here. Guided tests between two phones: pairing, Bluetooth endurance, sleeping-phone sync, " +
+                                "Battery Saver and background wake-up, battery runs, results export."),
+                        Triple("Bluetooth Lab", "app.pumping.sync.transport.bt.BluetoothLabActivity",
+                            "Low-level single Bluetooth connection probes for engineering diagnosis."),
+                        Triple("Transport Lab", "app.pumping.sync.transport.TransportLabActivity",
+                            "Low-level Wi-Fi and local-network connection probes."),
+                        Triple("Synthetic Sync", "app.pumping.sync.preview.SecurePreviewActivity",
+                            "Synthetic encrypted pairing and sync preview (QR pairing)."),
+                    ).mapNotNull { (label, className, about) ->
                         val component = ComponentName(context, className)
                         val intent = Intent().setComponent(component)
-                        if (intent.resolveActivity(context.packageManager) != null) label to intent else null
+                        if (intent.resolveActivity(context.packageManager) != null) Triple(label, intent, about) else null
                     }
                 }
-                if (launchers.isNotEmpty()) CardBlock {
+                if (launchers.isNotEmpty()) CardBlock(Modifier.testTag("development-tools")) {
                     Text("Development tools", style = MaterialTheme.typography.titleLarge)
-                    launchers.forEach { (label, intent) ->
+                    Text(DevBuildInfo.label(context), style = MaterialTheme.typography.bodySmall)
+                    launchers.forEach { (label, intent, about) ->
                         TextButton(onClick = { context.startActivity(intent) }) { Text(label) }
+                        Text(about, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -138,7 +149,8 @@ fun ProfileScreen(
         }
         item {
             Text(
-                "Pumping ${BuildConfig.VERSION_NAME} · Offline, with no account or subscription",
+                (DevBuildInfo.transportBuild(context)?.let { "${DevBuildInfo.label(context)}\n" } ?: "") +
+                    "Pumping ${BuildConfig.VERSION_NAME} · Offline, with no account or subscription",
                 style = MaterialTheme.typography.bodySmall,
             )
         }
