@@ -226,7 +226,7 @@ All rows below: S21 asleep (process dead, screen off), **owner's Battery Saver o
 - **Lab-only affordance:** a private marker file (created through `run-as` only) lets the screen show over a secure keyguard, so the tablet could be driven. It was removed after validation.
 - **Not validated by automation:** the Android 8–9 "unsupported" path (no device) and a genuinely first-time permission dialog.
 
-## 8. Pumping Transport (Transport-001 candidate) owner-workflow validation (2026-12-06)
+## 8. Pumping Transport (Transport-001) owner-workflow validation (2026-12-06)
 **Candidate:** `faa8574`, `dev-builds/transport-work/candidates/T001-candidate-faa857437adb.apk`
 (SHA-256 `9cc692e253c62a310c71156f436666548f352aeecc465c40d62b2f3901389aeb`). Installed in place on both lab phones.
 
@@ -241,7 +241,7 @@ All rows below: S21 asleep (process dead, screen off), **owner's Battery Saver o
 | Step | Result | Notes |
 |---|---|---|
 | identity, S21 | PASS | 1 launcher entry (MainActivity). 1 drawer icon labelled Pumping Transport. A fresh launch opens the main app. All four tools are listed. "Transport build 001" shows on Profile and the qualification screen. System settings shows "Pumping Transport". Pumping Dev 1.6.11-dev is installed alongside. |
-| identity, Tab | not passed (driver) | The tools list was present (screenshot verified), but the driver's search scrolled asymmetrically and lost the item on the tall screen. Driver fixed; re-run pending. |
+| identity, Tab | not passed (driver) | The tools list was present (screenshot verified), but the driver's search scrolled asymmetrically and lost the item on the tall screen. Driver fixed; re-run in `0f958241` below. |
 | navigation, both | PASS | Every tool opens from Development tools and returns by "← Development tools" and by Back. |
 | startup, permissions, reset, pairing (TOFU), cancel, process death | PASS | Unchanged behaviour, now reached through in-app navigation. |
 | endurance, S21 hosts | workflow PASS | Transport FAIL: 18/20 (tablet dialling). Both sides recorded matching counts. |
@@ -257,3 +257,14 @@ All rows below: S21 asleep (process dead, screen off), **owner's Battery Saver o
 
 **Open transport observation:** endurance now shows 18–19/20 in both directions in some runs. Earlier runs had
 S21→tablet at 20/20. It needs investigation (no new transports). The interface classifies these runs correctly.
+
+**Run `0f958241` (2026-12-06 17:14, after primary's handoff; same installed APK, verified by on-device SHA-256):**
+
+| Step | Result | Notes |
+|---|---|---|
+| identity, S21 | PASS | As in `1fd1cd3c`; opened by the launcher icon. |
+| identity, Tab | PASS except the Settings label | 1 launcher entry, 1 drawer icon, fresh launch opens MainActivity, all four tools listed (driver fix confirmed), build number on Profile and Qualification, Pumping Dev 1.6.11-dev alongside. Android's app-info page opens *behind* the PIN keyguard (focused window `NotificationShade`, `isKeyguardShowing=true`), so the label there cannot be read by automation. The S21 shows "Pumping Transport" there with the identical APK, and `stage_transport.py` checks the label in the APK. |
+| navigation, both | PASS | Repeated as a regression check. |
+
+**Staged:** this APK is `dev-builds/Transport-001.apk` and `dev-builds/Transport-Latest.apk` (identical SHA-256
+`9cc692e2…`), source commit `faa857437adb`. See `docs/sync/TRANSPORT_BUILD_HISTORY.md`.

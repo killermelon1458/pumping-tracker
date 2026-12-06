@@ -41,17 +41,14 @@ Status:
   keyguard provider. UI run `1fd1cd3c` passed every step except the tablet identity step, where the failure was in
   the driver's scrolling (fixed in `9347f2d`) and the app showed the tools list correctly. Results are in
   BLE_ASSISTED_SYNC_QUALIFICATION §8.
-- **Next (hardware, after primary's 1.6.11-dev qualification):** re-run `qual_ui.py identity --build 001` on both
-  phones with the same installed `faa8574` APK. If it passes, stage that same file with `stage_transport.py --build 001
-  --commit faa8574`. Do not change app code before staging: any app change needs a new full validation run.
-- Hardware was handed back to primary on 2026-12-06 at about 14:45
-  (`coordination/TRANSPORT_HARDWARE_HANDBACK.md`). Do not take the lock until primary posts that it is finished.
+- **Transport-001 staged (2026-12-06 17:20):** identity re-run `0f958241` passed (tablet: all but the Settings label,
+  which opens behind its PIN keyguard). `dev-builds/Transport-001.apk` = `Transport-Latest.apk` = the `faa8574`
+  candidate (SHA-256 9cc692e2…). Owner instructions: coordination `OWNER_TESTING_PLAN.transport.md` §2–3.
 - Transport-002 work (after `faa8574`; does not affect the pinned Transport-001 APK): `e4f7ecc` keeps each failed
   endurance connection's exception class, connect time and link-release outcome in the result and export. In run
   `1fd1cd3c` every failure was a client connect that never reached the host (host: 0 failed sessions), 18–19/20 in
   both directions. The cycle-3 `trials.jsonl` has no failures from real (non-wrong-PSM) runs to compare against.
-- Primary was still qualifying at 16:03 (released between sub-batches and re-acquired for relay/hotspot). Transport
-  waits for a primary completion note, or for the lock to stay free for 20 minutes after a primary release.
+- Primary posted qualification complete at 17:11; transport used the lock 17:12–17:20 and released it.
 - Shared files touched (minimal, mirroring primary's own launcher correction on `main`): the debug and securePreview
   manifests (launcher filters removed), `ProfileScreen` (tool list), and one `DevToolBar` line each in
   `SecurePreviewActivity` and `TransportLabActivity`.
