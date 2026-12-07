@@ -1,6 +1,6 @@
 # Stage B implementation contract — approved owner refinements
 
-The later [Revision 2 consumer contract](STAGE_C_E2EE_INTEGRATION.md) governs library ownership, the security profile, pairing, carrier mapping and security-state integration. The Stage B logical data engine remains independent of that library.
+The current [Stage C consumer contract](STAGE_C_E2EE_INTEGRATION.md) governs library ownership, the security profile, pairing, carrier mapping and security-state integration. The Stage B logical data engine remains independent of that library.
 
 Status: implementation authorized. This contract refines the authoritative [plan](../SYNCHRONIZATION_PLAN.md), superseding historical Stage A alternatives. Production security is not authorized by a logical JSON schema.
 
@@ -14,7 +14,7 @@ Correlated row groups stay atomic. Concurrent divergent same-record writes (incl
 
 ## Unified conflict system
 
-Structural conflicts and semantic candidates share one central review model and compact count banner. Keep Both, merge, selected intention and manual correction are explicit journaled decisions. Fingerprints use sorted typed IDs plus semantic content (excluding created/updated/scalar revision bookkeeping). An unchanged pair with a shared Keep Both decision does not reappear. Altered relevant content can create a new candidate. Never compare Pump with Feeding solely because their timestamps coincide.
+Structural conflicts and semantic candidates share one central review model and an accessible unresolved count. The [Production V1 plan](PRODUCTION_SYNC_V1.md) governs the warning placement and entry points. Keep Both, merge, selected intention and manual correction are explicit journaled decisions. Fingerprints use sorted typed IDs plus semantic content (excluding created/updated/scalar revision bookkeeping). An unchanged pair with a shared Keep Both decision does not reappear. Altered relevant content can create a new candidate. Never compare Pump with Feeding solely because their timestamps coincide.
 
 Initial heuristic thresholds (version1; configurable in code only, tested at exact boundaries):
 

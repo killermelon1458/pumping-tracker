@@ -280,4 +280,4 @@ Published 1.5.5/code24 remains immutable. The next private milestone is **1.5.6-
 
 The Stage B integration checkpoint uses **1.5.7-dev/code26** with Room 9 and native backup v7. Published 1.5.5 and prior development artifacts retain their existing identities and bytes. See [Stage B verification](sync/STAGE_B_VERIFICATION.md).
 
-Synchronization development advances into the 1.6 series. Preserve the 1.5.7-dev artifact and report. Stage the next version only for a completed, verified milestone.
+Synchronization development and its eventual stable release stay in the 1.6 series. The next production-interface milestone targets 1.6.13-dev after implementation authorization. Confirm the next available version code before building. Reserve 1.7.x for a subsequent substantial milestone, potentially including Bluetooth. Preserve the 1.5.7-dev artifact and all completed checkpoints. Stage the next version only for a completed, verified milestone.

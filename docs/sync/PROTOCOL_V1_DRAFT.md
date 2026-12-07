@@ -1,13 +1,13 @@
 # Pumping Sync v1 — Stage A logical protocol proposal
 
-The later [Revision 2 consumer contract](STAGE_C_E2EE_INTEGRATION.md) governs library ownership, the security profile, pairing, carrier mapping and security-state integration. The Stage B logical data engine remains independent of that library.
+The current [Stage C consumer contract](STAGE_C_E2EE_INTEGRATION.md) governs library ownership, the security profile, pairing, carrier mapping and security-state integration. The Stage B logical data engine remains independent of that library.
 
 **DRAFT / NOT IMPLEMENTED / NOT A FROZEN SECURITY PROFILE.** Governed by [the authoritative plan](../SYNCHRONIZATION_PLAN.md) and [Stage A decisions](STAGE_A_AUDIT.md). No peer may advertise production compatibility merely by implementing these illustrative JSON structures. The security suite, exact canonical serializer, binding/rotation handshake and crypto known-answer vectors still require review.
 
 ## Namespaces and representation
 
 - Application protocol: `pumping-sync`, proposed major version1. Negotiate supported versions and capabilities after authentication; pin the agreed result to the session/envelopes. Required unknown capability → explicit incompatibility, never silent field removal. Room9 (proposed), native backup7 (likely) and ARQS packet version1 are independent of Sync v1.
-- Dataset is one shared tracking history, distinct from installation identity. Two populated installations choose/confirm one dataset through bootstrap preview, without replacing either history.
+- Dataset is one shared tracking history, distinct from installation identity. Two populated installations choose/confirm one dataset through bootstrap preview, without replacing either history during Merge. The approved separate Replace workflow is an authorized one-way adoption or rejoin with recovery backup protection. See [Production V1](PRODUCTION_SYNC_V1.md).
 - Replica ID is random and key-bound; writer epoch is random and never reused after counter/key loss. Entity ID remains an opaque existing string, scoped by dataset and entity type; do not insist on UUID syntax for imported records. New native records and operation/message IDs use UUIDs.
 - Group identity: globally unique UUID plus unique `(originReplica, writerEpoch, sequence)` dot. One committed group can have multiple members. An entity revision references group ID and typed member key; `base` contains all heads observed by the edit. Same ID/dot with changed content is a hard integrity error.
 - Proposed logical encoding is UTF-8 JSON with an approved [RFC8785 JCS](https://www.rfc-editor.org/rfc/rfc8785.html) implementation for canonical hashes/signatures. Exact integers such as microliters, milliseconds, seconds, counters and indices are decimal **strings**, not IEEE754 numbers. Version/schema integers are bounded small numbers. Null is distinct from absent, empty and zero; no NaN/Infinity, duplicate keys, invalid Unicode or implicit Unicode normalization. Record notes remain exact strings. Do not use `JSONObject.toString()` as a cryptographic canonical serializer.

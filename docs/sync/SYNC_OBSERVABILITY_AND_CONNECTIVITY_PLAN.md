@@ -4,6 +4,8 @@
 **Date:** 2026-11-30
 **Suggested repository location:** `docs/sync/SYNC_OBSERVABILITY_AND_CONNECTIVITY_PLAN.md`
 
+The [Production V1 plan](PRODUCTION_SYNC_V1.md) defers Google Nearby from V1. This addendum remains authoritative for diagnostics, engineering analytics and the consent and privacy gates when Google Nearby is later included.
+
 This addendum extends `docs/SYNCHRONIZATION_PLAN.md` and the subsequent approved owner decisions and E2EE integration contract. It does not reopen accepted Stage B, alter the independent E2EE protocol, or authorize publication. Reconcile it against the latest local authoritative documents before implementation; the available historical plan is not necessarily the latest repository revision.
 
 ## 1. Objectives and boundaries
@@ -82,7 +84,7 @@ Acceptance: actual coordinator/transport instrumentation (not artificial UI coun
 
 ### 4.1 Product decision and consent
 
-Plan and implement Google Nearby reasonably soon within the initial synchronization development cycle, conditional on the privacy gate below. It is an additional transport, not a replacement for Wi-Fi Direct, IP networking (LAN/Tailscale) or ARQS. Native local/offline synchronization must work without Google Play Services, an internet connection or maintainer infrastructure. The owner provisionally approves testing Google's SDK on their own devices and understands its documented telemetry.
+Plan Google Nearby as a post-V1 option, conditional on the privacy gate below. It is an additional transport, not a replacement for Wi-Fi Direct, IP networking (LAN/Tailscale) or ARQS. Native local/offline synchronization must work without Google Play Services, an internet connection or maintainer infrastructure. The owner provisionally approves testing Google's SDK on their own devices and understands its documented telemetry.
 
 Use one normal APK per version for the initial GitHub engineering/beta phase. Do not create a separate normal Google-free APK now solely for this feature. Isolate the adapter and its dependencies sufficiently that an SDK-free distribution configuration can be built later without a fork or duplicate business logic. Keep the existing complete Pumping Dev app and separate debug-only Transport Lab launcher. A Lab test uses the real reusable adapter and synthetic probes only.
 
@@ -130,7 +132,7 @@ Measure how fast a newly opened app receives pending changes, time to durable re
 | Connection analytics | Instrument actual transport/coordinator and secure sync outcomes as those exist; useful exports and signed-beta behavior before sustained household trial. |
 | Native transport qualification | Retest current Lab and qualify cross-device LAN, router-free Wi-Fi Direct, IPv6/VPN and recovery; synthetic tests do not constitute secure synchronization acceptance. |
 | E2EE integration | Independent pinned library and Android adapter; no replacement implementation; actual encrypted tracking tests only after required security gates. |
-| Google Nearby | Independent adapter experimentation can overlap other work; consent from first inclusion; disabled-state privacy evidence before qualified normal release. Aim for first synchronization beta cycle, do not block native secure integration on it. |
+| Google Nearby | Independent adapter experimentation can overlap other work; consent from first inclusion; disabled-state privacy evidence before qualified normal release. Deferred from V1. |
 | Background behavior | Integrate supported baseline triggers as secure synchronization becomes usable; advanced wake-up investigation may follow. |
 | Signed household beta | Secure synchronization across intended supported transports; truthful status, local diagnostics and analytics; no silent data loss or consent bypass. |
 | Broad public distribution | Separate owner approval, production security/physical verification, remove or disable engineering analytics, privacy disclosure and distribution-specific dependency review. |

@@ -1,5 +1,7 @@
 # Primary synchronization integration reconciliation
 
+This report preserves the synthetic integration audit and shared adapter contract. [Production V1](PRODUCTION_SYNC_V1.md) governs the current product and implementation milestone.
+
 ## Baseline and ownership
 
 1.6.9-dev at `d38c6d3` combines LAN and authorized HTTPS relay in the synthetic preview. Its exact previously tested APK was staged on resumption. 1.6.8-dev remains the first physical ARQS-only checkpoint (`db75d62`). See the 1.6.9 build report for separate real-device path, timing and interruption evidence.
