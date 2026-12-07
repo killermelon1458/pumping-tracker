@@ -349,6 +349,6 @@ class BluetoothTransportFixtureTest {
         app.pumping.sync.transport.qual.EnduranceSuite.client(context, arg("bt-cycles", "10").toInt(),
             gapMs = arg("bt-gap-ms", "1500").toLong(), holdMs = arg("bt-hold-ms", "200").toLong(),
             fail = arg("bt-fail", "false") == "true", failPsm = arg("bt-fail-psm", "253").toInt(),
-            release = arg("bt-release", "none") == "gatt") { emit("BT_ENDURE", it) }
+            release = arg("bt-release", "none") == "gatt", recover = arg("bt-recover", "false") == "true") { emit("BT_ENDURE", it) }
     }
 }

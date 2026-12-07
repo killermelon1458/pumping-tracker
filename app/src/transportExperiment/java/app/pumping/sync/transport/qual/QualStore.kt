@@ -95,7 +95,7 @@ internal object QualStore {
         results(context).takeLast(40).forEach { r ->
             val d = r.optJSONObject("detail") ?: JSONObject()
             val keys = listOf("cycles", "successes", "completeMs", "medianCompleteMs", "medianConnectMs", "fdDelta", "route", "transport",
-                "exec", "minutesSinceWakeAllowed", "reason", "failure", "saver")
+                "completed", "exec", "minutesSinceWakeAllowed", "reason", "note", "failure", "saver")
                 .filter { d.has(it) }.joinToString(" ") { "$it=${d.opt(it)}" }
             appendLine("${r.optString("time")} ${r.optString("test")} ${r.optString("outcome")} $keys".trim())
         }

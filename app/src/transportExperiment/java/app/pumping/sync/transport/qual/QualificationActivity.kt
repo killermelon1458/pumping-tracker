@@ -157,25 +157,39 @@ internal object EnduranceRuns {
         }
     }
 
+    /**
+     * Two figures: first-try connections (raw LE connection reliability; `successes`, comparable with
+     * Transport-001) and cycles completed with at most one retry after a fresh scan (what a sync session
+     * sees, since the sync path also retries once on a fresh advertisement). PASS needs every cycle completed;
+     * retried connections are reported in `note` and `failures`, never hidden.
+     */
     suspend fun client(context: Context, scanMs: Long, label: String = "Connecting"): Pair<String, JSONObject> {
-        val connects = mutableListOf<Long>(); var fdStart = -1; var fdEnd = -1
-        val failures = org.json.JSONArray() // per failed connection: cycle, exception class, connect ms, release outcome
+        val connects = mutableListOf<Long>(); var fdStart = -1; var fdEnd = -1; var completed = 0
+        val failures = org.json.JSONArray() // per failed first attempt: cycle, exception, timing, rescan and retry
         QualRunner.progress = "$label: looking for the hosting phone…"
-        val ok = EnduranceSuite.client(context, CYCLES, release = true, scanMs = scanMs) { e ->
+        val ok = EnduranceSuite.client(context, CYCLES, release = true, scanMs = scanMs, recover = true) { e ->
             val cycle = e.optInt("cycle")
             if (cycle == 1) fdStart = e.optInt("fds") // after one-time thread and binder setup
             if (cycle > 0 && e.has("connectMs")) {
                 fdEnd = e.optInt("fds")
+                if (e.optBoolean("completed")) completed++
                 if (e.optString("result") == "SUCCESS") connects += e.optLong("connectMs")
-                else failures.put(JSONObject().put("cycle", cycle).put("error", e.optString("result"))
-                    .put("connectMs", e.optLong("connectMs")).put("release", e.optString("release")))
-                QualRunner.progress = "$label: connection $cycle of $CYCLES ${e.optString("result")} (${e.optLong("connectMs")} ms)"
+                else failures.put(JSONObject().apply {
+                    put("cycle", cycle); put("error", e.optString("result")); put("connectMs", e.optLong("connectMs"))
+                    for (k in listOf("sinceLastMs", "previousRelease", "release", "adapterOn", "rescanFound", "rescanMs",
+                        "sameAddress", "samePsm", "retry", "retryConnectMs")) if (e.has(k)) put(k, e.opt(k))
+                })
+                val retried = if (e.has("retry")) ", retry ${e.optString("retry")}" else ""
+                QualRunner.progress = "$label: connection $cycle of $CYCLES ${e.optString("result")} (${e.optLong("connectMs")} ms$retried)"
             }
         }
-        return (if (ok == CYCLES) "PASS" else "FAIL") to JSONObject().put("role", "client").put("cycles", CYCLES).put("successes", ok)
+        val detail = JSONObject().put("role", "client").put("cycles", CYCLES).put("successes", ok).put("completed", completed)
             .put("medianConnectMs", connects.sorted().getOrNull(connects.size / 2) ?: JSONObject.NULL)
             .put("fdDelta", if (fdStart >= 0 && fdEnd >= 0) fdEnd - fdStart else JSONObject.NULL)
-            .also { if (ok < CYCLES) it.put("reason", "${CYCLES - ok} of $CYCLES connections failed").put("failures", failures) }
+        if (failures.length() > 0) detail.put("failures", failures)
+            .put("note", "${CYCLES - ok} of $CYCLES first connection attempts failed; ${completed - ok} recovered with one retry")
+        return if (completed == CYCLES) "PASS" to detail
+            else "FAIL" to detail.put("reason", "${CYCLES - completed} of $CYCLES connections failed even after one retry")
     }
 
     /**
@@ -192,6 +206,9 @@ internal object EnduranceRuns {
         val pass = phase1.first == "PASS" && phase2.first == "PASS"
         val detail = JSONObject().put("direction1", phase1.second.put("outcome", phase1.first))
             .put("direction2", phase2.second.put("outcome", phase2.first))
+        listOfNotNull(phase1.second.optString("note").takeIf { it.isNotEmpty() }?.let { "1: $it" },
+            phase2.second.optString("note").takeIf { it.isNotEmpty() }?.let { "2: $it" }).takeIf { it.isNotEmpty() }
+            ?.let { detail.put("note", it.joinToString("; ")) }
         if (!pass) detail.put("reason", listOfNotNull(phase1.second.optString("reason").takeIf { it.isNotEmpty() }?.let { "1: $it" },
             phase2.second.optString("reason").takeIf { it.isNotEmpty() }?.let { "2: $it" }).joinToString("; "))
         return (if (pass) "PASS" else "FAIL") to detail
@@ -359,9 +376,11 @@ private fun Qualification(activity: ComponentActivity) {
                     "2. Phone B, within 2 minutes: tap \"Both directions: start second\".\n" +
                     "3. A hosts while B connects 20 times; then they swap roles by themselves and A connects 20 times. " +
                     "Keep both screens on and this screen open.\n" +
-                    "4. Done when both phones show a result. PASS = 20 of 20 connections each way. FAIL says how many failed; " +
-                    "a FAIL is a real result worth reporting, not something to retry away.\n" +
-                    "One direction only: \"Host\" on one phone, then \"Connect\" on the other (about 2 minutes).")
+                    "4. Done when both phones show a result. If a connection fails, the connecting phone looks for the host " +
+                    "again and retries that connection once, as a real sync would. PASS = all 20 connections completed each way; " +
+                    "the result still says how many first attempts failed. FAIL = some failed even after the retry. " +
+                    "Either is a real result worth reporting, not something to repeat until it passes.\n" +
+                    "One direction only: \"Endurance host\" on one phone, then \"Endurance client\" on the other (about 2 minutes).")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button({ if (!unsupported("endurance-both-first")) QualRunner.start(context, "endurance-both-first",
                         JSONObject().put("cycles", EnduranceRuns.CYCLES)) { EnduranceRuns.both(context, first = true) } },

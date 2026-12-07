@@ -19,6 +19,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import kotlin.coroutines.coroutineContext
 
@@ -104,27 +105,64 @@ internal object EnduranceSuite {
      * [cycles] sequential connect / 64-byte echo / hold / close cycles against the endurance host found by
      * scanning. [fail] dials a PSM nobody listens on instead. [release] applies LeLinkRelease after each cycle.
      * Stops after three consecutive unexpected failures so a degraded stack is not stressed further.
-     * Returns the number of successful cycles.
+     *
+     * After a failed connection the client rescans briefly (at most [rescanMs]) and reports whether the host was
+     * still advertising, at the same address and PSM (booleans only; addresses are never recorded). This tests
+     * the hypothesis that the host's resolvable private address rotated mid-run (AOSP re-enables a connectable
+     * set with its old address after each connection, but rotation disables it briefly and assigns a new one),
+     * which would strand a client that keeps dialling the address from its first scan. With [recover], the failed
+     * cycle is retried once, after [gapMs], with the fresh scan result, as the sync path does (it always dials
+     * an address from a fresh advertisement); later cycles use the fresh result too. One retry per cycle at most.
+     * Returns the number of cycles whose first attempt succeeded; recovered cycles are reported in events.
      */
     suspend fun client(
         context: Context, cycles: Int, gapMs: Long = 1_500, holdMs: Long = 200, fail: Boolean = false,
-        failPsm: Int = 253, release: Boolean = false, scanMs: Long = 20_000, emit: (JSONObject) -> Unit,
+        failPsm: Int = 253, release: Boolean = false, scanMs: Long = 20_000, recover: Boolean = false,
+        rescanMs: Long = 4_000, emit: (JSONObject) -> Unit,
     ): Int {
         val started = SystemClock.elapsedRealtime()
-        val hint = withTimeout(scanMs) { LabPurpose.scan(context, LabPurpose.ENDURANCE).first() }
+        var hint = withTimeout(scanMs) { LabPurpose.scan(context, LabPurpose.ENDURANCE).first() }
+        val token = hint.token.copyOf()
         emit(event("client", 0, "START", 0, JSONObject().put("fail", fail).put("discoveryMs", SystemClock.elapsedRealtime() - started)
             .put("rssi", hint.rssi)))
-        val psm = if (fail) failPsm else hint.psm
         var consecutive = 0
         var successes = 0
+        var previousRelease = "-"
+        var lastClosedAt = 0L
         for (cycle in 1..cycles) {
             coroutineContext.ensureActive()
-            val outcome = cycle(context, hint.device, psm, holdMs)
+            val sinceLastMs = if (lastClosedAt > 0) SystemClock.elapsedRealtime() - lastClosedAt else -1
+            val outcome = cycle(context, hint.device, if (fail) failPsm else hint.psm, holdMs)
+            lastClosedAt = SystemClock.elapsedRealtime()
             val releaseOutcome = if (release) LeLinkRelease.release(context, hint.device) else "-"
-            emit(event("client", cycle, outcome.first, outcome.second, JSONObject().put("connectMs", outcome.third)
-                .put("release", releaseOutcome)))
+            val extra = JSONObject().put("connectMs", outcome.third).put("release", releaseOutcome)
+                .put("previousRelease", previousRelease).put("sinceLastMs", sinceLastMs)
+                .put("adapterOn", runCatching { BluetoothStream.adapter(context).isEnabled }.getOrDefault(false))
+            previousRelease = releaseOutcome
+            var completed = outcome.first == "SUCCESS"
+            if (!completed && !fail) {
+                val rescanStart = SystemClock.elapsedRealtime()
+                val fresh = withTimeoutOrNull(rescanMs) {
+                    LabPurpose.scan(context, LabPurpose.ENDURANCE).first { it.token.contentEquals(token) }
+                }
+                extra.put("rescanFound", fresh != null).put("rescanMs", SystemClock.elapsedRealtime() - rescanStart)
+                if (fresh != null) {
+                    extra.put("sameAddress", fresh.device.address == hint.device.address).put("samePsm", fresh.psm == hint.psm)
+                    hint = fresh
+                }
+                if (recover && fresh != null) {
+                    delay(gapMs)
+                    val retry = cycle(context, hint.device, hint.psm, holdMs)
+                    lastClosedAt = SystemClock.elapsedRealtime()
+                    val retryRelease = if (release) LeLinkRelease.release(context, hint.device) else "-"
+                    previousRelease = retryRelease
+                    extra.put("retry", retry.first).put("retryConnectMs", retry.third).put("retryRelease", retryRelease)
+                    completed = retry.first == "SUCCESS"
+                }
+            }
+            emit(event("client", cycle, outcome.first, outcome.second, extra.put("completed", completed)))
             if (outcome.first == "SUCCESS") successes++
-            consecutive = if (outcome.first == "SUCCESS" || fail) 0 else consecutive + 1
+            consecutive = if (completed || fail) 0 else consecutive + 1
             if (consecutive >= 3) { emit(event("client", cycle, "STOPPED_3_CONSECUTIVE", 0)); break }
             delay(gapMs)
         }
