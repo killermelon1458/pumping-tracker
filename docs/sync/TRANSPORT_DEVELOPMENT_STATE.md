@@ -91,7 +91,21 @@ Host-only progress (hardware held by Codex from 22:33):
 - Candidate T002: `dev-builds/transport-work/candidates/T002-candidate-7c256a1405cc.apk` (SHA-256 8b393654…),
   with its test APK `T002-androidTest-7c256a1405cc.apk`. Not yet installed or validated.
 
-Hardware plan (after Codex's handoff; lock held per experiment; settings restored and logged):
+Hardware results (Codex handed off at 22:57; details in BLE_ASSISTED_SYNC_QUALIFICATION §9):
+- Endurance: 157/160 first try and 160/160 with one retry. Failures were fast and the address was unchanged, so
+  address rotation is ruled out. The S21 stack log shows 0x3E/0x22 link-layer reasons.
+- Secure open on the S21: cold `AndroidE2ee.load` takes 5.4 s of CPU (Tink, debuggable, not AOT-compiled) and
+  0.15 s warm. The reconcile hypothesis is withdrawn.
+- Lifecycle: tablet 25/25 and S21 26/27 (one missed wake). Bluetooth off/on dropped the scan on API 32, fixed in
+  `5049e7a` (hourly maintenance job and on app open).
+- **Transport-002 staged** (`6ff8a6d`). Candidate `5049e7a`, SHA-256 ddd24cfc…, owner-workflow run `e6669779` all
+  steps PASS except the tablet's Settings label (PIN keyguard, as in Transport-001). `Transport-001.apk` unchanged.
+- Running at 00:36: natural long idle, the S21 woken after 120 and 240 min (`longidle-s21-t002.log`). The probe
+  yields if primary requests hardware.
+- Transport-variant lint fails on existing `AndroidWifiAware.kt:87` (MissingPermission). It predates this cycle.
+  The default variant is the lint gate.
+
+Hardware plan (as executed):
 1. Install the T002 candidate and test APK on both phones (xport only).
 2. Endurance: `bt_endurance.py run --variant tabhost-eof-release --variant s21host-eof-release --cycles 20
    --recover` (x2). Look for failure cycle positions, sameAddress and connectMs (timeout ~10 s vs fast refusal).
