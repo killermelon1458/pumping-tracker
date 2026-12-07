@@ -22,7 +22,8 @@ import us.voidpoint.arqs.e2ee.android.TransactionRunner
 /**
  * Research only (cycle 3, workstream 3): times each step of SecurePreview.open on an existing slot,
  * replicating its sequence with the same library calls (SecurePreview itself is not modified). Read-only
- * apart from what open itself does (Room open, PRAGMAs, idempotent CREATE IF NOT EXISTS). It does not
+ * apart from what open itself does (Room open, PRAGMAs, idempotent CREATE IF NOT EXISTS, re-adopting the slot's
+ * own linked dataset, which reconciles). It does not
  * initialize identities: an absent identity is reported, not created. Wall and thread-CPU milliseconds per step.
  */
 internal object OpenProfiler {
@@ -66,6 +67,20 @@ internal object OpenProfiler {
                 AndroidE2ee.load(store, protector, CONFIG, clock)
                 mark("e2eeLoad")
             } else steps.append(" identity=ABSENT")
+            // SecurePreview.open ends with adoptDataset, which runs a full SyncEngine.reconcile. Time it twice in
+            // this process: the first run includes cold (unoptimized debug) code, the second shows the data-
+            // proportional part. Only the slot's own current dataset is adopted: the same idempotent step open runs.
+            val repository = app.pumping.data.Repository(room)
+            mark("repository")
+            val local = kotlinx.coroutines.runBlocking { repository.sync.localState() }
+            if (local.linked) {
+                kotlinx.coroutines.runBlocking { repository.sync.adoptDataset(local.dataset) }
+                mark("adoptCold")
+                kotlinx.coroutines.runBlocking { repository.sync.adoptDataset(local.dataset) }
+                mark("adoptWarm")
+                steps.append(" groups=${kotlinx.coroutines.runBlocking { repository.sync.groups() }.size}")
+            } else steps.append(" dataset=UNLINKED")
+            steps.append(" dbKb=${file.length() / 1024}")
         } finally {
             room.close()
         }
