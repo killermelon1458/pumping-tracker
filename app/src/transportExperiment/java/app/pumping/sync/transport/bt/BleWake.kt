@@ -154,8 +154,10 @@ class BleWakeReceiver : BroadcastReceiver() {
             BleWake.append(context, "stale session flag cleared heldMs=${received - busySince.get()} (scheduled job never ran)")
             busy.set(false)
         }
+        var expeditedAllowed = true
         val decision = synchronized(BleWake) {
             val gate = BleWake.gate(context)
+            expeditedAllowed = gate.expeditedAllowed(System.currentTimeMillis())
             gate.decide(enabled && slot != null, chosen.second.tokenHex, System.currentTimeMillis(), busy.get())
                 .also { BleWake.saveGate(context, gate) }
         }
@@ -164,7 +166,10 @@ class BleWakeReceiver : BroadcastReceiver() {
         if (decision != WakeGate.Decision.ACCEPT || !claimBusy(received)) return
         val app = context.applicationContext
         // Cycle 3: optionally hand the session to a JobScheduler job instead of running it in this broadcast.
-        val exec = config!!.optString("exec", "broadcast")
+        val requested = config!!.optString("exec", "broadcast")
+        // Quota protection: after repeated failed sessions (possibly forged requests), keep expedited quota for later.
+        val exec = if (requested != "broadcast" && !expeditedAllowed) "broadcast" else requested
+        if (exec != requested) BleWake.append(context, "quota protection: $requested -> broadcast after repeated failed sessions")
         if (request != null && exec != "broadcast") {
             val scheduled = BleWakeJobService.schedule(app, exec, slot!!, config, request.first.device, request.second, received)
             BleWake.append(context, "job scheduled exec=$exec result=$scheduled handledMs=${SystemClock.elapsedRealtime() - received}")

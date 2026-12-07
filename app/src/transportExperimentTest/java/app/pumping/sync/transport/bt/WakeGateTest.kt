@@ -102,4 +102,74 @@ class WakeGateTest {
         assertArrayEquals(byteArrayOf(9, 8), SessionWire.payload(frame))
         assertTrue(runCatching { SessionWire.op(ByteArray(0)) }.isFailure)
     }
+
+    /**
+     * Worst-case background cost of forged wake requests (anyone can advertise one). Every forged request carries
+     * a fresh token, arrives every 2 s for 24 h, and its accepted session fails after the full session budget.
+     * Each accepted session would spend expedited-job quota (documented: 10 min a day in the frequent and rare
+     * buckets, 15 min working set, 30 min active). The gate must keep the forged spend bounded; this pins the
+     * bound so a gate change that loosens it is noticed. Measured with today's constants: see the assertion.
+     */
+    @Test fun forgedFloodSpendIsBoundedByFailureBackoff() {
+        val gate = WakeGate()
+        var now = t0
+        var accepted = 0
+        var busyUntil = 0L
+        var n = 0
+        while (now < t0 + 24 * 3_600_000L) {
+            if (now >= busyUntil && gate.decide(true, "forged${n++}", now) == Decision.ACCEPT) {
+                accepted++
+                busyUntil = now + BleWake.SESSION_BUDGET_MS
+                gate.finish(false, busyUntil)
+            }
+            now += 2_000
+        }
+        val spentMinutes = accepted * BleWake.SESSION_BUDGET_MS / 60_000.0
+        // After the backoff reaches its 10-minute cap, about 6 forged sessions an hour get through.
+        assertTrue("accepted=$accepted spent=${spentMinutes}min", accepted in 140..150)
+        // That is about 48 minutes of session time a day: more than any bucket's documented expedited quota, so a
+        // sustained forged flood can exhaust it. The receiver then falls back to the broadcast window (L2CAP still
+        // works there; LAN under Battery Saver does not). See BLE_ASSISTED_SYNC_QUALIFICATION, quota section.
+        assertTrue(spentMinutes > 30)
+    }
+
+    @Test fun repeatedFailuresStopSpendingExpeditedQuotaUntilASuccess() {
+        val gate = WakeGate()
+        var now = t0
+        repeat(WakeGate.FAILED_EXPEDITED_PER_DAY) {
+            assertTrue(gate.expeditedAllowed(now))
+            gate.finish(false, now)
+            now += 60_000
+        }
+        assertEquals(false, gate.expeditedAllowed(now))
+        // Survives the process death between wakes.
+        assertEquals(false, WakeGate.decode(gate.encode()).expeditedAllowed(now))
+        // A day later the oldest failures have aged out.
+        assertTrue(gate.expeditedAllowed(t0 + 24 * 3_600_000L + 1))
+        // A genuine (successful) session restores expedited execution at once.
+        gate.finish(true, now)
+        assertTrue(gate.expeditedAllowed(now))
+    }
+
+    @Test fun forgedFloodQuotaSpendWithProtection() {
+        val gate = WakeGate()
+        var now = t0
+        var expedited = 0
+        var busyUntil = 0L
+        var n = 0
+        while (now < t0 + 24 * 3_600_000L) {
+            if (now >= busyUntil) {
+                val allowed = gate.expeditedAllowed(now)
+                if (gate.decide(true, "forged${n++}", now) == Decision.ACCEPT) {
+                    if (allowed) expedited++
+                    busyUntil = now + BleWake.SESSION_BUDGET_MS
+                    gate.finish(false, busyUntil)
+                }
+            }
+            now += 2_000
+        }
+        // At most the protection threshold of forged sessions a day spend expedited quota (about 3 min).
+        assertTrue("expedited=$expedited", expedited <= WakeGate.FAILED_EXPEDITED_PER_DAY + 1)
+        assertTrue(expedited * BleWake.SESSION_BUDGET_MS / 60_000.0 < 5)
+    }
 }

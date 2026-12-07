@@ -34,12 +34,35 @@ internal class WakeGate(private var state: JSONObject = JSONObject()) {
     fun finish(success: Boolean, now: Long) {
         val failures = if (success) 0 else state.optInt("failures", 0) + 1
         state.put("failures", failures)
+        // Failed sessions of the last day, for expedited-quota protection; a success proves a genuine peer.
+        val failed = JSONArray()
+        if (!success) {
+            val old = state.optJSONArray("failedAt") ?: JSONArray()
+            for (i in 0 until old.length()) old.optLong(i).let { if (it <= now && now - it < DAY_MS) failed.put(it) }
+            failed.put(now)
+            while (failed.length() > FAILED_EXPEDITED_PER_DAY + 1) failed.remove(0)
+        }
+        state.put("failedAt", failed)
         val pause = if (success) SUCCESS_COOLDOWN_MS
         else minOf(MAX_BACKOFF_MS, FAILURE_BACKOFF_MS shl (failures - 1).coerceAtMost(10))
         state.put("cooldownUntil", now + pause)
     }
 
     fun failures(): Int = state.optInt("failures", 0)
+
+    /**
+     * Whether an accepted session may spend expedited-job quota. Forged wake requests are indistinguishable from
+     * genuine ones until a session authenticates, and a sustained forged flood gets about six failing sessions an
+     * hour through the backoff: more session time than any standby bucket's daily expedited quota. After
+     * [FAILED_EXPEDITED_PER_DAY] failed sessions within a day, and until a session succeeds, sessions run in the
+     * wake broadcast's own window instead (Bluetooth still works there; LAN under Battery Saver does not).
+     */
+    fun expeditedAllowed(now: Long): Boolean {
+        val failed = state.optJSONArray("failedAt") ?: return true
+        var recent = 0
+        for (i in 0 until failed.length()) failed.optLong(i).let { if (it <= now + CLOCK_SLACK_MS && now - it < DAY_MS) recent++ }
+        return recent < FAILED_EXPEDITED_PER_DAY
+    }
 
     /** Drops expired entries, and resets on a clock that moved backwards (a stored time later than now). */
     private fun sanitize(now: Long) {
@@ -59,7 +82,7 @@ internal class WakeGate(private var state: JSONObject = JSONObject()) {
             else if (now - at < HOUR_MS) recent.put(at)
         }
         if (skewed || state.optLong("cooldownUntil", 0) > now + MAX_BACKOFF_MS + CLOCK_SLACK_MS) {
-            state = JSONObject().put("failures", state.optInt("failures", 0))
+            state = JSONObject().put("failures", state.optInt("failures", 0)).put("failedAt", state.optJSONArray("failedAt") ?: JSONArray())
             return
         }
         // Bound the stored token set even under flooding.
@@ -74,6 +97,9 @@ internal class WakeGate(private var state: JSONObject = JSONObject()) {
         const val MAX_BACKOFF_MS = 10 * 60_000L
         const val MAX_SESSIONS_PER_HOUR = 30
         const val MAX_TOKENS = 64
+        /** Failed sessions per day that may still use expedited quota (at most about 3 min of session time). */
+        const val FAILED_EXPEDITED_PER_DAY = 10
+        private const val DAY_MS = 24 * 3_600_000L
         private const val HOUR_MS = 3_600_000L
         private const val CLOCK_SLACK_MS = 60_000L
 
