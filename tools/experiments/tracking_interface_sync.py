@@ -2,6 +2,7 @@
 """Qualify the isolated normal-interface app over real IP or ARQS. Hold the Android flock first."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import shlex
 import subprocess
 import time
 import uuid
@@ -57,10 +58,11 @@ def main():
         if args.existing_history and "feedings" in final:
             counts = ["-e", "trackingFeeds", str(final["feedings"]), "-e", "trackingBags", str(final["bags"])]
         expected = final["sessions"] if expected is None else expected
-        output = adb(serial, "shell", "am", "instrument", "-w", "-e", "class", TEST,
-                     "-e", "trackingSlot", slot, "-e", "trackingAction", name,
-                     "-e", "trackingMode", mode, "-e", "trackingInitial", str(initial[serial]),
-                     "-e", "trackingFinal", str(expected), *counts, *extra, RUNNER, timeout=335)
+        command = ["am", "instrument", "-w", "-e", "class", TEST,
+                   "-e", "trackingSlot", slot, "-e", "trackingAction", name,
+                   "-e", "trackingMode", mode, "-e", "trackingInitial", str(initial[serial]),
+                   "-e", "trackingFinal", str(expected), *counts, *extra, RUNNER]
+        output = adb(serial, "shell", shlex.join(command), timeout=335)
         if b"OK (1 test)" not in output:
             raise RuntimeError(f"{name} failed on {serial}:\n{output.decode(errors='replace')}")
         print(f"{name} passed on {serial}", flush=True)
