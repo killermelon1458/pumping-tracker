@@ -28,7 +28,7 @@ open class PumpingApp : Application() {
         val former = File(noBackupFilesDir, "sync-interface/tracking.db")
         if (former.isFile) runBlocking(Dispatchers.IO) {
             val target = Repository(normal)
-            if (normal.syncDao().importEvent(INTERFACE_RECOVERY_EVENT) == null) {
+            if (normal.syncDao().importEvent(interfaceRecoveryEventId(target)) == null) {
                 val previous = database(former.absolutePath)
                 try { recoverTrackingStore(target, Repository(previous)) }
                 finally { previous.close() }

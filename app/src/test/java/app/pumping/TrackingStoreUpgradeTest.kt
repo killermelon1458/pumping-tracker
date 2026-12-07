@@ -44,13 +44,47 @@ class TrackingStoreUpgradeTest {
         assertEquals(reference, recovered.feeding.allWithdrawals().single())
         assertEquals(60000L, recovered.dao.remaining(bag.id))
         assertTrue(recovered.db.syncDao().allConflicts().any { it.kind == "STRUCTURAL" })
-        assertNotNull(recovered.db.syncDao().importEvent(INTERFACE_RECOVERY_EVENT))
+        assertNotNull(recovered.db.syncDao().importEvent(interfaceRecoveryEventId(recovered)))
         assertTrue(source.exists())
         val previous = Room.databaseBuilder(app, PumpDatabase::class.java, source.absolutePath).build()
         try { recoverTrackingStore(recovered, Repository(previous)) } finally { previous.close() }
         assertEquals(2, recovered.dao.allSessions().size)
         assertEquals(reference, recovered.feeding.allWithdrawals().single())
         recovered.db.close()
+    }
+
+    @Test fun independentDevicesRecoverWithDifferentDurableImportIdentities() = runBlocking {
+        val app: PumpingApp = ApplicationProvider.getApplicationContext()
+        val stores = List(4) { Room.inMemoryDatabaseBuilder(app, PumpDatabase::class.java).build() }
+        try {
+            val (left, right, leftFormer, rightFormer) = stores.map { Repository(it) }
+            val first = Session(start = 1000, end = 61000, activeSeconds = 60, volume = 88721)
+            val second = Session(start = 200000, end = 260000, activeSeconds = 60, volume = 38721)
+            leftFormer.saveSession(first)
+            rightFormer.saveSession(second)
+            recoverTrackingStore(left, leftFormer)
+            recoverTrackingStore(right, rightFormer)
+            val leftId = interfaceRecoveryEventId(left)
+            val rightId = interfaceRecoveryEventId(right)
+            assertNotEquals(leftId, rightId)
+            assertEquals(leftId, left.sync.groups().single().id)
+            assertEquals(rightId, right.sync.groups().single().id)
+            recoverTrackingStore(left, leftFormer)
+            recoverTrackingStore(right, rightFormer)
+            assertEquals(listOf(leftId), left.sync.groups().map { it.id })
+            assertEquals(listOf(rightId), right.sync.groups().map { it.id })
+            left.sync.adoptReviewedMerge("upgrade-test-dataset", left.sync.joinManifest().stamp)
+            right.sync.adoptReviewedMerge("upgrade-test-dataset", right.sync.joinManifest().stamp)
+            val leftGroups = left.sync.groups()
+            val rightGroups = right.sync.groups()
+            rightGroups.forEach { left.sync.receive(it) }
+            leftGroups.forEach { right.sync.receive(it) }
+            assertEquals(setOf(first, second), left.dao.allSessions().toSet())
+            assertEquals(setOf(first, second), right.dao.allSessions().toSet())
+            assertEquals(left.sync.progress(), right.sync.progress())
+        } finally {
+            stores.forEach { it.close() }
+        }
     }
 
     @Test fun existingPreferencesWinAndExecutionStateDoesNotMigrate() {

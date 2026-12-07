@@ -6,7 +6,7 @@ import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pumping.data.*
-import app.pumping.sync.INTERFACE_RECOVERY_EVENT
+import app.pumping.sync.interfaceRecoveryEventId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -82,7 +82,7 @@ class TrackingUpgradeDeviceTest {
             if (installed == "40") {
                 assertEquals(temporary.copy(created = values[5].toLong(), updated = values[6].toLong()),
                     app.repository.dao.session(temporary.id))
-                assertNotNull(app.repository.db.syncDao().importEvent(INTERFACE_RECOVERY_EVENT))
+                assertNotNull(app.repository.db.syncDao().importEvent(interfaceRecoveryEventId(app.repository)))
             }
             assertEquals(feeding.copy(created = values[7].toLong(), updated = values[8].toLong()),
                 app.repository.feeding.feeding(feeding.id))
