@@ -263,6 +263,40 @@ def quota_lines(ctx):
     return sorted(set(out))[:60]
 
 
+def primary_requested(since_lines):
+    """True when the primary agent has posted a new hardware request in the reservations log (we then yield)."""
+    path = os.path.expanduser("~/.local/state/pumping-tracker/coordination/DEVICE_RESERVATIONS.md")
+    lines = open(path).read().splitlines()[since_lines:]
+    return any("| primary |" in l and any(k in l.lower() for k in ("request", "lock acquired", "need", "priority")) for l in lines)
+
+
+def t_longidle(ctx):
+    """Natural (not forced) idle: the responder lies screen-off and unplugged (simulated, so Doze can engage) for
+    each interval in --idle-minutes, then the initiator opens the app once. Records the idle states reached.
+    Yields early if the primary agent requests the hardware. Lifecycle evidence only, never an energy figure."""
+    path = os.path.expanduser("~/.local/state/pumping-tracker/coordination/DEVICE_RESERVATIONS.md")
+    mark = len(open(path).read().splitlines())
+    unplugged(ctx)
+    try:
+        for minutes in [int(m) for m in ctx.args.idle_minutes.split(",")]:
+            ctx.sh("input", "keyevent", "KEYCODE_SLEEP")
+            seen = set()
+            deadline = time.time() + minutes * 60
+            while time.time() < deadline:
+                if primary_requested(mark):
+                    ctx.rig.record(ctx.R, "LONGIDLE", {"stopped": "primary requested hardware"})
+                    return
+                seen.add(ctx.sh("dumpsys", "deviceidle", "get", "deep").strip())
+                time.sleep(300)
+            ctx.rig.record(ctx.R, "LONGIDLE", {"idleMinutes": minutes, "deepStatesSeen": sorted(seen),
+                                                "deepNow": ctx.sh("dumpsys", "deviceidle", "get", "deep").strip(),
+                                                "lightNow": ctx.sh("dumpsys", "deviceidle", "get", "light").strip()})
+            for transport in ("l2cap", "lan"):
+                ctx.probe("longidle", f"after {minutes} min natural idle", transport=transport)
+    finally:
+        replug(ctx)
+
+
 def t_quota(ctx):
     """Repeated wake-and-sync sessions with the expedited-job executor: per-session schedule-to-start latency,
     whether each ran as expedited, and the platform's expedited quota for the package before and after. Stays
@@ -308,7 +342,8 @@ def t_offload(ctx):
 
 TESTS = {"offload": t_offload, "baseline": t_baseline, "forcestop": t_forcestop, "bluetooth": t_bluetooth, "permission": t_permission,
          "restart": t_restart, "upgrade": t_upgrade, "disable": t_disable, "doze": t_doze, "saver": t_saver,
-         "bucket": t_bucket, "flood": t_flood, "quota": t_quota}
+         "bucket": t_bucket, "flood": t_flood, "quota": t_quota,
+         "longidle": t_longidle}
 
 
 def main():
@@ -320,6 +355,7 @@ def main():
     parser.add_argument("--exec", default="job-auto", choices=["broadcast", "job-auto", "job-exp", "job-exp-net", "job-regular"],
                         help="woken phone's session executor (the qualification app uses job-auto)")
     parser.add_argument("--quota-sessions", type=int, default=10)
+    parser.add_argument("--idle-minutes", default="120,120", help="longidle: comma-separated idle intervals")
     parser.add_argument("--note", default="")
     parser.add_argument("--adb", default="/home/obtuse/Android/Sdk/platform-tools/adb")
     parser.add_argument("--output", default="dev-builds/transport-work/trials.jsonl")
