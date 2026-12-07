@@ -12,10 +12,24 @@ import app.pumping.ui.*
 class MainActivity : ComponentActivity() {
     private val model: PumpViewModel by viewModels()
 
+    private fun trackingSyncVisibility(visible: Boolean) {
+        if (BuildConfig.SYNC_INTERFACE_TEST_DATA) {
+            sendBroadcast(Intent("app.pumping.sync.TRACKING_VISIBLE").setClassName(
+                packageName, "app.pumping.sync.preview.TrackingSyncLifecycle",
+            ).putExtra("visible", visible))
+        }
+    }
+
+    override fun onStop() {
+        trackingSyncVisibility(false)
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         model.launch { model.app.reminders.restore(model.app) }
-        if (BuildConfig.SYNTHETIC_SYNC) {
+        trackingSyncVisibility(true)
+        if (BuildConfig.SYNTHETIC_SYNC && !BuildConfig.SYNC_INTERFACE_TEST_DATA) {
             sendBroadcast(Intent("app.pumping.sync.TRACKING_RESUMED").setClassName(
                 packageName, "app.pumping.sync.preview.PreviewResumeReceiver",
             ))

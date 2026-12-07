@@ -1,0 +1,203 @@
+package app.pumping
+
+import androidx.test.core.app.ActivityScenario
+import android.view.WindowManager
+import androidx.test.platform.app.InstrumentationRegistry
+import app.pumping.data.Allocation
+import app.pumping.data.Feeding
+import app.pumping.data.FeedingWithdrawalRequest
+import app.pumping.data.Session
+import app.pumping.data.feeding
+import app.pumping.data.saveFeeding
+import app.pumping.sync.TrackingSyncStatusStore
+import app.pumping.sync.preview.TrackingSyncRuntime
+import app.pumping.sync.syncHash
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+
+/** Runs only against the explicit, isolated normal-app build. USB transfers public pairing artifacts only. */
+class TrackingInterfaceDeviceTest {
+    @Test fun exchange() = runBlocking<Unit> {
+        assumeTrue(BuildConfig.SYNC_INTERFACE_TEST_DATA)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val arguments = InstrumentationRegistry.getArguments()
+        val action = arguments.getString("trackingAction") ?: error("Physical fixture action is required")
+        val slot = requireNotNull(arguments.getString("trackingSlot")).also { require(it.matches(Regex("[a-f0-9]{12}"))) }
+        val app = instrumentation.targetContext.applicationContext as PumpingApp
+        val folder = File(app.filesDir, "tracking-interface-fixtures/$slot").apply { mkdirs() }
+        fun output(name: String, value: String) {
+            File(folder, "$name.tmp").apply { writeText(value) }.also { check(it.renameTo(File(folder, name))) }
+        }
+        fun input(name: String) = File(folder, name).readText().trim()
+        val mode = requireNotNull(arguments.getString("trackingMode"))
+        require(mode in setOf("ip", "relay", "both"))
+        val runtime = withContext(Dispatchers.Main) { TrackingSyncRuntime.get(app) }
+
+        if (action == "seed") {
+            val start = arguments.getString("trackingStart")!!.toLong()
+            repeat(8) { index ->
+                val at = start + index * 86_400_000
+                app.repository.saveSession(Session(start = at, end = at + 60_000, activeSeconds = 60, volume = 30_000))
+            }
+            app.repository.addBag(Allocation(100_000, "Fridge", 4), start)
+            app.repository.saveFeeding(Feeding(start = start, total = 30_000),
+                listOf(FeedingWithdrawalRequest(bagId = app.repository.dao.allBags().first { it.stored == start }.id, amount = 20_000)))
+            return@runBlocking
+        }
+
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        try {
+            scenario.onActivity { activity ->
+                activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                if (android.os.Build.VERSION.SDK_INT >= 27) {
+                    activity.setShowWhenLocked(true)
+                    activity.setTurnScreenOn(true)
+                }
+            }
+            withContext(Dispatchers.Main) {
+                val settings = runtime.options.value
+                val configured = settings.copy(enabled = true, paused = false, ip = mode != "relay", remote = mode != "ip")
+                if (configured != settings) runtime.configure(configured)
+                withTimeout(15_000L) { runtime.fingerprint.filterNotNull().first() }
+            }
+            when (action) {
+                "late-enroll" -> withContext(Dispatchers.Main) {
+                    assertTrue(runtime.options.value.ip && runtime.options.value.remote)
+                    withTimeout(70_000L) { while (!runtime.hasRelayRoute()) delay(300) }
+                }
+                "combined-mutation", "combined-receive" -> withContext(Dispatchers.Main) {
+                    assertTrue(runtime.options.value.ip && runtime.options.value.remote)
+                    val date = 1_728_000_000_000L
+                    if (action == "combined-mutation") {
+                        app.repository.saveSession(Session(start = date, end = date + 60_000,
+                            activeSeconds = 60, volume = 35_000))
+                    }
+                    withTimeout(110_000L) {
+                        while (app.repository.dao.allSessions().size != 17 ||
+                            TrackingSyncStatusStore.status.value.pending != 0) delay(400)
+                    }
+                    assertEquals(35_000L, app.repository.dao.allSessions().single { it.start == date }.volume)
+                    delay(8_000L)
+                }
+                "connection" -> withContext(Dispatchers.Main) {
+                    assertTrue(runtime.options.value.ip && runtime.hasRelayRoute())
+                    runtime.testConnection(remote = false)
+                    assertEquals("Device confirmed over IP", runtime.connectionTest.value)
+                    runtime.testConnection(remote = true)
+                    assertEquals("Relay confirmed · Device confirmed over ARQS", runtime.connectionTest.value)
+                    delay(5_000L)
+                }
+                "relay-select" -> {
+                    assertFalse(runtime.options.value.ip)
+                    assertTrue(runtime.options.value.remote)
+                    assertTrue(runtime.hasRelayRoute())
+                }
+                "relay-deposit" -> withContext(Dispatchers.Main) {
+                    assertFalse(runtime.options.value.ip)
+                    assertTrue(runtime.hasRelayRoute())
+                    val settings = runtime.options.value
+                    runtime.configure(settings.copy(paused = true))
+                    val sessions = app.repository.dao.allSessions().sortedBy { it.start }
+                    app.repository.saveSession(sessions[1].copy(volume = 42_000))
+                    app.repository.deleteSession(sessions.first().id)
+                    val date = 1_735_000_000_000L
+                    repeat(5) { index ->
+                        val at = date + index * 57_600_000
+                        app.repository.saveSession(Session(start = at, end = at + 60_000,
+                            activeSeconds = 60, volume = 30_000))
+                    }
+                    assertEquals(0, TrackingSyncStatusStore.status.value.custody)
+                    runtime.configure(settings)
+                    withTimeout(110_000L) {
+                        while (TrackingSyncStatusStore.status.value.let { it.pending != 7 || it.custody != 7 }) delay(400)
+                    }
+                }
+                "relay-drain" -> withContext(Dispatchers.Main) {
+                    val since = System.currentTimeMillis() - 3_000L
+                    assertFalse(runtime.options.value.ip)
+                    withTimeout(150_000L) {
+                        while (app.repository.dao.allSessions().size != arguments.getString("trackingFinal")!!.toInt() ||
+                            TrackingSyncStatusStore.status.value.let { it.pending != 0 || (it.mutualAt ?: 0) < since }) delay(400)
+                    }
+                    val sessions = app.repository.dao.allSessions()
+                    assertFalse(sessions.any { it.start == 1_700_000_000_000L })
+                    assertEquals(42_000L, sessions.single { it.start == 1_700_086_400_000L }.volume)
+                    val groups = app.repository.sync.groups()
+                    output("journal", syncHash(groups.sortedBy { it.id }.joinToString(":") { it.digest }))
+                    // Give the peer another relay window to receive its comparison result.
+                    delay(21_000L)
+                }
+                "invite" -> {
+                    assertFalse(app.repository.sync.localState().linked)
+                    assertFalse(TrackingSyncStatusStore.status.value.paired)
+                    withContext(Dispatchers.Main) {
+                        delay(1_500)
+                        output("card", runtime.invitation())
+                        output("fingerprint", requireNotNull(runtime.fingerprint.value))
+                    }
+                }
+                "respond", "complete" -> withContext(Dispatchers.Main) {
+                    val card = input("incoming")
+                    assertEquals(input("compared"), runtime.inspect(card).peerIdentityId.toHex())
+                    val response = runtime.approve(card)
+                    if (action == "respond") {
+                        output("card", requireNotNull(response))
+                        output("fingerprint", requireNotNull(runtime.fingerprint.value))
+                    } else assertEquals(null, response)
+                    assertFalse(app.repository.sync.localState().linked)
+                }
+                "review" -> withContext(Dispatchers.Main) {
+                    val expected = arguments.getString("trackingInitial")!!.toInt()
+                    val preview = withTimeout(75_000L) { runtime.preview.filterNotNull().first() }
+                    assertFalse(app.repository.sync.localState().linked)
+                    assertEquals(expected, app.repository.dao.allSessions().size)
+                    runtime.approveMerge(preview.stamp)
+                    val final = arguments.getString("trackingFinal")!!.toInt()
+                    withTimeout(170_000L) {
+                        while (true) {
+                            val status = TrackingSyncStatusStore.status.value
+                            val sessions = app.repository.dao.allSessions().size
+                            val feeds = app.repository.feeding.allFeedings().size
+                            val bags = app.repository.dao.allBags().size
+                            output("progress", "sessions=$sessions feeds=$feeds bags=$bags linked=${app.repository.sync.localState().linked} review=${status.awaitingApproval} pending=${status.pending} mutual=${status.mutualAt != null}")
+                            if (sessions == final && feeds == 2 && bags == 2 && status.mutualAt != null && status.pending == 0) break
+                            delay(400)
+                        }
+                    }
+                    app.repository.dao.allBags().forEach { assertEquals(80_000L, app.repository.dao.remaining(it.id)) }
+                    // Keep the sender and receiver visible through a complete final-check window.
+                    delay(21_000L)
+                    val groups = app.repository.sync.groups()
+                    output("journal", syncHash(groups.sortedBy { it.id }.joinToString(":") { it.digest }))
+                }
+                "verify" -> {
+                    assertTrue(app.repository.sync.localState().linked)
+                    assertEquals(arguments.getString("trackingFinal")!!.toInt(), app.repository.dao.allSessions().size)
+                    val groups = app.repository.sync.groups()
+                    assertEquals(input("journal"), syncHash(groups.sortedBy { it.id }.joinToString(":") { it.digest }))
+                }
+                "unpair" -> withContext(Dispatchers.Main) {
+                    val count = app.repository.dao.allSessions().size
+                    runtime.unpair()
+                    assertEquals(count, app.repository.dao.allSessions().size)
+                    assertFalse(app.repository.sync.localState().linked)
+                    if (mode != "ip") runtime.removeDedicatedTestRelay()
+                }
+                else -> error("Unknown fixture action")
+            }
+        } finally {
+            scenario.close()
+        }
+    }
+}

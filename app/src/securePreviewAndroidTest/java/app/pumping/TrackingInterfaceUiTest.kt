@@ -1,0 +1,77 @@
+package app.pumping
+
+import android.os.Build
+import android.view.WindowManager
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.test.espresso.Espresso.pressBack
+import app.pumping.sync.preview.TrackingSyncRuntime
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+
+class TrackingInterfaceUiTest {
+    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test fun profileSetupPreselectsBothRoutesAndAllowsLocalOnlyActivation() {
+        assumeTrue(BuildConfig.SYNC_INTERFACE_TEST_DATA)
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (Build.VERSION.SDK_INT >= 27) {
+                activity.setShowWhenLocked(true)
+                activity.setTurnScreenOn(true)
+            }
+        }
+        compose.waitUntil(10_000L) {
+            compose.onAllNodesWithTag("tab-profile").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        }
+        compose.onNodeWithTag("tab-profile").performClick()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Synchronization"))
+        compose.onNode(hasText("Synchronization") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitUntil(10_000L) {
+            compose.onAllNodesWithText("Enable synchronization").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        }
+        compose.onNodeWithText("Enable synchronization").assertExists()
+        compose.onNodeWithContentDescription("Local/IP").assertIsOn()
+        compose.onNodeWithContentDescription("Remote sync").assertIsOn()
+        compose.onNodeWithText("Show invitation QR").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Remote sync").performClick()
+        compose.onNodeWithText("Enable synchronization").performClick()
+        compose.waitUntil(10_000L) {
+            compose.onAllNodesWithText("Show invitation QR").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        }
+        compose.onNodeWithText("Show invitation QR").assertExists()
+        compose.onNodeWithText("Review shared history").assertDoesNotExist()
+        pressBack()
+        compose.waitUntil(10_000L) {
+            compose.onAllNodesWithTag("tab-pump").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        }
+        compose.onNodeWithTag("tab-pump").performClick()
+        compose.onNodeWithTag("tracking-sync-status").assertExists()
+        compose.onNodeWithTag("tab-feeding").performClick()
+        compose.onNodeWithTag("tracking-sync-status").assertExists()
+        runBlocking {
+            withContext(Dispatchers.Main) {
+                val runtime = TrackingSyncRuntime.get(compose.activity)
+                check(!runtime.options.value.remote)
+                runtime.configure(runtime.options.value.copy(enabled = false))
+            }
+        }
+    }
+}

@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -25,28 +27,29 @@ fun bagLabel(bag:Bag,all:List<Bag>):String {
     return "#${bag.number} · ${if(origin.startsWith("history-"))"History" else "Device"} ${syncHash(origin).take(6)}$suffix"
 }
 @Composable
-fun SyncReviewScreen(vm:PumpViewModel,s:Settings,close:()->Unit,manualRecord:(String,String,String)->Unit) {
+fun SyncReviewScreen(vm:PumpViewModel,s:Settings,close:()->Unit,focus: String? = null,manualRecord:(String,String,String)->Unit) {
     val conflicts by vm.syncConflicts.collectAsStateWithLifecycle()
     val bags by vm.bags.collectAsStateWithLifecycle()
     var confirmation by remember{mutableStateOf<Pair<String,()->Unit>?>(null)}
     BackHandler(onBack=close)
     LazyColumn(Modifier.fillMaxSize().testTag("sync-conflicts"),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         item {Heading("Synchronization"){TextButton(close){Text("Back")}}}
-        item {Text("Conflict review");Text("Device linking is not enabled yet. Secure QR pairing and connection methods require separate verification.",style=MaterialTheme.typography.bodySmall)}
+        item { Text("Conflict review") }
         if(conflicts.isEmpty())item{CardBlock{Text("No unresolved conflicts")}}
-        items(conflicts,key={it.id}) {c->
-            var expanded by rememberSaveable(c.id){mutableStateOf(false)}
+        items(conflicts.sortedBy { it.id != focus },key={it.id}) {c->
+            var expanded by rememberSaveable(c.id, focus){mutableStateOf(c.id == focus)}
             val data=JSONObject(c.data)
             val array=data.optJSONArray("rows") ?: JSONArray()
             val rows=(0 until array.length()).map {i->val j=array.getJSONObject(i);SyncRow.from(j.optJSONObject("change") ?: j)}
             val table=data.optString("table").ifEmpty{rows.firstOrNull()?.table.orEmpty()}
-            val currentRows=rows.filter{it.value!=null}.distinctBy{it.token}
+            val competing = c.kind in listOf("STRUCTURAL", "DELETE_EDIT", "RESOLUTION")
+            val currentRows = rows.filter { it.value != null }.distinctBy { it.token }
             var selected by rememberSaveable(c.id){mutableIntStateOf(currentRows.indices.minByOrNull {index->val j=JSONObject(currentRows[index].value!!);j.optLong("start",j.optLong("stored",j.optLong("time",0)))} ?: 0)}
             CardBlock(Modifier.testTag("conflict-${c.id}")) {
                 Text(c.summary,style=MaterialTheme.typography.titleMedium)
                 TextButton({expanded=!expanded}){Text(if(expanded)"Hide details" else "Review")}
                 if(expanded) {
-                    currentRows.forEachIndexed {index,row->val j=JSONObject(row.value!!)
+                    if (!competing) currentRows.forEachIndexed {index,row->val j=JSONObject(row.value!!)
                         Row {RadioButton(selected==index,{selected=index});Column(Modifier.weight(1f)) {
                             val at=j.optLong("start",j.optLong("stored",j.optLong("time",0)))
                             if(at>0)Text(dateTime(at,s))
@@ -55,7 +58,7 @@ fun SyncReviewScreen(vm:PumpViewModel,s:Settings,close:()->Unit,manualRecord:(St
                             if(j.optString("notes").isNotBlank())Text(j.getString("notes"))
                         }}
                     }
-                    if(c.kind in listOf("STRUCTURAL","DELETE_EDIT","RESOLUTION")) {
+                    if(competing) {
                         val entries=(0 until array.length()).map{array.getJSONObject(it)}.filter{it.has("group")}.groupBy{it.getString("group")}
                         entries.entries.forEachIndexed {index,(group,values)->
                             val deletion=values.any{val r=SyncRow.from(it.getJSONObject("change"));r.value==null && r.table in listOf("sessions","feedings","bags","pump_profiles","formula_profiles")}
@@ -65,7 +68,25 @@ fun SyncReviewScreen(vm:PumpViewModel,s:Settings,close:()->Unit,manualRecord:(St
                                 deletion -> "Confirm deletion"
                                 else -> "Use recorded version ${index + 1}"
                             }
-                            TextButton({confirmation=label to {vm.launch{vm.repo.sync.selectVersion(c.id,group)}}}){Text(label)}
+                            Column {
+                                Text("Version ${index + 1}", style = MaterialTheme.typography.titleSmall)
+                                values.forEach { entry ->
+                                    val row = SyncRow.from(entry.getJSONObject("change"))
+                                    val value = row.value
+                                    if (value != null && row.table == table) {
+                                        val record = JSONObject(value)
+                                        val at = record.optLong("start", record.optLong("stored", record.optLong("time")))
+                                        if (at > 0) Text(dateTime(at, s))
+                                        val amount = listOf("volume", "total", "initial", "delta").firstOrNull(record::has)
+                                        if (amount != null && !record.isNull(amount)) Text(quantity(record.getLong(amount), s))
+                                        if (record.has("activeSeconds")) Text("${record.getLong("activeSeconds") / 60} min active")
+                                        if (record.has("number")) Text("Bag #${record.getInt("number")}")
+                                        if (record.optString("notes").isNotBlank()) Text(record.getString("notes"))
+                                    }
+                                }
+                                if (deletion) Text("This version removes a record.")
+                                TextButton({confirmation=label to {vm.launch{vm.repo.sync.selectVersion(c.id,group)}}}){Text(label)}
+                            }
                         }
                     } else {
                         TextButton({confirmation="Keep both records? Inventory must remain valid." to {vm.launch{vm.repo.sync.keepBoth(c.id)}}},Modifier.testTag("keep-both-${c.id}")){Text("Keep both")}
@@ -109,4 +130,29 @@ fun SyncReviewScreen(vm:PumpViewModel,s:Settings,close:()->Unit,manualRecord:(St
         }
     }
     confirmation?.let{(text,action)->Confirm("Resolve conflict?",text,{confirmation=null},{confirmation=null;action()})}
+}
+
+
+internal fun List<SyncConflict>.recordConflictIds(): Map<String, String> = buildMap {
+    this@recordConflictIds.forEach { conflict ->
+        val affected = JSONArray(conflict.bags)
+        for (index in 0 until affected.length()) {
+            putIfAbsent("bags/${affected.getString(index)}", conflict.id)
+        }
+        val rows = JSONObject(conflict.data).optJSONArray("rows") ?: return@forEach
+        for (index in 0 until rows.length()) {
+            val entry = rows.getJSONObject(index)
+            val row = SyncRow.from(entry.optJSONObject("change") ?: entry)
+            val (_, values) = SyncRows.clauses(row.table, row.key)
+            if (values.size == 1) putIfAbsent("${row.table}/${values[0]}", conflict.id)
+        }
+    }
+}
+
+@Composable
+internal fun RecordConflictWarning(onReview: () -> Unit) {
+    IconButton(onReview) {
+        Icon(Icons.Outlined.Warning, contentDescription = "Review synchronization conflict",
+            tint = MaterialTheme.colorScheme.error)
+    }
 }

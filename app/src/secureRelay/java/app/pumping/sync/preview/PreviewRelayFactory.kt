@@ -2,6 +2,7 @@ package app.pumping.sync.preview
 
 import android.content.Context
 import android.util.AtomicFile
+import app.pumping.BuildConfig
 import app.pumping.observability.ObservationEvent
 import app.pumping.observability.Observation
 import app.pumping.observability.PathKind
@@ -202,8 +203,27 @@ internal class OperationalPreviewRelay(
         true
     }
 
-    /** Test routes are removed from the dedicated node after verification. */
-    internal suspend fun revokeRoute(peer: RelationshipId) = withContext(Dispatchers.IO) {
+    override suspend fun confirmRelay(): Boolean = withContext(Dispatchers.IO) {
+        if (!enabled()) return@withContext false
+        val (server, identity) = load() ?: return@withContext false
+        client(server, identity.apiKey).use { it.listEndpoints() }
+        true
+    }
+
+    override suspend fun sendConnectionTest(
+        replica: SecurePreview, peer: RelationshipId, challenge: UUID,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!enabled() || !hasRoute(peer)) return@withContext false
+        val remote = preferences.getString(peerKey(peer), null)?.let(UUID::fromString) ?: return@withContext false
+        val (server, identity) = load() ?: return@withContext false
+        ArqsCarrier(server, identity.apiKey, observe = observe).use {
+            val queued = it.send(identity.defaultEndpointId, remote, challenge, replica.relayTestRequest(peer, challenge))
+            require(queued.packetId == challenge && queued.result in setOf("accepted", "duplicate"))
+        }
+        true
+    }
+
+    override suspend fun revokeRoute(peer: RelationshipId) = withContext(Dispatchers.IO) {
         val key = "peer:${peer.toHex()}"
         val remote = preferences.getString(key, null)?.let(UUID::fromString) ?: return@withContext
         val (server, identity) = requireNotNull(load())
@@ -214,8 +234,8 @@ internal class OperationalPreviewRelay(
         check(preferences.edit().remove(key).remove(repairKey(peer)).commit())
     }
 
-    internal suspend fun removeTestIdentity() = withContext(Dispatchers.IO) {
-        require(slot.startsWith("arqs"))
+    override suspend fun removeTestIdentity() = withContext(Dispatchers.IO) {
+        require(slot.startsWith("arqs") || BuildConfig.SYNC_INTERFACE_TEST_DATA && slot.startsWith("interface"))
         val (server, identity) = load() ?: return@withContext
         client(server, identity.apiKey).use { it.deleteIdentity() }
         vault.delete()

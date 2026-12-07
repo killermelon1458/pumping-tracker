@@ -96,6 +96,69 @@ class SyncEngine(private val repo:Repository) {
         } else dao.local(old.copy(linked=true))
         reconcile()
     }
+    internal suspend fun joinManifest(): JoinManifest = db.withTransaction {
+        currentJoinManifest()
+    }
+
+    private suspend fun currentJoinManifest(): JoinManifest {
+        val local = initialize()
+        require(!local.linked) { "This history is already linked" }
+        return JoinManifest.from(local, SyncRows.snapshot(db).values)
+    }
+
+    /** Trusted caller must already have authenticated matching approvals from both devices. */
+    internal suspend fun adoptReviewedMerge(dataset: String, reviewedStamp: String) = db.withTransaction {
+        require(currentJoinManifest().stamp == reviewedStamp) { "Records changed. Review the updated merge." }
+        val previous = initialize()
+        val next = previous.copy(dataset = dataset, epoch = newId(), sequence = 0, linked = true)
+        dao.local(next)
+        val snapshot = SyncRows.snapshot(db).values
+        val records = snapshot.associateByTo(linkedMapOf(), SyncRow::token)
+        val neighbors = mutableMapOf<String, MutableSet<String>>()
+        fun connect(left: String, right: String) {
+            if (right in records) {
+                neighbors.getOrPut(left, ::mutableSetOf).add(right)
+                neighbors.getOrPut(right, ::mutableSetOf).add(left)
+            }
+        }
+
+        // Materialize known deletions as intentions, so a peer's older copy cannot be
+        // restored merely because its baseline contains a record the local snapshot omits.
+        for (marker in snapshot.filter { it.table == "deletions" }) {
+            val value = JSONObject(requireNotNull(marker.value))
+            val table = markerTable(value.getString("kind")) ?: continue
+            val tombstone = SyncRow(table, SyncRows.key(table, value.getString("id")), null)
+            if (records.putIfAbsent(tombstone.token, tombstone) == null) connect(marker.token, tombstone.token)
+        }
+        for (record in snapshot) {
+            references(record).filterNot { it.startsWith("pump_profiles/") || it.startsWith("formula_profiles/") }
+                .forEach { connect(record.token, it) }
+            if (record.table == "sync_corrections") {
+                val value = JSONObject(requireNotNull(record.value))
+                for (field in listOf("originalMovement", "correctionMovement", "replacementMovement")) {
+                    if (!value.isNull(field)) connect(record.token, "movements/${SyncRows.key("movements", value.getString(field))}")
+                }
+            }
+        }
+
+        // Keep related ledger changes atomic without blocking independent records when
+        // two populated histories have a competing version of one record.
+        val unseen = records.keys.toMutableSet()
+        while (unseen.isNotEmpty()) {
+            val queue = ArrayDeque<String>()
+            val component = mutableListOf<SyncRow>()
+            unseen.first().let { unseen.remove(it); queue.add(it) }
+            while (queue.isNotEmpty()) {
+                val key = queue.removeFirst()
+                component.add(records.getValue(key))
+                neighbors[key]?.forEach { if (unseen.remove(it)) queue.addLast(it) }
+            }
+            append(requireNotNull(dao.local()), component, "baseline", null)
+        }
+        reconcile()
+        dao.clearDirty()
+    }
+
     suspend fun groups():List<SyncGroup> = db.withTransaction{val local=initialize();dao.groups(local.dataset)}
 
     /** Projects applied journal positions. The unchanged path reads no record payloads. */
@@ -124,6 +187,17 @@ class SyncEngine(private val repo:Repository) {
         }
         SyncProgress(dataset, through, tips, root?.digest, complete)
     }
+    internal suspend fun covers(advertised: SyncProgress): Boolean = db.withTransaction {
+        if (!advertised.complete) return@withTransaction false
+        val local = progress()
+        if (local.dataset != advertised.dataset || local.checkpoint != advertised.checkpoint ||
+            advertised.tips.keys != advertised.through.keys) return@withTransaction false
+        advertised.through.all { (origin, position) ->
+            position <= (local.through[origin] ?: 0L) &&
+                dao.digestAt(local.dataset, origin, position) == advertised.tips[origin]
+        }
+    }
+
     fun contiguous(groups: List<SyncGroup>): Map<String, Long> {
         val positions = groups.singleOrNull { it.kind == "checkpoint" }?.let(::context).orEmpty().toMutableMap()
         groups.filter { it.kind != "checkpoint" }.groupBy { it.origin }.forEach { (origin, stream) ->
@@ -335,9 +409,23 @@ class SyncEngine(private val repo:Repository) {
         }}} catch(e:IllegalArgumentException){throw e}
     }
     private fun semanticValue(row:SyncRow)=row.value?.let {text->stableJson(JSONObject(text).apply {listOf("created","updated","revision").forEach(::remove)})}
-    internal suspend fun separateDataset()=db.withTransaction {
-        val old=initialize();val next=old.copy(dataset=newId(),epoch=newId(),sequence=0,linked=false);dao.local(next)
-        val snapshot=SyncRows.snapshot(db).values.toList();if(snapshot.isNotEmpty())append(next,snapshot,"baseline",null)
+    internal suspend fun separateDataset(preserveReviews: Boolean = false) = db.withTransaction {
+        val old = initialize()
+        if (preserveReviews) {
+            val business = repo.syncBusinessSnapshot()
+            for (index in 0 until business.length()) {
+                val row = SyncRow.from(business.getJSONObject(index))
+                if (row.table == "sync_reviews") SyncRows.write(db, row)
+            }
+        }
+        val next = old.copy(dataset = newId(), epoch = newId(), sequence = 0, linked = false)
+        dao.local(next)
+        val snapshot = SyncRows.snapshot(db).values.toList()
+        if (snapshot.isNotEmpty()) append(next, snapshot, "baseline", null)
+        if (preserveReviews) {
+            reconcile()
+            dao.clearDirty()
+        }
     }
     internal suspend fun acceptImport(event:SyncImportEvent,incoming:List<SyncRow>,restoreDeleted:Boolean,reviewStamp:String?=null)=db.withTransaction {withContext(Capturing(db)) {
         val local=initialize()

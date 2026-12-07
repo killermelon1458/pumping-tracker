@@ -54,6 +54,7 @@ val validateReleaseCredentials = tasks.register("validateReleaseCredentials") {
     }
 }
 
+val syncInterface = providers.gradleProperty("pumpingSyncInterface").orNull == "true"
 val arqsRepository = providers.gradleProperty("pumpingArqsRepository").orNull
 if (arqsRepository != null) {
     val artifact = file(arqsRepository).resolve("us/voidpoint/arqs/arqs-kotlin/0.1.1")
@@ -103,6 +104,7 @@ android {
         versionCode = providers.gradleProperty("pumpingVersionCode").get().toInt()
         versionName = providers.gradleProperty("pumpingVersion").get()
         buildConfigField("boolean", "SYNTHETIC_SYNC", "false")
+        buildConfigField("boolean", "SYNC_INTERFACE_TEST_DATA", "false")
         testInstrumentationRunner = "app.pumping.SyntheticTestRunner"
     }
     signingConfigs {
@@ -119,6 +121,10 @@ android {
             versionNameSuffix = "-dev"
             buildConfigField("boolean", "CONNECTION_ANALYTICS", "true")
             buildConfigField("boolean", "SYNTHETIC_SYNC", (securePreviewRepo != null).toString())
+            require(!syncInterface || securePreviewRepo != null && arqsRepository != null) {
+                "The isolated synchronization interface requires both pinned transport dependencies"
+            }
+            buildConfigField("boolean", "SYNC_INTERFACE_TEST_DATA", syncInterface.toString())
             isDebuggable = true
             signingConfig = signingConfigs.getByName("debug")
         }

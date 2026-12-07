@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Qualify the isolated normal-interface app over real IP or ARQS. Hold the Android flock first."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import subprocess
+import uuid
+
+from secure_preview_lan import PACKAGE, RUNNER
+
+TEST = "app.pumping.TrackingInterfaceDeviceTest#exchange"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("first")
+    parser.add_argument("second")
+    parser.add_argument("--mode", choices=("ip", "relay", "both"), default="ip")
+    parser.add_argument("--reuse-seed", action="store_true",
+                        help="Unpair the interrupted fixture while retaining its original synthetic records")
+    parser.add_argument("--keep-pair", action="store_true", help="Keep the qualified pair for follow-up testing")
+    parser.add_argument("--late-relay", action="store_true",
+                        help="Use the existing qualified IP pair for late ARQS enrollment and offline delivery")
+    parser.add_argument("--adb", default="/home/obtuse/Android/Sdk/platform-tools/adb")
+    args = parser.parse_args()
+    devices = (args.first, args.second)
+    if args.first == args.second:
+        parser.error("Two dedicated devices are required")
+    slot = uuid.uuid4().hex[:12]
+    folder = f"files/tracking-interface-fixtures/{slot}"
+
+    def adb(serial, *cmd, payload=None, timeout=30):
+        return subprocess.run([args.adb, "-s", serial, *cmd], input=payload, capture_output=True,
+                              check=True, timeout=timeout).stdout
+
+    def read(serial, file):
+        return adb(serial, "exec-out", "run-as", PACKAGE, "cat", f"{folder}/{file}")
+
+    def transfer(source, target):
+        adb(target, "shell", "run-as", PACKAGE, "mkdir", "-p", folder)
+        for original, dest in (("card", "incoming"), ("fingerprint", "compared")):
+            public_data = read(source, original)
+            adb(target, "shell", "-T", "run-as", PACKAGE, "sh", "-c", f"'cat > {folder}/{dest}'",
+                payload=public_data)
+            if read(target, dest) != public_data:
+                raise RuntimeError("The pairing fixture did not transfer intact")
+
+    def action(serial, name, *extra, mode=args.mode, expected=16):
+        output = adb(serial, "shell", "am", "instrument", "-w", "-e", "class", TEST,
+                     "-e", "trackingSlot", slot, "-e", "trackingAction", name,
+                     "-e", "trackingMode", mode, "-e", "trackingInitial", "8",
+                     "-e", "trackingFinal", str(expected), *extra, RUNNER, timeout=335)
+        if b"OK (1 test)" not in output:
+            raise RuntimeError(f"{name} failed on {serial}:\n{output.decode(errors='replace')}")
+        print(f"{name} passed on {serial}", flush=True)
+
+    for serial in devices:
+        if adb(serial, "reverse", "--list").strip() or adb(serial, "forward", "--list").strip():
+            raise RuntimeError("ADB tunnels are active")
+        if any(word in adb(serial, "shell", "getprop", "sys.usb.config").lower() for word in (b"rndis", b"ncm")):
+            raise RuntimeError("USB tethering is active")
+
+    def parallel(name, mode):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(action, serial, name, mode=mode) for serial in devices]
+            failures = []
+            for future in futures:
+                try:
+                    future.result()
+                except Exception as error:
+                    failures.append(str(error))
+            if failures:
+                raise RuntimeError("\n".join(failures))
+
+    if args.late_relay:
+        print(f"Late ARQS normal-interface fixture {slot}", flush=True)
+        parallel("late-enroll", "both")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            receiving = pool.submit(action, args.second, "combined-receive", mode="both")
+            sending = pool.submit(action, args.first, "combined-mutation", mode="both")
+            receiving.result()
+            sending.result()
+        for serial in devices:
+            action(serial, "relay-select", mode="relay")
+        adb(args.second, "shell", "am", "force-stop", PACKAGE)
+        action(args.first, "relay-deposit", mode="relay")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            drains = [pool.submit(action, serial, "relay-drain", mode="relay", expected=21) for serial in devices]
+            for result in drains:
+                result.result()
+        if read(args.first, "journal") != read(args.second, "journal"):
+            raise RuntimeError("The ARQS-only restarted journals diverged")
+        for serial in devices:
+            action(serial, "verify", mode="relay", expected=21)
+            action(serial, "unpair", mode="relay")
+        print("ARQS-only custody, offline recovery, authenticated receipts and cleanup verified.", flush=True)
+        return
+
+    print(f"{args.mode} normal-interface fixture {slot}", flush=True)
+    for index, serial in enumerate(devices):
+        if args.reuse_seed:
+            action(serial, "unpair")
+        else:
+            action(serial, "seed", "-e", "trackingStart", str(1_700_000_000_000 + index * 30 * 86_400_000))
+    action(args.first, "invite")
+    transfer(args.first, args.second)
+    action(args.second, "respond")
+    transfer(args.second, args.first)
+    action(args.first, "complete")
+    parallel("review", args.mode)
+    if read(args.first, "journal") != read(args.second, "journal"):
+        raise RuntimeError("The durable journals diverged")
+    for serial in devices:
+        action(serial, "verify")
+    # The normal interface uses real durable pairing and authorized test routes.
+    if not args.keep_pair:
+        for serial in devices:
+            action(serial, "unpair")
+    print("Matching restarted journals, linked inventory and no pending work verified.", flush=True)
+
+
+if __name__ == "__main__":
+    main()

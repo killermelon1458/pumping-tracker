@@ -26,6 +26,8 @@ fun StashScreen(
     add: () -> Unit,
     use: () -> Unit,
     detail: (String) -> Unit,
+    conflicts: Map<String, String> = emptyMap(),
+    review: (String) -> Unit = {},
 ) {
     var period by rememberSaveable { mutableStateOf("Week") }
     var offset by rememberSaveable { mutableIntStateOf(0) }
@@ -93,7 +95,10 @@ fun StashScreen(
                 }
             }
         }
-        if(heldIds.isNotEmpty()) item {CardBlock {Text("Inventory on hold");Text("Held bags are excluded from available milk and confirmed ledger summaries. Review the conflict banner before using them.");bags.filter{it.held}.forEach {b->Text("Bag ${bagLabel(b.bag,bags.map{it.bag})} · ${if(b.remaining<0)"Recorded shortage: ${quantity(-b.remaining,s)}" else "Allocation needs review"}")}}}
+        if(heldIds.isNotEmpty()) item {CardBlock {Text("Inventory on hold");Text("Held bags are excluded from available milk and confirmed ledger summaries. Review the conflict banner before using them.");bags.filter{it.held}.forEach {b->Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text("Bag ${bagLabel(b.bag,bags.map{it.bag})} · ${if(b.remaining<0)"Recorded shortage: ${quantity(-b.remaining,s)}" else "Allocation needs review"}", Modifier.weight(1f))
+            conflicts["bags/${b.bag.id}"]?.let { id -> RecordConflictWarning { review(id) } }
+        }}}}
         if (active.isEmpty())
             item {
                 CardBlock {
@@ -123,6 +128,7 @@ fun StashScreen(
                         Text(quantity(b.remaining, s), fontWeight = FontWeight.Bold)
                     }
                     Text(b.bag.location, style = MaterialTheme.typography.labelMedium)
+                    conflicts["bags/${b.bag.id}"]?.let { id -> RecordConflictWarning { review(id) } }
                 }
             }
         }
@@ -137,7 +143,10 @@ fun StashScreen(
                 CardBlock(
                     Modifier.testTag("bag-record-${b.bag.id}").clickable { detail(b.bag.id) }
                 ) {
-                    Text("Bag ${bagLabel(b.bag,bags.map{it.bag})}")
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text("Bag ${bagLabel(b.bag,bags.map{it.bag})}", Modifier.weight(1f))
+                        conflicts["bags/${b.bag.id}"]?.let { id -> RecordConflictWarning { review(id) } }
+                    }
                     Text(
                         "${dateTime(b.bag.stored,s)} · ${if(b.held)"On hold" else "${quantity(b.remaining,s)} remaining"} · ${b.bag.location}"
                     )

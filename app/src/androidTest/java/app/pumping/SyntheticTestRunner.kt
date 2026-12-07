@@ -16,7 +16,8 @@ class SyntheticTestRunner : AndroidJUnitRunner() {
         className: String,
         context: Context,
     ): Application =
-        super.newApplication(loader, SyntheticTestApplication::class.java.name, context)
+        super.newApplication(loader, if (BuildConfig.SYNC_INTERFACE_TEST_DATA) PumpingApp::class.java.name
+            else SyntheticTestApplication::class.java.name, context)
 }
 
 class SyntheticTestApplication : PumpingApp() {

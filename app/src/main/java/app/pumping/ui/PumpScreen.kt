@@ -27,6 +27,8 @@ fun PumpScreen(
     edit: (Session) -> Unit,
     stashedSessionIds: Set<String> = emptySet(),
     detailedSessionIds: Set<String> = emptySet(),
+    conflicts: Map<String, String> = emptyMap(),
+    review: (String) -> Unit = {},
 ) {
     val scroll = rememberLazyListState()
     LazyColumn(
@@ -91,6 +93,9 @@ fun PumpScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         Text(quantity(row.volume, s), fontWeight = FontWeight.Bold)
+                                        conflicts["sessions/${row.id}"]?.let { id ->
+                                            RecordConflictWarning { review(id) }
+                                        }
                                     }
                                 }
                                 SessionIndicators(row, row.id in stashedSessionIds)

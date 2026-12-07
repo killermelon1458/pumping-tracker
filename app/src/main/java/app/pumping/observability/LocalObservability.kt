@@ -51,7 +51,7 @@ data class ObservationEvent(
 
 class LocalObservability(context: Context, val engineeringBuild: Boolean = BuildConfig.CONNECTION_ANALYTICS) {
     enum class Stream { DIAGNOSTICS, CONNECTIONS }
-    enum class TestScope { SYNTHETIC_SYNC, TRANSPORT_LAB }
+    enum class TestScope { SYNTHETIC_SYNC, TRANSPORT_LAB, TRACKING_INTERFACE }
 
     private val preferences = context.getSharedPreferences("local-observability", Context.MODE_PRIVATE)
     private val diagnosticsState = MutableStateFlow(preferences.getBoolean("verbose", false))

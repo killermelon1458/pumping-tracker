@@ -15,7 +15,9 @@ import app.pumping.data.*
 import app.pumping.domain.*
 
 @Composable
-fun FeedingScreen(records:List<Feeding>,s:Settings,now:Long,log:()->Unit,edit:(Feeding)->Unit,reminder:()->Unit) {
+fun FeedingScreen(records:List<Feeding>,s:Settings,now:Long,log:()->Unit,edit:(Feeding)->Unit,reminder:()->Unit,
+    conflicts: Map<String, String> = emptyMap(), review: (String) -> Unit = {},
+) {
     val ordered=records.sortedWith(compareByDescending<Feeding>{it.start}.thenBy{it.id})
     val previous=ordered.sortedBy{it.start}.zipWithNext().associate{(a,b)->b.id to a}
     val last=latestFeeding(records,now)
@@ -37,6 +39,7 @@ fun FeedingScreen(records:List<Feeding>,s:Settings,now:Long,log:()->Unit,edit:(F
                                 Text(clock(f.start,s),Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
                                 Text(if(f.breastfeeding && f.total==0L && f.breastfeedingVolume==null)"Not measured" else quantity(feedingMeasured(f),s)+if(f.breastfeeding && f.breastfeedingVolume==null)" known" else "",Modifier.weight(1f),fontWeight=FontWeight.Bold,textAlign=androidx.compose.ui.text.style.TextAlign.End)
                             }
+                            conflicts["feedings/${f.id}"]?.let { id -> RecordConflictWarning { review(id) } }
                             if(f.source!=FeedingSource.UNKNOWN || f.breastfeeding)Text(feedingMethod(f),style=MaterialTheme.typography.bodySmall)
                             if(f.end!=null)Text("Until ${clock(f.end,s)}",style=MaterialTheme.typography.bodySmall)
                             if(f.breastfeeding)Text(f.breastfeedingVolume?.let{"Measured breastfeeding: ${quantity(it,s)}"} ?: "Breastfeeding amount not measured",style=MaterialTheme.typography.bodySmall)

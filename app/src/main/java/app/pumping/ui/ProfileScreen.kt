@@ -52,7 +52,16 @@ fun ProfileScreen(
             }
         }
 
-        item {CardBlock {TextButton({open("sync")}){Text("Synchronization · conflict review")}}}
+        item {
+            CardBlock {
+                if (BuildConfig.SYNC_INTERFACE_TEST_DATA) {
+                    TextButton({ context.startActivity(trackingSyncIntent(context)) }) { Text("Synchronization") }
+                    TextButton({ open("sync") }) { Text("Conflict review") }
+                } else {
+                    TextButton({ open("sync") }) { Text("Synchronization · conflict review") }
+                }
+            }
+        }
         item {
             CardBlock {
                 Text(
@@ -114,7 +123,11 @@ fun ProfileScreen(
             TextButton({ open("formulas") }) { Text("My Formulas") }
         } }
         item { CardBlock(Modifier.testTag("pump-parts")) { TextButton({ open("parts") }) { Text("Pump Parts Reminder") } } }
-        item { BackupControls(vm) }
+        if (BuildConfig.SYNC_INTERFACE_TEST_DATA) {
+            item { CardBlock { Text("Isolated synchronization test records. Use synthetic records only. File import is unavailable.") } }
+        } else {
+            item { BackupControls(vm) }
+        }
         item {
             CardBlock {
                 TextButton({ open("savings") }) { Text("Savings assumptions") }
@@ -319,7 +332,11 @@ fun SettingsDetail(
             }
             else -> {
                 Text(
-                    "Pumping stores your sessions, milk inventory and settings locally. No account, advertisements, telemetry, or network permission is used. Android system backups are disabled for these sensitive records."
+                    if (BuildConfig.SYNC_INTERFACE_TEST_DATA) {
+                        "This build uses isolated test records. Optional synchronization sends encrypted updates to your paired device, directly or through the remote relay. Android system backups are disabled."
+                    } else {
+                        "Pumping stores your sessions, milk inventory and settings locally. No account, advertisements or automatic telemetry. Android system backups are disabled for these sensitive records."
+                    }
                 )
                 Text(
                     "You control backup files. Exported JSON and CSV files contain private records and are not encrypted by Pumping. Store them securely."

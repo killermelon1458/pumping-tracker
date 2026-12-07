@@ -1,0 +1,14 @@
+# 1.6.13-dev synchronization interface retest
+
+Use two test devices and fictitious records only. This development configuration uses a separate tracking store. An earlier build's normal tracking records and the Synthetic Sync lab's records and pairings stay in their original stores. File import is unavailable in this configuration. Pair the normal app afresh for this test.
+
+1. Open **Pumping Dev → Profile → Synchronization** on both devices. Confirm that **Local/IP** and **Remote sync** are selected. To test local-only setup first, turn off Remote sync on both before enabling synchronization. Each device can share and receive after its peer and shared history have both been approved.
+2. On the first device, choose **Show invitation QR**. On the second, use **Scan pairing QR** and approve the physical device. Then scan the second device's response with the first and approve it. Rotate once while the approval is visible if convenient. Both devices should show a shared history review and should still have only their own tracking records.
+3. Review and approve **Merge records** on both devices. Log different fictitious records in the normal Pump, Feeding and Stash tabs. Verify that all changes reach the other device without using **Sync now** for each record. Edit and delete a synthetic record and verify the other device updates. Where records conflict, open the warning beside the sync pill or on the affected record and review the alternatives.
+4. If you started local-only, re-enable Remote sync on both devices while IP still works. Wait for enrollment, then choose **Test remote connection**. A working relay can be confirmed before the second device answers. Disable Local/IP on both after the relay is ready. Close the receiver, log a few fictitious changes on the sender and reopen the receiver. The sender should distinguish changes awaiting the device from changes the device has confirmed.
+5. Pause one side, add an offline change, then resume. Confirm tracking remains usable and the pending change reaches the peer. Check the sync status on Pump, Feeding and Stash. An unavailable peer does not erase the last defensible sync time or clear unconfirmed work.
+6. If anything diverges, save **Export synchronization report** from both devices and note the order of actions, active routes and whether either app was closed. Share reports privately. Unpair only if you want to end this test relationship. Tracking records should remain on each device.
+
+On a Tab S6 or other tablet, explicitly check that **Profile → Synchronization** opens and shows the setup choices. The S21 automation passed this workflow. The Tab S6 passed the physical synchronization and route tests, while its separate Compose setup test timed out at the settings transition.
+
+Replace and household-data synchronization are separate release gates. The build report identifies engineering coverage and what still needs owner acceptance.

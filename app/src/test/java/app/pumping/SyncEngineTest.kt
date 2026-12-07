@@ -27,6 +27,89 @@ class SyncEngineTest {
     private suspend fun exchange(a:Repository,b:Repository){repeat(2){a.sync.groups().reversed().forEach{b.sync.receive(it)};b.sync.groups().reversed().forEach{a.sync.receive(it)}}}
     private fun session(id:String=newId(),start:Long=1000000)=Session(id,start,start+1200000,1200,100000)
 
+    @Test fun initialMergeApprovalIsSymmetricAndVolatileToRecordEdits() = runBlocking {
+        val left = Repository(database())
+        val right = Repository(database())
+        val first = session()
+        val second = session(start = 4_000_000)
+        left.saveSession(first)
+        right.saveSession(second)
+        val lm = left.sync.joinManifest()
+        val rm = right.sync.joinManifest()
+        assertEquals(lm, JoinManifest.read(lm.json()))
+        val approval = mergeApprovalStamp("paired-devices", lm, rm)
+        assertEquals(approval, mergeApprovalStamp("paired-devices", rm, lm))
+        assertNotEquals(approval, mergeApprovalStamp("other-relationship", lm, rm))
+        assertEquals(JoinCounts(1, 1, 0, 0, 0), lm.compare(rm))
+        left.saveSession(first.copy(notes = "Edited after the review"))
+        assertNotEquals(approval, mergeApprovalStamp("paired-devices", left.sync.joinManifest(), rm))
+        assertTrue(runCatching { left.sync.adoptReviewedMerge("new-dataset", lm.stamp) }.isFailure)
+        assertFalse(left.sync.localState().linked)
+        assertEquals("Edited after the review", left.dao.allSessions().single().notes)
+
+        left.sync.adoptReviewedMerge("new-dataset", left.sync.joinManifest().stamp)
+        right.sync.adoptReviewedMerge("new-dataset", rm.stamp)
+        exchange(left, right)
+        assertEquals(setOf(first.id, second.id), left.dao.allSessions().map(Session::id).toSet())
+        assertEquals(left.dao.allSessions(), right.dao.allSessions())
+    }
+
+    @Test fun initialMergeKeepsUnrelatedRecordsAndReviewsAnOldDeletedCopy() = runBlocking {
+        val first = Repository(database())
+        val second = Repository(database())
+        val deleted = session()
+        val independent = session(start = 8_000_000)
+        first.saveSession(deleted)
+        first.deleteSession(deleted.id)
+        second.saveSession(deleted)
+        second.saveSession(independent)
+        first.sync.adoptReviewedMerge("merged", first.sync.joinManifest().stamp)
+        second.sync.adoptReviewedMerge("merged", second.sync.joinManifest().stamp)
+        exchange(first, second)
+        for (repo in listOf(first, second)) {
+            assertEquals(independent, repo.dao.session(independent.id))
+            assertNull(repo.dao.session(deleted.id))
+            assertTrue(repo.db.syncDao().allConflicts().any { it.kind == "DELETE_EDIT" })
+        }
+    }
+
+    @Test fun initialMergeCanJoinAnEmptyHistoryWithoutCopyingAnythingBeforeApproval() = runBlocking {
+        val populated = Repository(database())
+        val empty = Repository(database())
+        val record = session()
+        populated.saveSession(record)
+        val local = empty.sync.joinManifest()
+        val remote = populated.sync.joinManifest()
+        assertEquals(JoinCounts(0, 1, 0, 0, 0), local.compare(remote))
+        assertNull(empty.dao.session(record.id))
+        assertFalse(empty.sync.localState().linked)
+
+        populated.sync.adoptReviewedMerge("empty-join", remote.stamp)
+        empty.sync.adoptReviewedMerge("empty-join", local.stamp)
+        exchange(populated, empty)
+        assertEquals(listOf(record), empty.dao.allSessions())
+        assertEquals(populated.sync.progress(), empty.sync.progress())
+    }
+
+    @Test fun peerStateCoverageRequiresTheCompleteAuthenticatedCutAndExactDigests() = runBlocking {
+        val left = Repository(database())
+        val right = Repository(database())
+        pair(left, right)
+        left.saveSession(session())
+        left.saveSession(session(start = 4_000_000))
+        val cutoff = left.sync.progress()
+        val operations = left.sync.groups()
+        right.sync.receive(operations.last())
+        assertFalse(right.sync.covers(cutoff))
+        right.sync.receive(operations.first())
+        assertTrue(right.sync.covers(cutoff))
+        assertFalse(right.sync.covers(cutoff.copy(tips = emptyMap())))
+        assertFalse(right.sync.covers(cutoff.copy(complete = false)))
+        assertFalse(right.sync.covers(cutoff.copy(dataset = "unrelated")))
+        right.saveSession(session(start = 8_000_000))
+        assertTrue(right.sync.covers(cutoff))
+    }
+
     @Test fun compactedReplicaRecoversDeletionAndInventoryAcrossRestart() = runBlocking {
         val a = Repository(database())
         val b = Repository(database())
