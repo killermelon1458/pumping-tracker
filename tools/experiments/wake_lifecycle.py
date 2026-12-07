@@ -51,6 +51,9 @@ class Ctx:
                "decisions": [ws.fields(l).get("decision") for l in log if " gate decision=" in l],
                "session": session, "initiatorCompleted": bool(result and result.get("completed")),
                "initiatorCompleteMs": (result or {}).get("completeMs"), "responderLog": lines,
+               "initiator": {k: (result or {}).get(k) for k in ("completed", "failure", "openMs", "advertisingMs", "reverseConnects",
+                                                               "reverseFailures", "reverseFailureReasons", "requestsBy", "firstRequestMs",
+                                                               "linkRelease", "sinceProcessStartMs")},
                "responderAfter": ws.after_session(self.rig, self.R)}
         if expect is not None:
             row["expected"] = expect

@@ -27,6 +27,10 @@ ACTIVITY = PACKAGE + "/app.pumping.sync.transport.session.OpenSyncActivity"
 
 def acquire_lock():
     lock = open(bt.LOCK, "a+")
+    if os.environ.get("PUMPING_LOCK_HELD") == "1":
+        # This session's holder process already holds the flock for a whole batch. Unlocking this separate open
+        # file description later is a no-op for the holder's lock.
+        return lock
     started = time.time()
     while True:
         try:
