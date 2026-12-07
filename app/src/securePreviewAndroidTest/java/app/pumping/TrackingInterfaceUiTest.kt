@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -39,6 +40,12 @@ class TrackingInterfaceUiTest {
                 activity.setTurnScreenOn(true)
             }
         }
+        runBlocking {
+            withContext(Dispatchers.Main) {
+                val runtime = TrackingSyncRuntime.get(compose.activity)
+                if (runtime.options.value.enabled) runtime.configure(runtime.options.value.copy(enabled = false))
+            }
+        }
         compose.waitUntil(10_000L) {
             compose.onAllNodesWithTag("tab-profile").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
@@ -56,9 +63,11 @@ class TrackingInterfaceUiTest {
         compose.onNodeWithContentDescription("Remote sync").performClick()
         compose.onNodeWithText("Enable synchronization").performClick()
         compose.waitUntil(10_000L) {
-            compose.onAllNodesWithText("Show invitation QR").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+            compose.onAllNodes(hasText("Show invitation QR") and isEnabled())
+                .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
-        compose.onNodeWithText("Show invitation QR").performClick()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Show invitation QR"))
+        compose.onNodeWithText("Show invitation QR").performSemanticsAction(SemanticsActions.OnClick)
         compose.waitUntil(10_000L) {
             compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Pairing QR"))
                 .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
