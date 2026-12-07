@@ -151,6 +151,8 @@ android {
         sourceSets.getByName("release").manifest.srcFile("src/syncRuntime/AndroidManifest.xml")
         sourceSets.getByName("release").kotlin.directories += listOf("src/syncRuntime/java", "src/secureRelay/java", "src/arqsTransport/java")
         sourceSets.getByName("androidTest").kotlin.directories += "src/secureRelayAndroidTest/java"
+        sourceSets.getByName("testDebug").kotlin.directories += "src/syncRuntimeUnitTest/java"
+        sourceSets.maybeCreate("testRelease").kotlin.directories += "src/syncRuntimeUnitTest/java"
     } else if (securePreviewRepo != null) {
         sourceSets.getByName("debug").kotlin.directories += "src/noSecureRelay/java"
     }

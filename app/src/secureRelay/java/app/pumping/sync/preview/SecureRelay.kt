@@ -29,17 +29,8 @@ internal class SecureRelay(
         var result = ResultCode.SUCCESS
         try {
             for (delivery in if (pollInbox) carrier.poll() else emptyList()) {
-                val packet = delivery.packet
-                if (packet.fromEndpointId != remote || packet.toEndpointId != local ||
-                    delivery.destinationEndpointId != local ||
-                    ArqsCarrier.headers.any { (key, value) -> packet.headers[key] != value }) continue
                 try {
-                    val wire = try {
-                        carrier.envelope(delivery)
-                    } catch (_: app.pumping.sync.transport.TransportException) {
-                        carrier.acknowledge(delivery.deliveryId, AckStatus.RECEIVED)
-                        continue
-                    }
+                    val wire = carrier.envelopeFromPinnedPeer(delivery, local, remote) ?: continue
                     val finished = preview.relayReceive(peer, wire) {
                         submit("receipt:$local:$remote:${delivery.deliveryId}", it)
                     }

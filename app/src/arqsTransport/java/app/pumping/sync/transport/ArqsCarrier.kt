@@ -86,6 +86,19 @@ internal class ArqsCarrier(
         return decode(packet.body, packetBodyBudget)
     }
 
+    suspend fun envelopeFromPinnedPeer(delivery: Delivery, local: UUID, remote: UUID): ByteArray? {
+        val packet = delivery.packet
+        val usable = packet.fromEndpointId == remote && packet.toEndpointId == local &&
+            delivery.destinationEndpointId == local
+        if (usable) {
+            try { return envelope(delivery) }
+            catch (_: TransportException) { /* Permanently invalid carrier frame. */ }
+        }
+        // The authenticated inbox cannot use this delivery. Retaining it can block later messages.
+        acknowledge(delivery.deliveryId, AckStatus.RECEIVED)
+        return null
+    }
+
     /** The caller may acknowledge only after the normative acceptance or custody condition. */
     suspend fun acknowledge(deliveryId: UUID, disposition: AckStatus) =
         measure(Observation.RELAY_ACK, null, { ResultCode.SUCCESS }) {

@@ -3,6 +3,7 @@ package app.pumping
 import android.os.Build
 import android.view.WindowManager
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
@@ -57,7 +58,14 @@ class TrackingInterfaceUiTest {
         compose.waitUntil(10_000L) {
             compose.onAllNodesWithText("Show invitation QR").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
-        compose.onNodeWithText("Show invitation QR").assertExists()
+        compose.onNodeWithText("Show invitation QR").performClick()
+        compose.waitUntil(10_000L) {
+            compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Pairing QR"))
+                .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        }
+        compose.onNodeWithContentDescription("Pairing QR").assertIsDisplayed()
+        compose.onNodeWithText("On the other device, tap Scan pairing QR, scan this invitation, then approve it to show the response code.")
+            .assertIsDisplayed()
         compose.onNodeWithText("Review shared history").assertDoesNotExist()
         pressBack()
         compose.waitUntil(10_000L) {

@@ -11,6 +11,7 @@ import app.pumping.data.feeding
 import app.pumping.data.saveFeeding
 import app.pumping.sync.TrackingSyncStatusStore
 import app.pumping.sync.preview.TrackingSyncRuntime
+import app.pumping.sync.preview.JoinChoice
 import app.pumping.sync.syncHash
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +50,44 @@ class TrackingInterfaceDeviceTest {
             output("sessions", app.repository.dao.allSessions().joinToString("\n") { it.id })
             output("feedings", app.repository.feeding.allFeedings().joinToString("\n") { it.id })
             output("bags", app.repository.dao.allBags().joinToString("\n") { it.id })
+            return@runBlocking
+        }
+
+        if (action == "conflict-edit") {
+            val index = arguments.getString("trackingSide")!!.toInt()
+            withContext(Dispatchers.Main) { runtime.configure(runtime.options.value.copy(paused = true)) }
+            assertTrue(app.repository.sync.localState().linked)
+            val shared = requireNotNull(app.repository.dao.session("replace-source-0"))
+            app.repository.saveSession(shared.copy(notes = "Independent edit $index"))
+            val at = 1_690_000_000_000L + index * 86_400_000L
+            app.repository.saveSession(Session(id = "after-held-operation-$index", start = at,
+                end = at + 60_000, activeSeconds = 60, volume = 37_123))
+            return@runBlocking
+        }
+
+        if (action == "replace-seed") {
+            assertTrue(app.repository.dao.allSessions().isEmpty())
+            val rows = arguments.getString("trackingInitial")!!.toInt()
+            app.repository.sync.change {
+                repeat(rows) { index ->
+                    val start = 1_500_000_000_000 + index * 86_400_000L
+                    val id = if (rows == 1) "replace-local-only" else "replace-source-$index"
+                    app.repository.saveSession(Session(id = id, start = start, end = start + 60_000,
+                        activeSeconds = 60, volume = 30_000, notes = "Checkpoint fixture · ".repeat(6)))
+                }
+                if (rows > 1) {
+                    val at = 1_550_000_000_000L
+                    app.repository.addBag(Allocation(100_000, "Fridge", 4), at)
+                    val bag = app.repository.dao.allBags().single()
+                    app.repository.saveFeeding(Feeding(id = "replace-source-feeding", start = at, total = 20_000),
+                        listOf(FeedingWithdrawalRequest(id = "replace-source-link", bagId = bag.id, amount = 40_000)))
+                    output("bag", bag.id)
+                    val deletion = Session(id = "replace-source-deleted", start = at, end = at + 60_000,
+                        activeSeconds = 60, volume = 31_000)
+                    app.repository.saveSession(deletion)
+                    app.repository.deleteSession(deletion.id)
+                }
+            }
             return@runBlocking
         }
 
@@ -165,6 +204,96 @@ class TrackingInterfaceDeviceTest {
                     } else assertEquals(null, response)
                     assertFalse(app.repository.sync.localState().linked)
                 }
+                "conflict-drain" -> withContext(Dispatchers.Main) {
+                    assertFalse(runtime.options.value.ip)
+                    assertTrue(runtime.hasRelayRoute())
+                    withTimeout(130_000L) {
+                        while (app.repository.dao.session("after-held-operation-0") == null ||
+                            app.repository.dao.session("after-held-operation-1") == null ||
+                            app.repository.db.syncDao().allConflicts().none { it.kind == "STRUCTURAL" } ||
+                            TrackingSyncStatusStore.status.value.pending != 0) delay(400)
+                    }
+                    assertFalse(app.repository.sync.progress().complete)
+                    delay(12_000L)
+                }
+                "reset-identity" -> withContext(Dispatchers.Main) {
+                    val before = app.repository.dao.allSessions().associateBy(Session::id)
+                    val fingerprint = requireNotNull(runtime.fingerprint.value)
+                    runtime.resetIdentity()
+                    assertTrue(fingerprint != runtime.fingerprint.value)
+                    assertFalse(runtime.options.value.enabled)
+                    assertFalse(app.repository.sync.localState().linked)
+                    assertEquals(before, app.repository.dao.allSessions().associateBy(Session::id))
+                    if (mode != "ip") runtime.removeDedicatedTestRelay()
+                }
+                "replace-approve" -> withContext(Dispatchers.Main) {
+                    val preview = withTimeout(75_000L) { runtime.preview.filterNotNull().first() }
+                    assertFalse(app.repository.sync.localState().linked)
+                    assertEquals("replace-local-only", app.repository.dao.allSessions().single().id)
+                    runtime.approveMerge(preview.stamp, JoinChoice.REPLACE) { backup ->
+                        val saved = File(folder, "recovery.json")
+                        saved.writeBytes(backup)
+                        assertTrue(saved.readText().contains("replace-local-only"))
+                    }
+                    output("replacement-approved", "backup-ready")
+                }
+                "replace-interrupt" -> withContext(Dispatchers.Main) {
+                    assertTrue(File(folder, "recovery.json").isFile)
+                    withTimeout(140_000L) {
+                        while (true) {
+                            val partial = withContext(Dispatchers.IO) {
+                                val sql = app.repository.db.openHelper.writableDatabase
+                                sql.query("SELECT count(*) FROM tracking_checkpoint_parts").use { row ->
+                                    check(row.moveToFirst())
+                                    row.getInt(0) > 0
+                                }
+                            }
+                            if (partial) break
+                            delay(125L)
+                        }
+                    }
+                    assertFalse(app.repository.sync.localState().linked)
+                    assertEquals("replace-local-only", app.repository.dao.allSessions().single().id)
+                }
+                "replace-source", "replace-resume" -> withContext(Dispatchers.Main) {
+                    val isSource = action == "replace-source"
+                    if (isSource) {
+                        val preview = withTimeout(100_000L) {
+                            runtime.preview.filterNotNull().first { it.requestedReplacement }
+                        }
+                        assertFalse(preview.counts.comparisonAvailable)
+                        runtime.approveMerge(preview.stamp, JoinChoice.SHARE)
+                    } else {
+                        assertTrue(File(folder, "recovery.json").readText().contains("replace-local-only"))
+                    }
+                    val expected = arguments.getString("trackingFinal")!!.toInt()
+                    withTimeout(230_000L) {
+                        while (true) {
+                            val status = TrackingSyncStatusStore.status.value
+                            val local = app.repository.sync.localState()
+                            val sessions = app.repository.dao.allSessions()
+                            val pages = withContext(Dispatchers.IO) {
+                                app.repository.db.openHelper.writableDatabase.query("SELECT count(*) FROM tracking_checkpoint_parts")
+                                    .use { cursor -> check(cursor.moveToFirst()); cursor.getInt(0) }
+                            }
+                            output("replacement-progress", "linked=${local.linked} sessions=${sessions.size} pending=${status.pending} mutual=${status.mutualAt != null} pages=$pages")
+                            if (local.linked && sessions.size == expected && status.mutualAt != null && status.pending == 0) break
+                            delay(400)
+                        }
+                    }
+                    assertNullRecordRemoved(app)
+                    val bag = app.repository.dao.allBags().single()
+                    val link = app.repository.feeding.allWithdrawals().single()
+                    assertEquals("replace-source-link", link.id)
+                    assertEquals("replace-source-feeding", link.feedingId)
+                    assertEquals(bag.id, link.bagId)
+                    assertTrue(app.repository.dao.deletions().any { it.id == "replace-source-deleted" })
+                    assertEquals(60_000L, app.repository.dao.remaining(bag.id))
+                    val groups = app.repository.sync.groups()
+                    assertEquals("checkpoint", groups.single().kind)
+                    output("journal", syncHash(groups.single().digest))
+                    delay(18_000L)
+                }
                 "name-and-progress" -> withContext(Dispatchers.Main) {
                     val since = arguments.getString("trackingSince")!!.toLong()
                     val expectedName = arguments.getString("trackingPeerName")!!
@@ -231,4 +360,10 @@ class TrackingInterfaceDeviceTest {
             scenario.close()
         }
     }
+    private suspend fun assertNullRecordRemoved(app: PumpingApp) {
+        assertFalse(app.repository.dao.allSessions().any { it.id == "replace-local-only" })
+        assertFalse(app.repository.dao.deletions().any { it.id == "replace-local-only" })
+        assertFalse(app.repository.dao.allSessions().any { it.id == "replace-source-deleted" })
+    }
+
 }

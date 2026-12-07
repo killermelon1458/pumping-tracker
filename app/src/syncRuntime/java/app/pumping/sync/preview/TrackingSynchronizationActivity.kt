@@ -11,6 +11,8 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -54,6 +56,13 @@ class TrackingSynchronizationActivity : ComponentActivity() {
         super.onStop()
     }
 
+    override fun onDestroy() {
+        if (isFinishing && BuildConfig.TRACKING_SYNC) {
+            pairing.offered?.let { TrackingSyncRuntime.get(this).cancelDisplayedInvitation(it) }
+        }
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!BuildConfig.TRACKING_SYNC) {
@@ -87,7 +96,10 @@ class TrackingSynchronizationActivity : ComponentActivity() {
         val pairedName by runtime.pairedName.collectAsStateWithLifecycle()
         var deviceName by rememberSaveable(options.deviceName) { mutableStateOf(options.deviceName) }
         var unpair by rememberSaveable { mutableStateOf(false) }
+        var resetIdentity by rememberSaveable { mutableStateOf(false) }
         var manual by rememberSaveable { mutableStateOf(false) }
+        var replaceReview by rememberSaveable { mutableStateOf<String?>(null) }
+        var replacementBackupStamp by rememberSaveable { mutableStateOf<String?>(null) }
         var manualText by remember { mutableStateOf("") }
         val review = pairing.pendingScan
         fun setReview(value: PairingReview?) { pairing.pendingScan = value }
@@ -100,6 +112,32 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                 catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) { notice = "Could not complete this action. Check the settings and try again." }
                 finally { busy = false }
+            }
+        }
+        val replacementBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+            val stamp = replacementBackupStamp
+            replacementBackupStamp = null
+            if (uri != null && stamp != null) run {
+                runtime.approveMerge(stamp, JoinChoice.REPLACE) { backup ->
+                    withContext(Dispatchers.IO) {
+                        requireNotNull(contentResolver.openOutputStream(uri, "wt")).use { it.write(backup) }
+                        requireNotNull(contentResolver.openInputStream(uri)).use { input ->
+                            val original = java.security.MessageDigest.getInstance("SHA-256").digest(backup)
+                            val saved = java.security.MessageDigest.getInstance("SHA-256")
+                            val buffer = ByteArray(8192)
+                            var bytes = 0L
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                bytes += count
+                                require(bytes <= backup.size)
+                                saved.update(buffer, 0, count)
+                            }
+                            require(bytes == backup.size.toLong() && saved.digest().contentEquals(original))
+                        }
+                    }
+                }
+                notice = "Recovery backup saved. Approve sharing on the other device."
             }
         }
         val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -169,7 +207,7 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                     TextButton(enabled = !busy, onClick = {
                         run { runtime.configure(options.copy(paused = !options.paused)) }
                     }) { Text(if (options.paused) "Resume" else "Pause") }
-                    TextButton(enabled = options.running, onClick = runtime::request) { Text("Sync now") }
+                    TextButton(enabled = options.running, onClick = runtime::requestNow) { Text("Sync now") }
                     if (status.paired) TextButton(enabled = !busy, onClick = { unpair = true }) {
                         Text(if (status.awaitingApproval) "Cancel linking" else "Unpair device")
                     }
@@ -217,8 +255,9 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                     if (!status.paired) {
                         Button(enabled = !busy && fingerprint != null, onClick = {
                             run {
+                                pairing.offered?.let(runtime::cancelDisplayedInvitation)
                                 pairing.offered = runtime.invitation()
-                                pairing.qrInstruction = "On the other device, choose Scan pairing QR and scan this invitation."
+                                pairing.qrInstruction = "On the other device, tap Scan pairing QR, scan this invitation, then approve it to show the response code."
                             }
                         }) { Text("Show invitation QR") }
                         Button(enabled = !busy && fingerprint != null, onClick = {
@@ -230,17 +269,27 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                         TextButton(enabled = !busy, onClick = { manual = true }) { Text("Enter pairing data manually") }
                     }
                     pairing.offered?.let { code ->
-                        Text(pairing.qrInstruction)
-                        val bitmap = remember(code) { pairingQr(code).asImageBitmap() }
-                        val side = (LocalConfiguration.current.screenHeightDp * 0.70f).coerceAtMost(340f).dp
-                        Image(bitmap, "Pairing QR", Modifier.sizeIn(maxWidth = side).fillMaxWidth().aspectRatio(1f))
+                        val qrSection = remember { BringIntoViewRequester() }
+                        Column(Modifier.bringIntoViewRequester(qrSection)) {
+                            Text(pairing.qrInstruction)
+                            val bitmap = remember(code) { pairingQr(code).asImageBitmap() }
+                            val side = (LocalConfiguration.current.screenHeightDp * 0.66f).coerceAtMost(340f).dp
+                            Image(bitmap, "Pairing QR", Modifier.sizeIn(maxWidth = side).fillMaxWidth().aspectRatio(1f))
+                        }
+                        LaunchedEffect(code) {
+                            androidx.compose.runtime.withFrameNanos { }
+                            qrSection.bringIntoView()
+                        }
                         TextButton(onClick = {
                             val card = PairingCard.decode(code)
                             val safe = card.copy(relay = card.relay?.copy(code = null)).encode()
                             getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Pumping pairing data", safe))
                             notice = "Copied. Verify the peer fingerprint independently when exchanging pairing data."
                         }) { Text("Copy pairing data") }
-                        TextButton(onClick = { pairing.offered = null }) { Text("Hide QR") }
+                        TextButton(onClick = {
+                            runtime.cancelDisplayedInvitation(code)
+                            pairing.offered = null
+                        }) { Text("Hide QR") }
                     }
                 }
                 if (options.running && status.awaitingApproval) CardBlock {
@@ -248,19 +297,57 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                     if (preview == null) Text("Waiting for an authenticated history preview from the paired device.")
                     preview?.let { reviewState ->
                         val count = reviewState.counts
-                        Text("${count.existingRows} existing items · ${count.newRows} new · ${count.identicalRows} identical")
-                        Text("${count.differingRows} differing items · ${count.peerDeletionMarkers} deletion markers on the other device")
+                        if (count.comparisonAvailable) {
+                            Text("${count.existingRows} existing items · ${count.newRows} new · ${count.identicalRows} identical")
+                            Text("${count.differingRows} differing items · ${count.peerDeletionMarkers} deletion markers on the other device")
+                        } else {
+                            Text("${count.existingRows} items on this device · ${count.peerRows} on the other device")
+                            Text("${count.peerDeletionMarkers} deletion markers on the other device")
+                            Text("This larger history will be compared during synchronization. Conflicts appear for review.")
+                        }
                         Text("Both devices must approve. Similar entries may need review after the histories are combined.")
-                        Button(enabled = !busy && !reviewState.approved, onClick = {
-                            run { runtime.approveMerge(reviewState.stamp) }
-                        }) { Text(if (reviewState.approved) "Waiting for other device" else "Merge records") }
+                        if (reviewState.approved) Text(when (reviewState.choice) {
+                            JoinChoice.MERGE -> "Merge approved. Waiting for the other device."
+                            JoinChoice.REPLACE -> "Replacement approved. Waiting for the other device's records."
+                            JoinChoice.SHARE -> "Sharing approved. Waiting for the other device to finish replacing its records."
+                        })
+                        if (!reviewState.approved || reviewState.choice != JoinChoice.MERGE) {
+                            Button(enabled = !busy, onClick = { run { runtime.approveMerge(reviewState.stamp) } }) {
+                                Text("Merge records")
+                            }
+                        }
+                        if (!reviewState.approved || reviewState.choice != JoinChoice.REPLACE) {
+                            TextButton(enabled = !busy, onClick = { replaceReview = reviewState.stamp }) {
+                                Text("Replace this device's records")
+                            }
+                        }
+                        if (reviewState.requestedReplacement && (!reviewState.approved || reviewState.choice != JoinChoice.SHARE)) {
+                            Text("The other device asked to replace its history with yours. Your own records will be kept.")
+                            TextButton(enabled = !busy, onClick = {
+                                run { runtime.approveMerge(reviewState.stamp, JoinChoice.SHARE) }
+                            }) { Text("Share this device's history") }
+                        }
                     }
                 }
             }
+            TextButton(enabled = !busy, onClick = { resetIdentity = true }) { Text("Reset synchronization identity") }
             TextButton(enabled = !busy, onClick = { export.launch("pumping-synchronization-report.json") }) {
                 Text("Export synchronization report")
             }
             notice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        }
+        replaceReview?.let { stamp ->
+            AlertDialog(
+                onDismissRequest = { replaceReview = null },
+                title = { Text("Replace this device's records?") },
+                text = { Text("This device will adopt the other device's shared tracking history. Save a recovery backup of your current records first. The other device must also approve.") },
+                confirmButton = { TextButton(onClick = {
+                    replaceReview = null
+                    replacementBackupStamp = stamp
+                    replacementBackup.launch("Pumping-before-replacement-" + System.currentTimeMillis() + ".json")
+                }) { Text("Save backup and request replacement") } },
+                dismissButton = { TextButton(onClick = { replaceReview = null }) { Text("Cancel") } },
+            )
         }
         if (manual) AlertDialog(onDismissRequest = { manual = false; manualText = "" },
             title = { Text("Enter pairing data") },
@@ -281,10 +368,24 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                     pairing.scanned = null
                     run {
                         pairing.offered = runtime.approve(scan.text)
-                        pairing.qrInstruction = "On the inviting device, scan this response to finish verifying the connection."
+                        pairing.qrInstruction = "On the device that showed the invitation, tap Scan pairing QR and scan this response. Approve the response there to finish pairing."
                     }
                 })
         }
+        if (resetIdentity) AlertDialog(
+            onDismissRequest = { resetIdentity = false },
+            title = { Text("Reset synchronization identity?") },
+            text = { Text("Your tracking records stay on this device. The current pairing will end, and you will need to pair again to share changes.") },
+            confirmButton = { TextButton(onClick = {
+                resetIdentity = false
+                run {
+                    runtime.resetIdentity()
+                    pairing.offered = null
+                    notice = "Synchronization identity reset. Enable synchronization to pair again."
+                }
+            }) { Text("Reset identity") } },
+            dismissButton = { TextButton(onClick = { resetIdentity = false }) { Text("Cancel") } },
+        )
         if (unpair) AlertDialog(onDismissRequest = { unpair = false }, title = { Text("Disconnect this device?") },
             text = { Text("Your records stay on this device. Disconnecting cannot erase records the other device already received.") },
             confirmButton = { TextButton(onClick = {

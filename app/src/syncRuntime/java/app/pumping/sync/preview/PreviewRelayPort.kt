@@ -15,7 +15,12 @@ internal interface PreviewRelayPort {
     fun hasRoute(peer: RelationshipId): Boolean
     suspend fun confirmRelay(): Boolean = false
     suspend fun sendConnectionTest(replica: SecurePreview, peer: RelationshipId, challenge: java.util.UUID): Boolean = false
-    suspend fun revokeRoute(peer: RelationshipId) = Unit
+    suspend fun queueRouteRevocation(peer: RelationshipId? = null) = Unit
+    suspend fun retryRouteCleanup(peer: RelationshipId? = null, force: Boolean = false) = Unit
+    suspend fun revokeRoute(peer: RelationshipId) {
+        queueRouteRevocation(peer)
+        retryRouteCleanup(force = true)
+    }
     suspend fun removeTestIdentity() = Unit
     suspend fun invite(): RelayHint?
     suspend fun approve(peer: RelationshipId, hint: RelayHint?, responding: Boolean): RelayHint?

@@ -1,6 +1,7 @@
 package app.pumping.sync
 
 import app.pumping.data.Repository
+import androidx.room.withTransaction
 import java.util.UUID
 
 /** Recovers business rows from the temporary 1.6.13-dev store without adopting its peer or credentials. */
@@ -9,9 +10,27 @@ internal suspend fun interfaceRecoveryEventId(target: Repository): String {
     return UUID.nameUUIDFromBytes("pumping/tracking-store-upgrade/1/$replica".encodeToByteArray()).toString()
 }
 
-internal suspend fun recoverTrackingStore(target: Repository, source: Repository) {
+private fun hasLocalRecoveryMarker(target: Repository): Boolean {
+    val sql = target.db.openHelper.writableDatabase
+    sql.execSQL("CREATE TABLE IF NOT EXISTS tracking_store_migrations (name TEXT PRIMARY KEY NOT NULL)")
+    return sql.query("SELECT 1 FROM tracking_store_migrations WHERE name='interface-v14'").use { it.moveToFirst() }
+}
+
+internal suspend fun trackingStoreRecoveryComplete(target: Repository): Boolean = target.db.withTransaction {
+    if (hasLocalRecoveryMarker(target)) return@withTransaction true
+    if (target.db.syncDao().importEvent(interfaceRecoveryEventId(target)) == null) return@withTransaction false
+    markRecoveredLocally(target)
+    true
+}
+
+private fun markRecoveredLocally(target: Repository) {
+    target.db.openHelper.writableDatabase.execSQL(
+        "INSERT OR IGNORE INTO tracking_store_migrations VALUES ('interface-v14')")
+}
+
+internal suspend fun recoverTrackingStore(target: Repository, source: Repository) = target.db.withTransaction {
+    if (trackingStoreRecoveryComplete(target)) return@withTransaction
     val eventId = interfaceRecoveryEventId(target)
-    if (target.db.syncDao().importEvent(eventId) != null) return
     val rows = source.syncBusinessSnapshot()
     val snapshot = SyncRows.snapshot(source.db).values.associateByTo(linkedMapOf(), SyncRow::token)
     for (index in 0 until rows.length()) {
@@ -22,4 +41,5 @@ internal suspend fun recoverTrackingStore(target: Repository, source: Repository
     val event = SyncImportEvent(eventId, "tracking-store-upgrade", 1, fingerprint,
         System.currentTimeMillis(), false)
     target.sync.acceptImport(event, snapshot.values.toList(), restoreDeleted = true, preserveCompeting = true)
+    markRecoveredLocally(target)
 }

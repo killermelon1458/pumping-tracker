@@ -329,11 +329,15 @@ fun SettingsDetail(
             else -> {
                 Text(
                     if (BuildConfig.TRACKING_SYNC) {
-                        "Optional synchronization sends encrypted updates to your paired device, directly or through the remote relay. Android system backups are disabled."
+                        "Tracking stays on this device until you choose to synchronize or export it. Synchronization sends end-to-end encrypted tracking records to the device you approve. Device settings, timers and reminders stay local. Android system backups are disabled."
                     } else {
                         "Pumping stores your sessions, milk inventory and settings locally. No account, advertisements or automatic telemetry. Android system backups are disabled for these sensitive records."
                     }
                 )
+                if (BuildConfig.TRACKING_SYNC) {
+                    Text("Remote sync temporarily queues encrypted updates until the paired device connects. The relay can see addresses, routing identifiers, timing and message sizes. Choose Local/IP only to avoid the relay.")
+                    Text("Unpairing stops further sharing from this device. Copies already received can remain on the other device. If a device's long-term key is stolen, earlier encrypted messages retained elsewhere may be exposed.")
+                }
                 Text(
                     "You control backup files. Exported JSON and CSV files contain private records and are not encrypted by Pumping. Store them securely."
                 )

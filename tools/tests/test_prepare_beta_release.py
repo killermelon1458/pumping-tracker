@@ -11,7 +11,7 @@ import prepare_beta_release as release
 class ReleaseVerificationTests(unittest.TestCase):
     def badging(self):
         return (f"package: name='{release.APP_ID}' versionCode='{release.VERSION_CODE}' versionName='{release.VERSION_NAME}' compileSdkVersion='37'\n"
-                "minSdkVersion:'26'\ntargetSdkVersion:'36'\napplication-label:'Pumping'\n")
+                "minSdkVersion:'26'\ntargetSdkVersion:'36'\napplication-label:'Pumping'\nlaunchable-activity: name='app.pumping.MainActivity'\n")
     def manifest(self):
         return '\n'.join(release.COMPONENTS)
     def test_expected_identity_and_components(self):
@@ -30,6 +30,18 @@ class ReleaseVerificationTests(unittest.TestCase):
         for text, manifest in [(self.badging().replace("minSdkVersion:'26'", "minSdkVersion:'28'"), self.manifest()), (self.badging()+"maxSdkVersion:'36'", self.manifest()), (self.badging(), '')]:
             with self.subTest(text=text), self.assertRaises(release.VerificationError):
                 release.verify_identity(text, manifest)
+    def test_laboratory_and_secondary_launcher_are_rejected(self):
+        with self.assertRaises(release.VerificationError):
+            release.verify_identity(self.badging() + "launchable-activity: name='Other'\n", self.manifest())
+        with self.assertRaises(release.VerificationError):
+            release.verify_identity(self.badging(), self.manifest() + "\napp.pumping.sync.transport.TransportLabActivity")
+
+    def test_synchronization_candidate_requires_the_normal_runtime(self):
+        with self.assertRaises(release.VerificationError):
+            release.verify_identity(self.badging(), self.manifest(), require_sync=True)
+        manifest = self.manifest() + "\nTrackingSynchronizationActivity\nTrackingSyncLifecycle\nTrackingSyncJob"
+        release.verify_identity(self.badging(), manifest, require_sync=True)
+
     def test_certificate_must_match_recorded_permanent_fingerprint(self):
         digest='ab'*32
         self.assertEqual(digest, release.verify_certificate('Signer #1 certificate SHA-256 digest: '+digest, digest.upper()))
@@ -43,7 +55,7 @@ class ReleaseVerificationTests(unittest.TestCase):
     def test_backups_and_test_code_cannot_be_packaged(self):
         with tempfile.TemporaryDirectory() as tmp:
             apk=pathlib.Path(tmp)/'synthetic-test.zip'
-            for name, content in [('assets/synthetic_fixture.pumping', b'synthetic'), ('classes.dex', b'Lapp/pumping/SyntheticBackupProvider;'), ('classes.dex', b'Landroidx/compose/ui/test/junit4/Test;')]:
+            for name, content in [('assets/synthetic_fixture.pumping', b'synthetic'), ('classes.dex', b'Lapp/pumping/SyntheticBackupProvider;'), ('classes.dex', b'Lapp/pumping/sync/preview/SecureLabFixturesKt;'), ('classes.dex', b'Landroidx/compose/ui/test/junit4/Test;')]:
                 with zipfile.ZipFile(apk, 'w') as archive:
                     archive.writestr(name, content)
                 with self.subTest(name=name), self.assertRaises(release.VerificationError):

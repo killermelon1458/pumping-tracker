@@ -233,18 +233,58 @@ class SyncEngine(private val repo:Repository) {
             (0 until groups.length()).map(groups::getString)
         }.toSet()
         val snapshot = SyncRows.snapshot(db).values.filterNot { it.table == "sync_reviews" && it.key in decided }
+        makeCheckpoint(local.dataset, clock, snapshot, all.filterNot { it.id in suppressed })
+    }
+
+    private fun makeCheckpoint(
+        dataset: String, cut: Map<String, Long>, snapshot: List<SyncRow>, groups: List<SyncGroup>,
+    ): SyncGroup {
         val liveBags = snapshot.filter { it.table == "bags" }
             .mapTo(mutableSetOf()) { JSONObject(requireNotNull(it.value)).getString("id") }
-        val links = inventoryLinks(all.filterNot { it.id in suppressed })
+        val links = inventoryLinks(groups)
             .map { it.filter(liveBags::contains).sorted() }.filter { it.size > 1 }
             .distinct().sortedBy { stableJson(JSONArray(it)) }
         val payload = JSONObject()
-            .put("rows", JSONArray(snapshot.sortedBy { it.token }.map { it.json() }))
+            .put("rows", JSONArray(snapshot.sortedBy(SyncRow::token).map(SyncRow::json)))
             .put("inventoryLinks", JSONArray(links))
-        val id = syncHash(stableJson(JSONArray(listOf(local.dataset, JSONObject(clock), payload))))
-        val checkpoint = SyncGroup(id, local.dataset, "checkpoint", 0, stableJson(JSONObject(clock)),
+        val id = syncHash(stableJson(JSONArray(listOf(dataset, JSONObject(cut), payload))))
+        val checkpoint = SyncGroup(id, dataset, "checkpoint", 0, stableJson(JSONObject(cut)),
             stableJson(payload), "", "checkpoint")
-        checkpoint.copy(digest = digest(checkpoint))
+        return checkpoint.copy(digest = digest(checkpoint))
+    }
+
+    /** The approved source keeps its history and establishes the root of the new dataset. */
+    internal suspend fun startReviewedReplacement(dataset: String, reviewed: JoinManifest): SyncGroup = db.withTransaction {
+        val old = initialize()
+        require(!old.linked && old.dataset != dataset && currentJoinManifest() == reviewed) {
+            "The source history changed. Review the replacement again."
+        }
+        val groups = dao.groups(old.dataset)
+        require(dao.allConflicts().isEmpty() && !dao.hasUnappliedGroups(old.dataset)) {
+            "Resolve source conflicts before sharing a replacement history."
+        }
+        val snapshot = SyncRows.snapshot(db).values.toList()
+        val checkpoint = makeCheckpoint(dataset, frontier(dependencyReady(groups)), snapshot, groups)
+        dao.local(old.copy(dataset = dataset, epoch = newId(), sequence = 0, linked = true))
+        installCheckpoint(checkpoint)
+        checkpoint
+    }
+
+    /** The caller has authenticated both directional approvals and saved the recipient's recovery backup. */
+    internal suspend fun installReviewedReplacement(
+        checkpoint: SyncGroup, dataset: String, recipient: JoinManifest, source: JoinManifest,
+    ) = db.withTransaction {
+        val old = initialize()
+        require(!old.linked && old.dataset != dataset && currentJoinManifest() == recipient) {
+            "This device's history changed. Review the replacement again."
+        }
+        require(checkpoint.dataset == dataset && checkpoint.kind == "checkpoint" &&
+            checkpoint.origin == "checkpoint" && checkpoint.sequence == 0L && checkpoint.digest == digest(checkpoint))
+        require(context(checkpoint).values.all { it > 0 } && source.matches(rows(checkpoint))) {
+            "The source history does not match the approved replacement."
+        }
+        dao.local(old.copy(dataset = dataset, epoch = newId(), sequence = 0, linked = true))
+        installCheckpoint(checkpoint)
     }
 
     /** The trusted caller supplies the exact checkpoint digest durably acknowledged by every active peer. */
@@ -398,6 +438,9 @@ class SyncEngine(private val repo:Repository) {
         return try {db.withTransaction {withContext(Capturing(db)) {
             val local=initialize();require(group.dataset==local.dataset){"Wrong dataset"}
             dao.receipt(group.id)?.let {require(it.digest==group.digest){"Operation identity was reused with different content"};existing();return@withContext it}
+            require(group.origin.substringBefore('/') != local.replica) {
+                "A received operation cannot author local history"
+            }
             val floor = dao.checkpointHeader(local.dataset)?.value?.let(::context).orEmpty()
             require(group.sequence > (floor[group.origin] ?: 0)) { "Operation predates the retained checkpoint" }
             val dependencies = context(group)

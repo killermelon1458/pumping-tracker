@@ -47,7 +47,7 @@ def verify_certificate(output, expected):
     return fingerprint(values[0])
 
 
-def verify_identity(badging, manifest):
+def verify_identity(badging, manifest, require_sync=False):
     package = re.search(r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'", badging, re.M)
     if not package or package.groups() != (APP_ID, str(VERSION_CODE), VERSION_NAME):
         raise VerificationError("APK application ID or release version does not match the intended release.")
@@ -68,8 +68,17 @@ def verify_identity(badging, manifest):
             raise VerificationError("APK manifest enables a development-only flag.")
     if any(component not in manifest for component in COMPONENTS):
         raise VerificationError("APK manifest does not register the expected application/activity/alarm components.")
-    if "SyntheticBackupProvider" in manifest or "SyntheticTestApplication" in manifest:
-        raise VerificationError("APK registers a test-only component.")
+    forbidden = ("SyntheticBackupProvider", "SyntheticTestApplication", "SyntheticTestRunner",
+                 "TrackingQualificationRunner", "SecurePreviewActivity", "PreviewResumeReceiver",
+                 "PreviewSyncJob", "TransportLabActivity")
+    if any(component in manifest for component in forbidden):
+        raise VerificationError("APK registers a test or laboratory component.")
+    if re.findall(r"^launchable-activity: name='([^']+)'", badging, re.M) != ["app.pumping.MainActivity"]:
+        raise VerificationError("Production APK requires exactly one normal Pumping launcher.")
+    if require_sync:
+        runtime = ("TrackingSynchronizationActivity", "TrackingSyncLifecycle", "TrackingSyncJob")
+        if any(component not in manifest for component in runtime):
+            raise VerificationError("This candidate must include the normal synchronization runtime.")
     return {"application_id": APP_ID, "version_name": VERSION_NAME, "version_code": VERSION_CODE,
             "min_sdk": minimum, "target_sdk": 36, "compile_sdk": 37, "debuggable": False}
 
@@ -77,7 +86,10 @@ def verify_identity(badging, manifest):
 def verify_contents(apk):
     forbidden_descriptors = (
         b"Lapp/pumping/SyntheticBackupProvider;", b"Lapp/pumping/SyntheticTestRunner;",
-        b"Lapp/pumping/SyntheticTestApplication;", b"Landroidx/compose/ui/test/",
+        b"Lapp/pumping/SyntheticTestApplication;", b"Lapp/pumping/TrackingQualificationRunner;",
+        b"Lapp/pumping/sync/preview/SecurePreviewActivity;", b"Lapp/pumping/sync/preview/SecureLabFixturesKt;",
+        b"Lapp/pumping/sync/transport/TransportLabActivity;", b"Lapp/pumping/sync/preview/PreviewSyncJob;",
+        b"Landroidx/compose/ui/test/",
         b"Lorg/robolectric/",
     )
     with zipfile.ZipFile(apk) as archive:
@@ -119,6 +131,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apk", type=Path, required=True)
     parser.add_argument("--certificate-sha256", required=True, help="Permanent certificate fingerprint recorded independently of this APK")
+    parser.add_argument("--require-sync", action="store_true", help="Require the production synchronization components")
     parser.add_argument("--sdk", help="Android SDK directory, if not configured locally")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
@@ -129,7 +142,8 @@ def main():
             raise VerificationError("The requested signed release APK does not exist.")
         certificate = verify_certificate(run([str(signer), "verify", "--verbose", "--print-certs", str(args.apk)]), expected)
         identity = verify_identity(run([str(aapt), "dump", "badging", str(args.apk)]),
-                                   run([str(aapt), "dump", "xmltree", str(args.apk), "--file", "AndroidManifest.xml"]))
+                                   run([str(aapt), "dump", "xmltree", str(args.apk), "--file", "AndroidManifest.xml"]),
+                                   require_sync=args.require_sync)
         verify_contents(args.apk)
         sha = hashlib.sha256(args.apk.read_bytes()).hexdigest()
         commit = run(["git", "-C", str(root), "rev-parse", "HEAD"]).strip()

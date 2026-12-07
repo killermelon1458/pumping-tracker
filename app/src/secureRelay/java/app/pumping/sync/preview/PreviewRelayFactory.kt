@@ -45,6 +45,7 @@ internal class OperationalPreviewRelay(
     private val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     override val routeChanges = changes.asSharedFlow()
     private val enrollment = Mutex()
+    private var nextCleanup = 0L
 
     private fun peerKey(peer: RelationshipId) = "peer:${peer.toHex()}"
     private fun repairKey(peer: RelationshipId) = "repair:${peer.toHex()}"
@@ -175,6 +176,9 @@ internal class OperationalPreviewRelay(
     override suspend fun cycle(replica: SecurePreview, submitPending: Boolean, pollInbox: Boolean, checkProgress: Boolean): Boolean = withContext(Dispatchers.IO) {
         if (!enabled()) return@withContext false
         val peer = replica.activeRelationshipOrNull() ?: return@withContext false
+        try { kotlinx.coroutines.withTimeoutOrNull(2_000L) { retryRouteCleanup(peer) } }
+        catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (_: Exception) { metric(Observation.RELAY_PEER_ROUTE, ResultCode.PENDING) }
         val remote = if (hasRoute(peer)) preferences.getString(peerKey(peer), null)?.let(UUID::fromString) else null
         if (remote == null) {
             metric(Observation.RELAY_ELIGIBILITY, ResultCode.UNAVAILABLE)
@@ -223,15 +227,48 @@ internal class OperationalPreviewRelay(
         true
     }
 
-    override suspend fun revokeRoute(peer: RelationshipId) = withContext(Dispatchers.IO) {
-        val key = "peer:${peer.toHex()}"
-        val remote = preferences.getString(key, null)?.let(UUID::fromString) ?: return@withContext
-        val (server, identity) = requireNotNull(load())
-        client(server, identity.apiKey).use { arqs ->
-            arqs.listLinks().filter { it.binding(identity.defaultEndpointId, remote) }
-                .forEach { arqs.revokeLink(it.linkId) }
+    override suspend fun queueRouteRevocation(peer: RelationshipId?) = withContext(Dispatchers.IO) {
+        enrollment.withLock {
+            val entries = preferences.all.filterKeys { key ->
+                if (peer == null) key.startsWith("peer:") else key == peerKey(peer)
+            }
+            val edit = preferences.edit()
+            entries.forEach { (key, value) ->
+                (value as? String)?.let { edit.putBoolean("revoke:$it", true) }
+                edit.remove(key).remove("repair:" + key.substringAfter(':'))
+            }
+            check(edit.commit())
         }
-        check(preferences.edit().remove(key).remove(repairKey(peer)).commit())
+    }
+
+    override suspend fun retryRouteCleanup(peer: RelationshipId?, force: Boolean) = withContext(Dispatchers.IO) {
+        enrollment.withLock {
+            if (!enabled()) return@withLock
+            val now = syncClock()
+            if (!force && now < nextCleanup) return@withLock
+            val known = peer?.let { preferences.getString(peerKey(it), null) }
+            val queued = preferences.all.keys.filter { it.startsWith("revoke:") }
+            if (queued.isEmpty() && known == null) return@withLock
+            nextCleanup = now + 60_000L
+            val (server, identity) = load() ?: return@withLock
+            val local = identity.defaultEndpointId
+            client(server, identity.apiKey).use { arqs ->
+                arqs.listLinks().forEach { link ->
+                    if (!link.status.equals("active", true)) return@forEach
+                    val other = when (local) {
+                        link.endpointAId -> link.endpointBId
+                        link.endpointBId -> link.endpointAId
+                        else -> return@forEach
+                    }.toString()
+                    if (other != known && ("revoke:$other" in queued || known != null)) {
+                        arqs.revokeLink(link.linkId)
+                    }
+                }
+            }
+            val edit = preferences.edit()
+            queued.forEach(edit::remove)
+            check(edit.commit())
+        }
     }
 
     override suspend fun removeTestIdentity() = withContext(Dispatchers.IO) {

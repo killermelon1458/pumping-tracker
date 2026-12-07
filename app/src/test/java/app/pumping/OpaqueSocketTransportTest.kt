@@ -94,6 +94,34 @@ class OpaqueSocketTransportTest {
         }
     }
 
+    @Test fun occupiedInboundWorkersLeaveOutboundConnectionAvailable() = runBlocking {
+        val entered = java.util.concurrent.CountDownLatch(4)
+        val release = java.util.concurrent.CountDownLatch(1)
+        OpaqueSocketTransport(deadlineMillis = 4_000).use { local ->
+            OpaqueSocketTransport().use { remote ->
+                local.listen(loopback, 0) {
+                    entered.countDown()
+                    release.await(3, java.util.concurrent.TimeUnit.SECONDS)
+                    it
+                }.use { localListener ->
+                    remote.listen(loopback, 0) { it }.use { remoteListener ->
+                        val sockets = List(4) { java.net.Socket(loopback, localListener.port) }
+                        try {
+                            sockets.forEach { socket ->
+                                OpaqueFrame.write(java.io.DataOutputStream(socket.getOutputStream()), sample)
+                            }
+                            assertTrue(entered.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                            assertArrayEquals(sample, local.route(RouteKind.IP, "127.0.0.1", remoteListener.port).exchange(sample))
+                        } finally {
+                            release.countDown()
+                            sockets.forEach(java.net.Socket::close)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     @Test fun lostReplyRetriesTheSameMessageThroughAnotherRoute() = runBlocking {
         val received = mutableListOf<ByteArray>()
         val metrics = mutableListOf<ObservationEvent>()

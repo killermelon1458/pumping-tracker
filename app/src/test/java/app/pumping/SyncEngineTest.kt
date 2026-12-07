@@ -54,6 +54,60 @@ class SyncEngineTest {
         assertEquals(left.dao.allSessions(), right.dao.allSessions())
     }
 
+    @Test fun replacementPreservesSourceLedgerAndRejectsAStaleRecipientReview() = runBlocking {
+        val source = Repository(database())
+        val recipient = Repository(database())
+        val initial = session(start = 1_000_000)
+        val removed = session(start = 5_000_000)
+        val localOnly = session(start = 9_000_000)
+        source.saveSession(initial)
+        source.saveSession(removed)
+        source.deleteSession(removed.id)
+        source.addBag(Allocation(90_000, "Fridge", 4), 2_000_000)
+        val bag = source.dao.allBags().single()
+        val feeding = Feeding(start = 4_000_000, total = 29_000)
+        source.saveFeeding(feeding, listOf(FeedingWithdrawalRequest(bagId = bag.id, amount = 32_000)))
+        val withdrawal = source.feeding.allWithdrawals().single()
+        recipient.saveSession(localOnly)
+        val reviewedSource = source.sync.joinManifest()
+        val stale = recipient.sync.joinManifest()
+        recipient.saveSession(localOnly.copy(notes = "Unsent edit after approval"))
+        val reviewedRecipient = recipient.sync.joinManifest()
+        val replacement = source.sync.startReviewedReplacement("replacement", reviewedSource)
+
+        assertTrue(runCatching {
+            recipient.sync.installReviewedReplacement(replacement, "replacement", stale, reviewedSource)
+        }.isFailure)
+        assertFalse(recipient.sync.localState().linked)
+        assertEquals("Unsent edit after approval", recipient.dao.session(localOnly.id)?.notes)
+        assertTrue(runCatching {
+            recipient.sync.installReviewedReplacement(replacement.copy(payload = "{}"), "replacement",
+                reviewedRecipient, reviewedSource)
+        }.isFailure)
+        recipient.sync.installReviewedReplacement(replacement, "replacement", reviewedRecipient, reviewedSource)
+        assertEquals(source.sync.progress(), recipient.sync.progress())
+        assertEquals(listOf(initial), source.dao.allSessions())
+        assertEquals(listOf(initial), recipient.dao.allSessions())
+        assertEquals(listOf(withdrawal), recipient.feeding.allWithdrawals())
+        assertEquals(58_000L, recipient.dao.remaining(bag.id))
+        assertEquals(setOf(removed.id), recipient.dao.deletions().map { it.id }.toSet())
+        assertEquals(listOf("checkpoint"), recipient.sync.groups().map { it.kind })
+    }
+
+    @Test fun largeJoinReviewIsBoundedAndStillBindsEveryReviewedRow() {
+        val replica = SyncLocal(replica = "reviewer", epoch = "initial", dataset = "review")
+        val rows = List(900) { index ->
+            SyncRow("sessions", SyncRows.key("sessions", "session-$index"),
+                org.json.JSONObject().put("id", "session-$index").put("note", "synthetic".repeat(32)).toString())
+        }
+        val manifest = JoinManifest.from(replica, rows)
+        assertEquals(manifest, JoinManifest.read(manifest.json()))
+        assertTrue(manifest.json().toString().encodeToByteArray().size < 1024)
+        assertTrue(manifest.matches(rows))
+        assertFalse(manifest.matches(rows.dropLast(1)))
+        assertNotEquals(manifest.stamp, JoinManifest.from(replica, rows.dropLast(1)).stamp)
+    }
+
     @Test fun initialMergeKeepsUnrelatedRecordsAndReviewsAnOldDeletedCopy() = runBlocking {
         val first = Repository(database())
         val second = Repository(database())
@@ -215,8 +269,15 @@ class SyncEngineTest {
         previousInstance.saveSession(session(start = 18000000))
         val next = previousInstance.sync.groups().single { it.kind != "checkpoint" }
         assertEquals(3L, next.sequence)
-        a.sync.receive(next)
-        assertEquals(a.dao.allSessions().toSet(), previousInstance.dao.allSessions().toSet())
+        // A stale instance can resume its writer, but two concurrently active instances
+        // of the same replica cannot accept each other's newly authored operations.
+        assertTrue(runCatching { a.sync.receive(next) }.isFailure)
+        assertEquals(2, a.dao.allSessions().size)
+        val independentPeer = Repository(database())
+        independentPeer.sync.adoptDataset(oldIdentity.dataset)
+        independentPeer.sync.recoverCheckpoint(cut)
+        assertEquals("applied", independentPeer.sync.receive(next).outcome)
+        assertEquals(independentPeer.dao.allSessions().toSet(), previousInstance.dao.allSessions().toSet())
     }
 
     @Test fun linkedRestoreAfterCompactionRequiresResolution() = runBlocking {

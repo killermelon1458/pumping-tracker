@@ -23,11 +23,21 @@ def main():
                         help="Unpair the interrupted fixture while retaining its original synthetic records")
     parser.add_argument("--existing-history", action="store_true",
                         help="Qualify the already populated dedicated test stores, including names and status")
+    parser.add_argument("--replace", action="store_true",
+                        help="Replace the second dedicated synthetic history from the first")
+    parser.add_argument("--interrupt-replacement", action="store_true",
+                        help="Stop the replacement recipient after it has staged checkpoint pages")
+    parser.add_argument("--verify-conflict-custody", action="store_true",
+                        help="After ARQS replacement verify concurrent edits and following independent records")
     parser.add_argument("--keep-pair", action="store_true", help="Keep the qualified pair for follow-up testing")
     parser.add_argument("--late-relay", action="store_true",
                         help="Use the existing qualified IP pair for late ARQS enrollment and offline delivery")
     parser.add_argument("--adb", default="/home/obtuse/Android/Sdk/platform-tools/adb")
     args = parser.parse_args()
+    if args.interrupt_replacement and not args.replace:
+        parser.error("--interrupt-replacement requires --replace")
+    if args.verify_conflict_custody and (not args.replace or args.mode != "relay"):
+        parser.error("--verify-conflict-custody requires --replace --mode relay")
     devices = (args.first, args.second)
     if args.first == args.second:
         parser.error("Two dedicated devices are required")
@@ -110,6 +120,11 @@ def main():
         return
 
     print(f"{args.mode} normal-interface fixture {slot}", flush=True)
+    if args.replace:
+        if args.existing_history or args.reuse_seed or args.late_relay:
+            parser.error("--replace requires two unused synthetic stores")
+        initial = {args.first: 530, args.second: 1}
+        final["sessions"] = 530
     if args.existing_history:
         for serial in devices:
             action(serial, "snapshot")
@@ -119,7 +134,9 @@ def main():
             if kind == "sessions":
                 initial.update(zip(devices, map(len, ids)))
     for index, serial in enumerate(devices):
-        if args.reuse_seed or args.existing_history:
+        if args.replace:
+            action(serial, "replace-seed")
+        elif args.reuse_seed or args.existing_history:
             action(serial, "unpair")
         else:
             action(serial, "seed", "-e", "trackingStart", str(1_700_000_000_000 + index * 30 * 86_400_000))
@@ -128,7 +145,19 @@ def main():
     action(args.second, "respond")
     transfer(args.second, args.first)
     action(args.first, "complete")
-    parallel("review", args.mode)
+    if args.replace:
+        # The source must remain awake to exchange authenticated preview metadata.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            sharing = pool.submit(action, args.first, "replace-source")
+            action(args.second, "replace-approve")
+            if args.interrupt_replacement:
+                action(args.second, "replace-interrupt")
+            adb(args.second, "shell", "am", "force-stop", PACKAGE)
+            receiving = pool.submit(action, args.second, "replace-resume")
+            receiving.result()
+            sharing.result()
+    else:
+        parallel("review", args.mode)
     if read(args.first, "journal") != read(args.second, "journal"):
         raise RuntimeError("The durable journals diverged")
     for serial in devices:
@@ -146,10 +175,14 @@ def main():
                       for i, serial in enumerate(devices)]
             for trial in trials:
                 trial.result()
+    if args.verify_conflict_custody:
+        for side, serial in enumerate(devices):
+            action(serial, "conflict-edit", "-e", "trackingSide", str(side))
+        parallel("conflict-drain", args.mode)
     # The normal interface uses real durable pairing and authorized test routes.
     if not args.keep_pair:
         for serial in devices:
-            action(serial, "unpair")
+            action(serial, "reset-identity" if args.verify_conflict_custody else "unpair")
     print("Matching restarted journals, linked inventory and no pending work verified.", flush=True)
 
 

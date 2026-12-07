@@ -49,10 +49,11 @@ internal object OpaqueFrame {
         output.flush()
     }
 
-    fun read(input: DataInputStream): ByteArray {
+    fun read(input: DataInputStream, onValidHeader: () -> Unit = {}): ByteArray {
         if (input.readInt() != MAGIC) throw TransportException(TransportFailure.INVALID_FRAME)
         val size = input.readInt()
         validateLength(size)
+        onValidHeader()
         return ByteArray(size).also(input::readFully)
     }
 
@@ -66,10 +67,12 @@ internal class OpaqueSocketTransport(
     private val observe: (ObservationEvent) -> Unit = {},
 ) : Closeable {
     init { require(deadlineMillis > 0) }
-    private val sockets = mutableSetOf<Socket>()
+    private val outgoing = mutableSetOf<Socket>()
+    private val incoming = mutableSetOf<Socket>()
     private val listeners = mutableSetOf<ServerSocket>()
     private val deadlines = ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
     private val transfers = ThreadPoolExecutor(4, 4, 0, MILLISECONDS, ArrayBlockingQueue(4))
+    private val incomingTransfers = ThreadPoolExecutor(4, 4, 0, MILLISECONDS, ArrayBlockingQueue(4))
     private var closed = false
 
     fun route(kind: RouteKind, host: String, port: Int, connected: (InetAddress) -> Unit = {}, bind: ((Socket) -> Unit)? = null): OpaqueRoute {
@@ -174,22 +177,25 @@ internal class OpaqueSocketTransport(
 
     private fun accept(socket: Socket, listener: Listener, reply: (ByteArray) -> ByteArray) {
         try {
-            track(socket)
+            track(socket, inbound = true)
             listener.track(socket)
             val deadline = deadlines.schedule({ closeSocket(socket) }, deadlineMillis.toLong(), MILLISECONDS)
+            val headerDeadline = deadlines.schedule({ closeSocket(socket) }, minOf(1_000, deadlineMillis).toLong(), MILLISECONDS)
             try {
-                transfers.execute {
+                incomingTransfers.execute {
                     try {
-                        val request = OpaqueFrame.read(DataInputStream(socket.getInputStream()))
+                        val request = OpaqueFrame.read(DataInputStream(socket.getInputStream())) { headerDeadline.cancel(false) }
                         OpaqueFrame.write(DataOutputStream(socket.getOutputStream()), reply(request))
                     } catch (_: Exception) {
                         // No response for invalid, timed out, or rejected requests.
                     } finally {
+                        headerDeadline.cancel(false)
                         deadline.cancel(false)
                         listener.release(socket)
                     }
                 }
             } catch (failure: RejectedExecutionException) {
+                headerDeadline.cancel(false)
                 deadline.cancel(false)
                 throw failure
             }
@@ -199,26 +205,31 @@ internal class OpaqueSocketTransport(
     }
 
     @Synchronized
-    private fun track(socket: Socket) {
+    private fun track(socket: Socket, inbound: Boolean = false) {
         if (closed) throw TransportException(TransportFailure.UNAVAILABLE)
-        if (sockets.size >= 8) throw TransportException(TransportFailure.BUSY)
+        val sockets = if (inbound) incoming else outgoing
+        if (sockets.size >= 4) throw TransportException(TransportFailure.BUSY)
         sockets.add(socket)
     }
 
     private fun closeSocket(socket: Socket) {
         runCatching { socket.close() }
-        synchronized(this) { sockets.remove(socket) }
+        synchronized(this) {
+            incoming.remove(socket)
+            outgoing.remove(socket)
+        }
     }
 
     override fun close() {
         val active = synchronized(this) {
             closed = true
-            listeners.toList() to sockets.toList()
+            listeners.toList() to (incoming + outgoing)
         }
         active.first.forEach { runCatching { it.close() } }
         active.second.forEach(::closeSocket)
         // Let pending exchanges report failure after their sockets close.
         transfers.shutdown()
+        incomingTransfers.shutdown()
         deadlines.shutdown()
     }
 

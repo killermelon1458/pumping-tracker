@@ -9,3 +9,9 @@ Use test records in **Pumping Dev**. This build is for acceptance testing. Produ
 5. Optional network regression. Keep Tailscale connected on both phones at pairing time, turn off Wi-Fi where cellular service permits, disable ARQS, and confirm IP synchronization. To repeat the accepted ARQS workflow, enable the same relay on both phones with a reachable IP route first. Then disable IP, close the receiver, make several test changes and reopen it. The relay should deliver the backlog automatically.
 
 A new VPN route enabled after pairing may still require an existing reachable route or pairing while the VPN is available. In advanced IP settings, compare the currently discovered addresses if needed. Please share diagnostic exports through the established private channel.
+
+## Owner acceptance
+
+The owner accepted code 41 from source `dc5ceef575f4a1584ea6c57878b98cee781aa91c`. The device recovered pumping records from both 1.6.12-dev and 1.6.13-dev. Owner checks passed for pairing, initial synchronization, LAN, ARQS-only delivery, and the compact status and tracking headers. Through the ordinary tracking and review interface the owner resolved simultaneous duplicate creations, concurrent edits, and overlapping pumping entries, including cases with local and incoming conflicts together.
+
+The reported Feeding discrepancy occurred with Tailscale intentionally disconnected and a backdated feeding. Reconnecting reconciled the histories. The elapsed-time presentation worked as designed. The owner accepted the V1 requirement to enable Tailscale during pairing when relying on it for later IP delivery.

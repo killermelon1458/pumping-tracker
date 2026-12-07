@@ -33,3 +33,9 @@ Verify the final artifact and deployed relay against the current policies when p
 4. Complete the Health apps declaration and verify the classification and any applicable health-content disclosures for pumping and feeding tracking. Check the real permissions, claims and flows in the candidate. [Play Health apps declaration](https://support.google.com/googleplay/android-developer/answer/14738291) · [Health Content and Services policy](https://support.google.com/googleplay/android-developer/answer/16679511)
 
 No submission or publication is authorized by this checklist.
+
+## Replacement and checkpoint handling in 1.6.15
+
+A device requesting Replace must first save and verify a native JSON recovery backup at the location the user selects. That file contains readable tracking data. Treat it like any manual backup and secure or delete it when appropriate. Backup destinations are separate from synchronization and may include providers selected by the user.
+
+The pair confirms the direction and approved state of both histories before the source sends its baseline. Checkpoint pieces travel as end-to-end encrypted messages over the same IP or ARQS route and are temporarily staged in the app’s protected database. They use the same relay retention and metadata rules as ordinary updates. If authorization expires or the histories change before replacement, the old tracking history remains usable. Checkpoint staging, pairing state and security credentials do not go into manual backups.

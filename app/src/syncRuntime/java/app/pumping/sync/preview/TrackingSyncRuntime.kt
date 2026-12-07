@@ -13,8 +13,10 @@ import android.net.Network
 import android.os.UserManager
 import app.pumping.BuildConfig
 import app.pumping.PumpingApp
+import app.pumping.data.Backup
 import app.pumping.observability.Observation
 import app.pumping.observability.ObservationEvent
+import app.pumping.observability.PathKind
 import app.pumping.observability.ResultCode
 import app.pumping.sync.TrackingSyncStatus
 import app.pumping.sync.TrackingSyncStatusStore
@@ -80,6 +82,7 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
     private var relay = relayFor(_options.value.relayOrigin)
     private val passLock = Mutex()
     private val wake = Channel<Unit>(Channel.CONFLATED)
+    private val retryIp = java.util.concurrent.atomic.AtomicBoolean()
     private val discovery = AndroidIpDiscovery(app)
     private val lan = PreviewLan(discovery, app, observe)
     private val connections = app.getSystemService(ConnectivityManager::class.java)
@@ -167,6 +170,11 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
 
     fun request() { wake.trySend(Unit) }
 
+    fun requestNow() {
+        retryIp.set(true)
+        request()
+    }
+
     private fun start() {
         if (!_options.value.running) return
         scheduleRecovery()
@@ -197,7 +205,12 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
 
     private suspend fun prepareRelay(): PreviewRelayPort? {
         if (!_options.value.running || !networkEligible()) return null
-        if (relay.enabled() && relay.configuredOrigin() == _options.value.relayOrigin) return relay
+        if (relay.enabled() && relay.configuredOrigin() == _options.value.relayOrigin) {
+            try { withTimeoutOrNull(2_000L) { relay.retryRouteCleanup() } }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { observe(ObservationEvent(Observation.RELAY_PEER_ROUTE, ResultCode.PENDING, PathKind.ARQS)) }
+            return relay
+        }
         return try {
             relay.enable(_options.value.relayOrigin)
             _relayNotice.value = null
@@ -228,8 +241,8 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         val socket = OpaqueSocketTransport(observe = observe)
         val coordinator = PreviewCoordinator(observe)
         val connectionCallback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = request()
-            override fun onLost(network: Network) = request()
+            override fun onAvailable(network: Network) = requestNow()
+            override fun onLost(network: Network) = requestNow()
         }
         connections.registerDefaultNetworkCallback(connectionCallback)
         if (_options.value.ip) launch {
@@ -295,6 +308,7 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
                     val direct: (suspend (RelationshipId) -> OpaqueRoute?)? =
                         if (_options.value.ip) { target -> directRoute(replica, target, socket, true) } else null
                     val previousCustody = TrackingSyncStatusStore.status.value.custody
+                    if (retryIp.getAndSet(false)) coordinator.retryDirect()
                     val outcome = coordinator.advance(replica, direct, carrier, pollDue = true, checkDirect = true)
                     update(replica, peer, outcome)
                     outcome.directProgress || outcome.receivedViaRelay > 0 || outcome.relayReceipts > 0 ||
@@ -331,7 +345,7 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         val replica = instance()
         check(withContext(Dispatchers.IO) { replica.activeRelationshipOrNull() } == null)
         val carrier = prepareRelay()
-        card(withContext(Dispatchers.IO) { replica.invitation() }, carrier?.invite())
+        card(withContext(Dispatchers.IO) { replica.invitation(10 * 60_000L) }, carrier?.invite())
     }
 
     suspend fun inspect(raw: String): InspectedArtifact = withContext(Dispatchers.IO) {
@@ -368,24 +382,76 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         (if (_options.value.ip) PairingCard.forListener(app, artifact, socketService, TRACKING_PORT)
         else PairingCard(artifact, "", emptyList(), 0)).copy(relay = hint).encode()
 
-    suspend fun approveMerge(stamp: String) = passLock.withLock {
+    suspend fun approveMerge(stamp: String, action: JoinChoice = JoinChoice.MERGE,
+        writeRecovery: (suspend (ByteArray) -> Unit)? = null,
+    ) = passLock.withLock {
         val replica = instance()
         val peer = withContext(Dispatchers.IO) { replica.activeRelationship() }
-        replica.approveMerge(peer, stamp)
+        val saved = if (action == JoinChoice.REPLACE) {
+            val writer = requireNotNull(writeRecovery)
+            val backup = Backup(app.repository, app.settings).export().encodeToByteArray()
+            writer(backup)
+            true
+        } else false
+        replica.approveMerge(peer, stamp, action, if (saved) { _ -> Unit } else null)
         update(replica, peer, null)
-        request()
+        requestNow()
+    }
+
+    fun cancelDisplayedInvitation(text: String) {
+        scope.launch {
+            try {
+                passLock.withLock {
+                    val replica = secure ?: return@withLock
+                    withContext(Dispatchers.IO) { replica.cancelPendingInvitation(PairingCard.decode(text).artifact) }
+                }
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { observe(ObservationEvent(Observation.PREVIEW_PAIRING, ResultCode.FAILURE)) }
+        }
+    }
+
+    suspend fun resetIdentity() {
+        val settings = _options.value
+        configure(settings.copy(paused = true))
+        try {
+            passLock.withLock {
+                relay.queueRouteRevocation()
+                secure = null
+                _fingerprint.value = null
+                val replica = SecurePreview.resetTrackingIdentity(app, observe)
+                secure = replica
+                _fingerprint.value = withContext(Dispatchers.IO) { replica.fingerprint() }
+                _preview.value = null
+                _pairedName.value = null
+                TrackingSyncStatusStore.publish(TrackingSyncStatus())
+            }
+        } finally {
+            configure(settings.copy(enabled = false, paused = false))
+        }
     }
 
     suspend fun unpair() {
         val settings = _options.value
         configure(settings.copy(paused = true))
         passLock.withLock {
-            val replica = instance()
+            val replica = try { instance() }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) {
+                relay.queueRouteRevocation()
+                SecurePreview.fenceTrackingIdentity(app)
+                secure = null
+                _fingerprint.value = null
+                _preview.value = null
+                _pairedName.value = null
+                TrackingSyncStatusStore.publish(TrackingSyncStatus())
+                return@withLock
+            }
             val peer = withContext(Dispatchers.IO) { replica.activeRelationshipOrNull() }
             if (peer != null) {
+                relay.queueRouteRevocation(peer)
                 replica.revokeTrackingPeer(peer)
                 if (settings.remote && relay.enabled()) withTimeoutOrNull(4_000L) {
-                    try { relay.revokeRoute(peer) }
+                    try { relay.retryRouteCleanup(force = true) }
                     catch (cancel: CancellationException) { throw cancel }
                     catch (_: Exception) { _relayNotice.value = "The device was unpaired locally. The relay did not confirm cleanup." }
                 }

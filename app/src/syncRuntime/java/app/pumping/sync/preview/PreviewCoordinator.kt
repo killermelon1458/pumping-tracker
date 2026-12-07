@@ -4,6 +4,7 @@ import app.pumping.observability.Observation
 import app.pumping.observability.ObservationEvent
 import app.pumping.observability.PathKind
 import app.pumping.observability.ResultCode
+import app.pumping.sync.transport.CombinedIpRetry
 import app.pumping.sync.transport.OpaqueRoute
 import app.pumping.sync.transport.metricResult
 import kotlinx.coroutines.CancellationException
@@ -37,8 +38,12 @@ internal class PreviewCoordinator(private val observe: (ObservationEvent) -> Uni
     private var relayFailed = false
     private var cached: Pair<RelationshipId, OpaqueRoute>? = null
     private var nextEnrollment = 0L
+    private val ipRetry = CombinedIpRetry()
 
-    fun retryDirect() { cached = null }
+    fun retryDirect() {
+        cached = null
+        ipRetry.connected()
+    }
 
     suspend fun advance(
         replica: SecurePreview,
@@ -54,17 +59,19 @@ internal class PreviewCoordinator(private val observe: (ObservationEvent) -> Uni
         val beforeIncoming = replica.relayApplicationCount()
         val beforeRelayFreshness = replica.lastRelayReconciliation
         val initial = replica.pending(peer, if (relay == null) 4 else 1)
+        val relayReady = relay?.hasRoute(peer) == true
+        val directDue = direct != null && ipRetry.mayAttempt(syncClock(), relayReady = relayReady && !relayFailed)
         val poll = if (relay != null && pollDue) async {
             attempt(5_000) {
-                if (relay.cycle(replica, submitPending = false, checkProgress = direct == null)) ResultCode.SUCCESS else ResultCode.UNAVAILABLE
+                if (relay.cycle(replica, submitPending = false, checkProgress = !directDue)) ResultCode.SUCCESS else ResultCode.UNAVAILABLE
             }
         } else null
         var directResult: ResultCode? = null
         var directReceipts = 0
         var pulled = 0
         var freshness: FreshnessCheck? = null
-        val enroll = relay != null && direct != null && !relay.hasRoute(peer) && syncClock() >= nextEnrollment
-        if (direct != null && (initial.isNotEmpty() || checkDirect || enroll)) {
+        val enroll = relay != null && directDue && !relayReady && syncClock() >= nextEnrollment
+        if (direct != null && directDue && (initial.isNotEmpty() || checkDirect || enroll)) {
             val started = syncClock()
             directResult = attempt(if (relay == null) 20_000 else 2_200) {
                 val route = cached?.takeIf { it.first == peer }?.second
@@ -83,7 +90,14 @@ internal class PreviewCoordinator(private val observe: (ObservationEvent) -> Uni
                 }
                 ResultCode.SUCCESS
             }
-            if (directResult != ResultCode.SUCCESS) retryDirect()
+            when (directResult) {
+                ResultCode.SUCCESS -> ipRetry.connected()
+                ResultCode.UNAVAILABLE, ResultCode.DISCONNECTED, ResultCode.TIMEOUT -> {
+                    cached = null
+                    if (relayReady) ipRetry.unavailable(syncClock())
+                }
+                else -> cached = null
+            }
             observe(ObservationEvent(Observation.PREVIEW_CONNECT, directResult, PathKind.IP,
                 durationMs = syncClock() - started))
             if (relayFailed && directReceipts > 0) {
@@ -106,7 +120,7 @@ internal class PreviewCoordinator(private val observe: (ObservationEvent) -> Uni
 
         val directUnavailable = directResult != ResultCode.SUCCESS
         val offerRelay = replica.pendingCount(peer) > 0 && directUnavailable
-        val checkViaRelay = direct != null && directUnavailable && pollDue
+        val checkViaRelay = directDue && directUnavailable && pollDue
         val submission = if (relay != null && (offerRelay || checkViaRelay)) {
             if (directResult != null) observe(ObservationEvent(Observation.ROUTE_FALLBACK, ResultCode.STARTED,
                 PathKind.ARQS, fromPath = PathKind.IP))
@@ -122,7 +136,7 @@ internal class PreviewCoordinator(private val observe: (ObservationEvent) -> Uni
         } else null
         val polled = poll?.await()
         val relayResult = if (submission == null || submission == ResultCode.SUCCESS) polled ?: submission else submission
-        if (relayResult != null && relayResult != ResultCode.SUCCESS) relayFailed = true
+        if (relayResult != null) relayFailed = relayResult != ResultCode.SUCCESS
         val verifiedViaRelay = replica.lastRelayReconciliation != beforeRelayFreshness
         Outcome(true, directResult, relayResult, replica.pendingCount(peer), replica.relayCustodyCount(peer),
             replica.receiptCount(PathKind.IP) - beforeDirect, replica.receiptCount(PathKind.ARQS) - beforeRelay,

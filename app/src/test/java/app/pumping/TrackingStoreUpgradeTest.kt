@@ -87,6 +87,29 @@ class TrackingStoreUpgradeTest {
         }
     }
 
+    @Test fun replacingActiveHistoryDoesNotReimportRetiredTrackingStore() = runBlocking {
+        val app: PumpingApp = ApplicationProvider.getApplicationContext()
+        val stores = List(3) { Room.inMemoryDatabaseBuilder(app, PumpDatabase::class.java).build() }
+        try {
+            val (recipient, source, retired) = stores.map { Repository(it) }
+            val discarded = Session(start = 1000, end = 61000, activeSeconds = 60, volume = 88721)
+            val retained = Session(start = 200000, end = 260000, activeSeconds = 60, volume = 38721)
+            retired.saveSession(discarded)
+            source.saveSession(retained)
+            recoverTrackingStore(recipient, retired)
+            val reviewedSource = source.sync.joinManifest()
+            val reviewedRecipient = recipient.sync.joinManifest()
+            val checkpoint = source.sync.startReviewedReplacement("replacement", reviewedSource)
+            recipient.sync.installReviewedReplacement(checkpoint, "replacement", reviewedRecipient, reviewedSource)
+            assertNull(recipient.db.syncDao().importEvent(interfaceRecoveryEventId(recipient)))
+            assertTrue(trackingStoreRecoveryComplete(recipient))
+            recoverTrackingStore(recipient, retired)
+            assertEquals(listOf(retained), recipient.dao.allSessions())
+        } finally {
+            stores.forEach { it.close() }
+        }
+    }
+
     @Test fun existingPreferencesWinAndExecutionStateDoesNotMigrate() {
         val display = stringPreferencesKey("displayUnit")
         val feeding = stringPreferencesKey("feedingInputUnit")

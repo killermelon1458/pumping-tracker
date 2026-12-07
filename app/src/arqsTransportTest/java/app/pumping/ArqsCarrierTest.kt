@@ -87,6 +87,20 @@ class ArqsCarrierTest {
                     assertArrayEquals(data, carrier.envelope(received))
                     assertEquals(2, server.requestCount)
                     assertTrue(server.takeRequest().path!!.startsWith("/inbox"))
+                    val rejectedDeliveries = listOf(
+                        received.copy(packet = received.packet.copy(fromEndpointId = UUID.randomUUID())),
+                        received.copy(packet = received.packet.copy(headers = kotlinx.serialization.json.JsonObject(emptyMap()))),
+                        received.copy(destinationEndpointId = UUID.randomUUID()),
+                    )
+                    for (rejected in rejectedDeliveries) {
+                        server.enqueue(MockResponse().setBody("{}"))
+                        assertNull(carrier.envelopeFromPinnedPeer(rejected, recipient, sender))
+                        val discarded = server.takeRequest()
+                        assertEquals("/packet_ack", discarded.path)
+                        assertEquals("received", Json.parseToJsonElement(discarded.body.readUtf8())
+                            .jsonObject.getValue("status").jsonPrimitive.content)
+                    }
+                    assertArrayEquals(data, carrier.envelopeFromPinnedPeer(received, recipient, sender))
                     server.enqueue(MockResponse().setBody("{}"))
                     carrier.acknowledge(received.deliveryId, AckStatus.HANDLED)
                     val ack = server.takeRequest()

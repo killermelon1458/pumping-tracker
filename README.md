@@ -2,7 +2,7 @@
 
 Pumping is an independently developed, native Android application for logging breast-milk pumping sessions and tracking stored milk. It uses Kotlin, Jetpack Compose, Room and DataStore.
 
-**Status: [1.5.5 Stable](https://github.com/killermelon1458/pumping-tracker/releases/tag/v1.5.5) is published.** Current private development is **1.5.6-dev/code25**, adding independently saved Pumping, Feeding and Stash input units while retaining global Display Units. See [unit preference compatibility](docs/INPUT_UNITS.md). The production release and its verified artifacts remain unchanged.
+**[1.5.5 Stable](https://github.com/killermelon1458/pumping-tracker/releases/tag/v1.5.5) is the published release.** The 1.6 series adds optional synchronization between paired devices. The owner accepted 1.6.14-dev and local qualification is underway for [1.6.15](docs/releases/1.6.15-qualification.md). Synchronization remains subject to production security approval.
 
 The 1.5 cycle adds an independent Feeding tab, optional formula profiles, direct breastfeeding with nullable measured quantities, multiselect bottle/nursing sources, auditable Stash withdrawals, feeding statistics and independent single-occurrence feeding reminders. It uses additive Room schema8 and native JSON backupv6. Pumping functionality, statistics and reminders remain available. Both history tabs share [compact daily headers](docs/DAILY_HISTORY_HEADERS.md) with complete, partial, missing and explicit-zero totals.
 
@@ -26,7 +26,7 @@ Private builds use `dev.killermelon1458.pumping.debug` (**Pumping Dev**); produc
 
 - Android **8.0 (API 26)** and newer.
 - Currently targets **API 36** and compiles against **API 37**.
-- No account, subscription, Google services or internet connection is required for app use. The application does not request internet permission and includes no advertising or analytics.
+- Local tracking requires no account, subscription, Google services or internet connection. Synchronization builds can use local IP and, if you select remote sync, an HTTPS relay for encrypted delivery to your paired device. There are no ads or automatic telemetry. [Synchronization privacy and release checklist](docs/sync/PRODUCTION_SYNC_PRIVACY.md)
 - Records are stored locally in Room; preferences and reminder state use DataStore. Android automatic cloud/device-transfer backups are disabled.
 
 Exported backup files contain sensitive records and are not encrypted. Keep backups private. Storage-expiry dates are estimates, not medical or milk-safety advice.
@@ -55,7 +55,7 @@ From the repository root:
 ./gradlew :app:assembleDebug
 ```
 
-The debug build automatically verifies and stages `dev-builds/<variant-versionName>/Pumping-<variant-versionName>.apk`, checksum and build metadata. Current development is `1.5.6-dev`, code25. Existing different bytes are never overwritten. Python3 and configured SDK tools are required. Windows uses `gradlew.bat`. See [versioning/artifact policy](docs/VERSIONING.md).
+The debug build automatically verifies and stages `dev-builds/<variant-versionName>/Pumping-<variant-versionName>.apk`, checksum and build metadata. Check [versioning](docs/VERSIONING.md) for the current build version and required synchronization dependency pins. Existing different bytes are never overwritten. Python3 and configured SDK tools are required. Windows uses `gradlew.bat`. See [versioning/artifact policy](docs/VERSIONING.md).
 
 ## Install or upgrade production
 
@@ -68,7 +68,7 @@ Editor layouts and picker style are device-local and are not included in native 
 Use a disposable test device or emulator with USB debugging enabled:
 
 ```bash
-adb install -r dev-builds/1.5.6-dev/Pumping-1.5.6-dev.apk
+adb install -r dev-builds/1.6.14-dev/Pumping-1.6.14-dev.apk
 ```
 
 An update must use the same application ID and signing certificate to preserve the installation. Do not uninstall an installation containing real records without first exporting a backup. Debug APKs are for development; they are not signed beta/production releases. Generated APKs and local `dev-builds/` / `test-builds/` deliveries are intentionally not part of the source repository.

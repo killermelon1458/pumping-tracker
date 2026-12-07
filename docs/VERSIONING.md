@@ -98,6 +98,7 @@ Version| Version code
 1.6.12-dev| 39 (authenticated ARQS enrollment after IP pairing and transport attribution)
 1.6.13-dev| 40 (first normal synchronization interface)
 1.6.14-dev| 41 (regular tracking store restored, compact headers, device names and status corrections)
+1.6.15| 42 (local stable-format synchronization release preparation)
 
 Development and beta builds of the same revision may share a version code because their Android application IDs differ.
 
