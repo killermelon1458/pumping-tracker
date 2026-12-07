@@ -354,7 +354,8 @@ Every probe used a fresh process unless the test says otherwise.
   Standby bucket set back to active, which the platform re-evaluates.
 
 ### 9.5 Connection reliability versus completed syncs
-Across 9.3 and 9.4, 47 woken-sync probes outside the deliberate failures (Bluetooth off without re-registration,
-flood, gate caps) completed 46. The one miss was a wake that was never delivered, not a failed connection. No woken
+Across 9.3 and 9.4, 52 woken-sync probes outside the deliberate failure cases (Bluetooth off without re-registration,
+flood, gate cooldown and caps) completed 51 (tablet 25/25, S21 26/27). The one miss was a wake that was never
+delivered, not a failed connection. No woken
 session needed more than one link attempt. About 2% of raw LE connection attempts fail (9.1), and the sync path's
 bounded retries hide them.
