@@ -118,7 +118,7 @@ fun SyncReviewScreen(vm:PumpViewModel,s:Settings,close:()->Unit,focus: String? =
                                 if(available>=0 && available < -j.getLong("delta"))TextButton({amount=Volume.format(available,s.stashInputUnit,5)}){Text("Use remaining ${quantity(available,s)}")}
                                 if(data.optLong("balance")<0)Text("Recorded shortage: ${quantity(-data.getLong("balance"),s)}. Intake remains unchanged.")
                             }
-                            Field("Corrected withdrawal (${s.stashInputUnit})",amount,{amount=it},true)
+                            QuantityField("Corrected withdrawal (${s.stashInputUnit})",amount,{amount=it})
                             Text("Source bag")
                             bags.filter{!it.held || it.bag.id==source}.forEach {b->FilterChip(target==b.bag.id,{target=b.bag.id},label={Text(bagLabel(b.bag,bags.map{it.bag}))})}
                             TextButton({confirmation="Correct the inventory allocation? This does not change feeding intake." to {vm.launch{vm.repo.correctWithdrawal(c.id,movement,Volume.parse(amount,s.stashInputUnit),target)}}}){Text("Save allocation correction")}

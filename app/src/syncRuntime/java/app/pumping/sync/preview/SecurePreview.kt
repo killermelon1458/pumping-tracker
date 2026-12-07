@@ -1,32 +1,23 @@
 package app.pumping.sync.preview
 
 import android.content.Context
-import androidx.room.Room
-import androidx.room.RoomDatabase
 import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
 import app.pumping.BuildConfig
 import app.pumping.PumpingApp
 import app.pumping.R
-import app.pumping.data.Allocation
-import app.pumping.data.Feeding
-import app.pumping.data.FeedingWithdrawalRequest
 import app.pumping.data.PumpDatabase
 import app.pumping.data.Repository
-import app.pumping.data.Session
-import app.pumping.data.saveFeeding
 import app.pumping.observability.Observation
 import app.pumping.observability.ObservationEvent
 import app.pumping.observability.PathKind
 import app.pumping.observability.ResultCode
 import app.pumping.sync.SyncGroup
 import app.pumping.sync.SyncProgress
-import app.pumping.sync.installSyncTriggers
 import app.pumping.sync.syncHash
 import app.pumping.sync.stableJson
 import app.pumping.sync.transport.OpaqueRoute
 import java.io.Closeable
-import java.io.File
 import java.util.UUID
 import java.util.concurrent.Callable
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -89,6 +81,8 @@ internal class SecurePreview private constructor(
             if (activeRelationshipOrNull() == peer) check(e2ee.revokeRelationship(peer))
             room.withTransaction {
                 review.forget(peer)
+                sql().execSQL("DELETE FROM tracking_peer_name WHERE peer=?", arrayOf(peer.toHex()))
+                sql().execSQL("DELETE FROM tracking_mutual_cut WHERE peer=?", arrayOf(peer.toHex()))
                 sql().execSQL("DELETE FROM preview_inbox WHERE peer=?", arrayOf(peer.toHex()))
                 sql().execSQL("DELETE FROM preview_outbox WHERE peer=?", arrayOf(peer.toHex()))
                 sql().execSQL("DELETE FROM preview_confirmed WHERE peer=?", arrayOf(peer.toHex()))
@@ -105,7 +99,12 @@ internal class SecurePreview private constructor(
         }
     }
 
-    private fun requireLab() = check(lab) { "Synthetic generators are only available in the lab" }
+    private fun requireLab() = check(lab)
+    internal fun labRepository(): Repository {
+        requireLab()
+        return repository
+    }
+    internal fun observeLab(operation: Observation, started: Long) = observe.timing(operation, started)
 
     private suspend fun requireAuthorized(peer: RelationshipId, dataset: String? = null) {
         val local = repository.sync.localState()
@@ -132,6 +131,50 @@ internal class SecurePreview private constructor(
     }
     private val reconciliation = MutableStateFlow<Long?>(null)
     val lastReconciliation = reconciliation.asStateFlow()
+    private val transferCount = MutableStateFlow(0)
+    val activeTransfers = transferCount.asStateFlow()
+
+    internal suspend fun <T> transferringRecords(block: suspend () -> T): T {
+        transferCount.update { it + 1 }
+        return try { block() } finally { transferCount.update { it - 1 } }
+    }
+
+    private val lastTransfer = MutableStateFlow(0L)
+    val transferAt = lastTransfer.asStateFlow()
+
+    suspend fun setLocalDeviceName(name: String) = withContext(Dispatchers.IO) {
+        if (lab) return@withContext
+        val clean = name.trim().take(48)
+        sql().execSQL("INSERT OR IGNORE INTO tracking_device_name VALUES (1, '', 0)")
+        sql().execSQL("UPDATE tracking_device_name SET name=?, revision=revision+1 WHERE name<>?", arrayOf(clean, clean))
+    }
+
+    suspend fun peerDeviceName(peer: RelationshipId): String? = withContext(Dispatchers.IO) {
+        if (lab) return@withContext null
+        sql().query("SELECT name FROM tracking_peer_name WHERE peer=?", arrayOf(peer.toHex())).use {
+            if (it.moveToFirst()) it.getString(0).takeIf(String::isNotBlank) else null
+        }
+    }
+
+    private fun attachDeviceName(body: JSONObject): JSONObject {
+        if (!lab) sql().query("SELECT name,revision FROM tracking_device_name WHERE id=1").use {
+            if (it.moveToFirst()) body.put("deviceName", JSONObject().put("name", it.getString(0)).put("revision", it.getLong(1)))
+        }
+        return body
+    }
+
+    private fun storePeerDeviceName(peer: RelationshipId, body: JSONObject) {
+        if (lab) return
+        val value = body.optJSONObject("deviceName") ?: return
+        val revision = value.optLong("revision", -1)
+        val label = value.optString("name")
+        if (revision < 0 || label.length > 48 || label.any(Char::isISOControl)) return
+        val key = peer.toHex()
+        sql().execSQL("INSERT OR IGNORE INTO tracking_peer_name VALUES (?, '', -1)", arrayOf(key))
+        sql().execSQL("UPDATE tracking_peer_name SET name=?, revision=? WHERE peer=? AND revision<?",
+            arrayOf<Any>(label, revision, key, revision))
+    }
+
     private val peerCoverage = MutableStateFlow<Long?>(null)
     val lastPeerCoverage = peerCoverage.asStateFlow()
 
@@ -148,13 +191,22 @@ internal class SecurePreview private constructor(
         }
     }
 
-    private suspend fun recordTrackingStatus(peer: RelationshipId, mutual: Long? = null, coverage: Long? = null) {
+    private suspend fun recordTrackingStatus(peer: RelationshipId, mutual: SyncProgress? = null, coverage: Long? = null) {
         if (lab || !dataAllowed(peer)) return
         val dataset = repository.sync.localState().dataset
         room.withTransaction {
             sql().execSQL("INSERT OR IGNORE INTO sync_interface_status VALUES (?, ?, 0, 0)", arrayOf(peer.toHex(), dataset))
-            if (mutual != null) sql().execSQL("UPDATE sync_interface_status SET mutual=? WHERE peer=? AND dataset=?",
-                arrayOf<Any>(mutual, peer.toHex(), dataset))
+            if (mutual != null && repository.sync.progress() == mutual) {
+                val cut = syncHash(stableJson(mutual.json()))
+                val key = peer.toHex()
+                val prior = sql().query("SELECT cut FROM tracking_mutual_cut WHERE peer=? AND dataset=?", arrayOf(key, dataset))
+                    .use { if (it.moveToFirst()) it.getString(0) else null }
+                if (prior != cut) {
+                    sql().execSQL("INSERT OR REPLACE INTO tracking_mutual_cut VALUES (?, ?, ?)", arrayOf(key, dataset, cut))
+                    sql().execSQL("UPDATE sync_interface_status SET mutual=? WHERE peer=? AND dataset=?",
+                        arrayOf<Any>(System.currentTimeMillis(), key, dataset))
+                }
+            }
             if (coverage != null) sql().execSQL("UPDATE sync_interface_status SET covered=max(covered, ?) WHERE peer=? AND dataset=?",
                 arrayOf<Any>(coverage, peer.toHex(), dataset))
         }
@@ -168,6 +220,7 @@ internal class SecurePreview private constructor(
     /** Called inside replay/inbox commit. The summary alone never advances the UI. */
     private fun stageCoverage(peer: RelationshipId, dataset: String, body: JSONObject) {
         if (lab) return
+        storePeerDeviceName(peer, body)
         val state = body.optJSONObject("senderState") ?: return
         val at = state.optLong("asOf", 0)
         if (at !in 1L..System.currentTimeMillis()) return
@@ -262,57 +315,6 @@ internal class SecurePreview private constructor(
         }
     }
 
-    suspend fun seed() {
-        requireLab()
-        val started = syncClock()
-        val now = System.currentTimeMillis()
-        repository.saveSession(Session(start = now - 60_000, end = now, activeSeconds = 60, volume = 25_000))
-        observe.timing(Observation.PREVIEW_LOCAL_COMMIT, started)
-    }
-
-    suspend fun seedFeedingAndStash() {
-        requireLab()
-        val started = syncClock()
-        val now = System.currentTimeMillis()
-        repository.addBag(Allocation(100_000, "Fridge", 4), now)
-        val bag = repository.dao.allBags().last()
-        repository.saveFeeding(
-            Feeding(start = now, total = 30_000),
-            listOf(FeedingWithdrawalRequest(bagId = bag.id, amount = 40_000)),
-        )
-        observe.timing(Observation.PREVIEW_LOCAL_COMMIT, started)
-    }
-
-    suspend fun editSyntheticSession() {
-        requireLab()
-        val session = repository.dao.allSessions().single()
-        repository.saveSession(session.copy(volume = session.volume + 1_000))
-    }
-
-    suspend fun deleteSyntheticSession() {
-        requireLab()
-        repository.deleteSession(repository.dao.allSessions().single().id)
-    }
-
-    internal suspend fun seedAccumulatedHistory() {
-        requireLab()
-        // Fixed synthetic dates spread out the rows so the transport fixture tests reconciliation
-        // throughput independently of the separately tested overlap/duplicate review policy.
-        val base = 1_700_000_000_000L
-        repeat(12) { index ->
-            val start = base + index * 86_400_000L
-            repository.saveSession(Session(start = start, end = start + 60_000,
-                activeSeconds = 60, volume = 25_000L + index * 1_000L))
-            repository.addBag(Allocation(100_000, "Fridge", 4), start)
-            val bag = repository.dao.allBags().last()
-            repository.saveFeeding(Feeding(start = start, total = 30_000),
-                listOf(FeedingWithdrawalRequest(bagId = bag.id, amount = 40_000)))
-        }
-        val sessions = repository.dao.allSessions()
-        repository.saveSession(sessions.first().copy(volume = 42_000))
-        repository.deleteSession(sessions.last().id)
-    }
-
     suspend fun counts(): String = withContext(Dispatchers.IO) {
         "${queueSize("sessions")} pumps · ${queueSize("feedings")} feeds · ${queueSize("bags")} bags"
     }
@@ -333,8 +335,8 @@ internal class SecurePreview private constructor(
         require(room.syncDao().group(group.id) == group)
         val peerKey = peer.toHex()
         storedEnvelope(peerKey, group.id) ?: run {
-            val bytes = if (lab) encodeGroup(group) else groupJson(group)
-                .put("senderState", signedState()).toString().encodeToByteArray().also { require(it.size <= PAYLOAD_LIMIT) }
+            val bytes = if (lab) encodeGroup(group) else attachDeviceName(groupJson(group)
+                .put("senderState", signedState())).toString().encodeToByteArray().also { require(it.size <= PAYLOAD_LIMIT) }
             val sealed = e2ee.seal(peer, bytes).envelopeBytes()
             room.runInTransaction(Callable {
                 require(queueSize("preview_outbox") < 64 || storedEnvelope(peerKey, group.id) != null)
@@ -349,11 +351,12 @@ internal class SecurePreview private constructor(
 
     suspend fun send(peer: RelationshipId, group: SyncGroup, route: OpaqueRoute): Unit = withContext(Dispatchers.IO) {
         val preparing = syncClock()
-        val wire = prepare(peer, group)
-        observe.timing(Observation.PREVIEW_OUTBOX_READY, preparing)
-        val sending = syncClock()
-        val returned = route.exchange(wire)
-        observe.timing(Observation.PREVIEW_EXCHANGE, sending)
+        val returned = transferringRecords {
+            val wire = prepare(peer, group)
+            observe.timing(Observation.PREVIEW_OUTBOX_READY, preparing)
+            val sending = syncClock()
+            route.exchange(wire).also { observe.timing(Observation.PREVIEW_EXCHANGE, sending) }
+        }
         val receiving = syncClock()
         val response = e2ee.open(returned).verifiedMessage ?: error("Unverified application receipt")
         require(response.relationshipId == peer)
@@ -401,12 +404,14 @@ internal class SecurePreview private constructor(
             (if (path == PathKind.ARQS) relayReceipts else ipReceipts).incrementAndGet()
             authenticatedSuccess(path)
         }
+        if (confirmed) lastTransfer.value = syncClock()
         return confirmed
     }
 
     private suspend fun pendingArguments(peer: RelationshipId): Array<String> {
         val local = repository.sync.localState()
-        return arrayOf(local.dataset, "${local.replica}/${local.epoch}", peer.toHex())
+        val origin = "${local.replica}/${local.epoch}"
+        return arrayOf(local.dataset, origin, origin, peer.toHex())
     }
 
     private suspend fun countRows(query: String, peer: RelationshipId): Int =
@@ -439,7 +444,7 @@ internal class SecurePreview private constructor(
     suspend fun reconcileDirect(peer: RelationshipId, route: OpaqueRoute): FreshnessCheck = withContext(Dispatchers.IO) {
         if (mergeReview != null && !canSend(peer)) {
             val challenge = UUID.randomUUID().toString()
-            val request = mergeReview.offer(peer, "merge-review-v1", challenge)
+            val request = attachDeviceName(mergeReview.offer(peer, "merge-review-v1", challenge))
             val reply = exchangeControl(peer, route, request)
             val body = decode(reply.payload())
             require(body.optString("type") == "merge-review-result-v1" && body.optString("challenge") == challenge)
@@ -450,7 +455,8 @@ internal class SecurePreview private constructor(
         val started = syncClock()
         val local = repository.sync.progress()
         val nonce = UUID.randomUUID().toString()
-        val request = JSONObject().put("type", "progress-v1").put("challenge", nonce).put("progress", local.json())
+        val request = attachDeviceName(JSONObject().put("type", "progress-v1").put("challenge", nonce).put("progress", local.json()))
+        if (!lab) request.put("senderState", signedState())
         val reply = exchangeControl(peer, route, request)
         val body = decode(reply.payload())
         require(body.getString("challenge") == nonce)
@@ -462,6 +468,7 @@ internal class SecurePreview private constructor(
                 require(group.dataset == local.dataset && group.kind != "checkpoint")
                 requirePeerOrigin(peer, group)
                 val receipt = applyAndReply(acceptVerified(reply, group, PathKind.IP))
+                advanceCoverage(peer)
                 val confirmation = e2ee.open(route.exchange(receipt)).verifiedMessage ?: error("Unverified receipt confirmation")
                 require(confirmation.relationshipId == peer)
                 val recorded = decode(confirmation.payload())
@@ -470,15 +477,18 @@ internal class SecurePreview private constructor(
                 authenticatedSuccess(PathKind.IP)
                 FreshnessCheck.RECEIVED
             }
-            "progress-v1" -> when {
+            "progress-v1" -> {
+                acceptProgressMetadata(reply, body, local.dataset)
+                when {
                 remote.checkpoint != local.checkpoint -> FreshnessCheck.CHECKPOINT_REQUIRED
                 remote.complete && remote == local && repository.sync.progress() == local -> {
-                    reconciliation.value = System.currentTimeMillis()
-                    recordTrackingStatus(peer, mutual = reconciliation.value)
+                    if (lab) reconciliation.value = System.currentTimeMillis()
+                    else recordTrackingStatus(peer, mutual = local)
                     authenticatedSuccess(PathKind.IP)
                     FreshnessCheck.VERIFIED
                 }
                 else -> FreshnessCheck.DIFFERENT
+                }
             }
             else -> error("Unsupported progress response")
         }
@@ -492,7 +502,10 @@ internal class SecurePreview private constructor(
         val review = requireNotNull(mergeReview)
         require(verified.relationshipId == activeRelationshipOrNull())
         var changed = false
-        val result = e2ee.acceptVerified(verified) { _, _ -> changed = review.accept(verified.relationshipId, body) }
+        val result = e2ee.acceptVerified(verified) { _, _ ->
+            changed = review.accept(verified.relationshipId, body)
+            storePeerDeviceName(verified.relationshipId, body)
+        }
         require(result.outcome == ReceiveOutcome.ACCEPTED || result.outcome == ReceiveOutcome.DUPLICATE)
         review.commitApproved(verified.relationshipId)
         if (changed) inboundProgress.tryEmit(Unit)
@@ -519,12 +532,27 @@ internal class SecurePreview private constructor(
             relay.hasRoute(peer)
         }
 
-    private suspend fun answerProgress(peer: RelationshipId, body: JSONObject): ByteArray {
+    private suspend fun acceptProgressMetadata(message: VerifiedMessage, body: JSONObject, dataset: String): Boolean {
+        if (lab) return true
+        val accepted = e2ee.acceptVerified(message) { _, _ -> stageCoverage(message.relationshipId, dataset, body) }
+        require(accepted.outcome == ReceiveOutcome.ACCEPTED || accepted.outcome == ReceiveOutcome.DUPLICATE)
+        if (accepted.outcome == ReceiveOutcome.ACCEPTED) {
+            advanceCoverage(message.relationshipId)
+        }
+        return accepted.outcome == ReceiveOutcome.ACCEPTED
+    }
+
+    private suspend fun answerProgress(message: VerifiedMessage, body: JSONObject): ByteArray {
+        val peer = message.relationshipId
         val challenge = body.getString("challenge")
         require(UUID.fromString(challenge).toString() == challenge)
         val remote = readProgress(body.getJSONObject("progress"))
         val local = repository.sync.progress()
         require(remote.dataset == local.dataset)
+        val fresh = acceptProgressMetadata(message, body, local.dataset)
+        if (!lab && fresh && remote.complete && remote == local && canSend(peer)) {
+            recordTrackingStatus(peer, mutual = local)
+        }
         val group = if (local.checkpoint == remote.checkpoint && canSend(peer)) {
             val missing = if (local.through.any { (writer, through) ->
                     through > (remote.through[writer] ?: 0L)
@@ -535,6 +563,7 @@ internal class SecurePreview private constructor(
         } else null
         val result = group?.let(::groupJson) ?: JSONObject().put("type", "progress-v1")
         result.put("challenge", challenge).put("progress", local.json())
+        if (!lab) attachDeviceName(result.put("senderState", signedState()))
         val bytes = result.toString().encodeToByteArray()
         require(bytes.size <= PAYLOAD_LIMIT)
         return e2ee.seal(peer, bytes).envelopeBytes()
@@ -547,7 +576,7 @@ internal class SecurePreview private constructor(
             val previous = relayProbe.get()
             if (previous != null && previous.peer == peer && now - previous.started < 8_000L) return@withContext null
             val challenge = UUID.randomUUID()
-            val offer = mergeReview.offer(peer, "merge-review-v1", challenge.toString())
+            val offer = attachDeviceName(mergeReview.offer(peer, "merge-review-v1", challenge.toString()))
             val probe = RelayProbe(peer, challenge, repository.sync.progress(), now)
             if (!relayProbe.compareAndSet(previous, probe)) return@withContext null
             return@withContext challenge to e2ee.seal(peer, offer.toString().encodeToByteArray()).envelopeBytes()
@@ -558,7 +587,8 @@ internal class SecurePreview private constructor(
         if (previous != null && previous.peer == peer &&
             now - previous.started < if (previous.progress == progress) 30_000 else 2_000) return@withContext null
         val probe = RelayProbe(peer, UUID.randomUUID(), progress, now)
-        val json = JSONObject().put("type", "relay-progress-request-v1").put("challenge", probe.id.toString())
+        val json = attachDeviceName(JSONObject().put("type", "relay-progress-request-v1").put("challenge", probe.id.toString()))
+        if (!lab) json.put("senderState", signedState())
         val wire = e2ee.seal(peer, json.toString().encodeToByteArray()).envelopeBytes()
         if (relayProbe.compareAndSet(previous, probe)) probe.id to wire else null
     }
@@ -580,12 +610,13 @@ internal class SecurePreview private constructor(
         val remote = readProgress(body.getJSONObject("progress"))
         val local = repository.sync.progress()
         if (!relayProbe.compareAndSet(probe, null)) return
+        acceptProgressMetadata(verified, body, local.dataset)
         val same = local.complete && remote == local && probe.progress == local
         if (same) {
             val time = System.currentTimeMillis()
             lastRelayReconciliation = time
-            reconciliation.value = time
-            recordTrackingStatus(verified.relationshipId, mutual = time)
+            if (lab) reconciliation.value = time
+            else recordTrackingStatus(verified.relationshipId, mutual = local)
             authenticatedSuccess(PathKind.ARQS)
         }
         observe(ObservationEvent(Observation.PREVIEW_RECONCILIATION,
@@ -638,7 +669,7 @@ internal class SecurePreview private constructor(
                     val challenge = body.getString("challenge")
                     require(UUID.fromString(challenge).toString() == challenge)
                     acceptMergeOffer(verified, body)
-                    val result = review.offer(peer, "merge-review-result-v1", challenge)
+                    val result = attachDeviceName(review.offer(peer, "merge-review-result-v1", challenge))
                     reply(e2ee.seal(peer, result.toString().encodeToByteArray()).envelopeBytes())
                 }
                 "merge-review-result-v1" -> {
@@ -653,8 +684,11 @@ internal class SecurePreview private constructor(
                     if (!dataAllowed(peer)) return@withContext false
                     val challenge = body.optString("challenge")
                     if (runCatching { UUID.fromString(challenge).toString() }.getOrNull() != challenge) return@withContext true
-                    val response = JSONObject().put("type", "relay-progress-response-v1")
-                        .put("challenge", challenge).put("progress", repository.sync.progress().json())
+                    val local = repository.sync.progress()
+                    acceptProgressMetadata(verified, body, local.dataset)
+                    val response = attachDeviceName(JSONObject().put("type", "relay-progress-response-v1")
+                        .put("challenge", challenge).put("progress", local.json()))
+                    if (!lab) response.put("senderState", signedState())
                     reply(e2ee.seal(peer, response.toString().encodeToByteArray()).envelopeBytes())
                 }
                 "relay-progress-response-v1" -> if (dataAllowed(peer)) verifyRelayProgress(verified, body)
@@ -721,7 +755,7 @@ internal class SecurePreview private constructor(
             val challenge = body.getString("challenge")
             require(UUID.fromString(challenge).toString() == challenge)
             acceptMergeOffer(opened, body)
-            val result = review.offer(opened.relationshipId, "merge-review-result-v1", challenge)
+            val result = attachDeviceName(review.offer(opened.relationshipId, "merge-review-result-v1", challenge))
             e2ee.seal(opened.relationshipId, result.toString().encodeToByteArray()).envelopeBytes()
         } else if (body.optString("type") == "relay-route-v1") {
             require(opened.relationshipId == activeRelationshipOrNull())
@@ -740,7 +774,7 @@ internal class SecurePreview private constructor(
             e2ee.seal(opened.relationshipId, result.toString().encodeToByteArray()).envelopeBytes()
         } else if (body.optString("type") == "progress-v1") {
             requireAuthorized(opened.relationshipId)
-            answerProgress(opened.relationshipId, body)
+            answerProgress(opened, body)
         } else if (body.optString("type") == "receipt") {
             val group = requireNotNull(room.syncDao().group(body.getString("id")))
             requireAuthorized(opened.relationshipId, group.dataset)
@@ -768,8 +802,14 @@ internal class SecurePreview private constructor(
     }
 
     private suspend fun applyAndReply(delivery: AcceptedDelivery): ByteArray {
-        check(apply(delivery.relationship.toHex(), delivery.message, delivery.operation)) {
-            "Preview operation is awaiting reconciliation"
+        val before = room.syncDao().receipt(delivery.operation.id)?.outcome
+        if (before != "applied") transferringRecords {
+            check(apply(delivery.relationship.toHex(), delivery.message, delivery.operation)) {
+                "Operation is awaiting reconciliation"
+            }
+            lastTransfer.value = syncClock()
+        } else {
+            check(apply(delivery.relationship.toHex(), delivery.message, delivery.operation))
         }
         val group = delivery.operation
         return e2ee.seal(delivery.relationship, JSONObject().put("type", "receipt").put("id", group.id)
@@ -895,51 +935,21 @@ internal class SecurePreview private constructor(
     override fun close() { if (lab) room.close() }
 
     companion object {
-        private const val DATASET = "0a2b4dd8-770c-4bd8-9c50-f47226761c96"
-        private const val PENDING_GROUPS = """FROM sync_groups g WHERE g.dataset=? AND g.origin=? AND g.sequence>0
+        private const val PENDING_GROUPS = """FROM sync_groups g WHERE g.dataset=? AND (g.origin=? OR g.origin LIKE (? || '/import/%')) AND g.sequence>0
             AND NOT EXISTS (SELECT 1 FROM preview_confirmed c WHERE c.peer=? AND c.operation=g.id)"""
         private const val PAYLOAD_LIMIT = 128 * 1024
         private val SECURITY_CONFIG = E2eeConfig.builder().maxPayloadBytes(PAYLOAD_LIMIT)
             .maxPendingInvitations(4).maxRelationships(4).maxDeferredEntries(0).build()
-        private val PREVIEW_CONTEXT = ApplicationContext.of("dev.killermelon1458.pumping.synthetic-preview")
-
-        suspend fun open(context: Context, slot: String = "device", observe: (ObservationEvent) -> Unit = {}): SecurePreview =
-            withContext(Dispatchers.IO) {
-                require(slot.matches(Regex("[a-z0-9]{1,16}")))
-                val folder = File(context.noBackupFilesDir, "secure-preview").apply { mkdirs() }
-                val room = Room.databaseBuilder(context, PumpDatabase::class.java, File(folder, "$slot.db").path)
-                    .setJournalMode(RoomDatabase.JournalMode.TRUNCATE)
-                    .addCallback(object : RoomDatabase.Callback() {
-                        override fun onCreate(db: SupportSQLiteDatabase) {
-                            installSyncTriggers(db)
-                            db.execSQL("CREATE TABLE preview_inbox (peer TEXT NOT NULL, message TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(peer,message))")
-                            db.execSQL("CREATE TABLE preview_outbox (peer TEXT NOT NULL, operation TEXT NOT NULL, wire BLOB NOT NULL, PRIMARY KEY(peer,operation))")
-                        }
-                    }).build()
-                try {
-                    val preview = attach(context, Repository(room, observe = observe),
-                        "pumping-preview-$slot", PREVIEW_CONTEXT, observe, lab = true)
-                    val local = preview.repository.sync.localState()
-                    if (!local.linked || local.dataset != DATASET) preview.repository.sync.adoptDataset(DATASET)
-                    preview
-                } catch (failure: Throwable) {
-                    room.close()
-                    throw failure
-                }
-            }
 
         suspend fun openTracking(app: PumpingApp, observe: (ObservationEvent) -> Unit): SecurePreview =
             withContext(Dispatchers.IO) {
-                check(BuildConfig.SYNC_INTERFACE_TEST_DATA)
-                val room = app.repository.db
-                check(File(requireNotNull(room.openHelper.writableDatabase.path)).canonicalFile ==
-                    File(app.noBackupFilesDir, "sync-interface/tracking.db").canonicalFile)
-                attach(app, app.repository, "pumping-sync-interface",
-                    ApplicationContext.of("dev.killermelon1458.pumping.sync-interface-test"), observe, lab = false)
+                check(BuildConfig.TRACKING_SYNC)
+                attach(app, app.repository, "pumping-tracking-sync",
+                    ApplicationContext.of("dev.killermelon1458.pumping.sync-v1"), observe, lab = false)
                     .also { it.finishTrackingRevocations() }
             }
 
-        private fun attach(
+        internal fun attach(
             context: Context,
             repository: Repository,
             namespace: String,
@@ -953,6 +963,9 @@ internal class SecurePreview private constructor(
             database.execSQL("CREATE TABLE IF NOT EXISTS preview_inbox (peer TEXT NOT NULL, message TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(peer,message))")
             database.execSQL("CREATE TABLE IF NOT EXISTS preview_outbox (peer TEXT NOT NULL, operation TEXT NOT NULL, wire BLOB NOT NULL, PRIMARY KEY(peer,operation))")
             if (!lab) {
+                database.execSQL("CREATE TABLE IF NOT EXISTS tracking_device_name (id INTEGER NOT NULL PRIMARY KEY, name TEXT NOT NULL, revision INTEGER NOT NULL)")
+                database.execSQL("CREATE TABLE IF NOT EXISTS tracking_peer_name (peer TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, revision INTEGER NOT NULL)")
+                database.execSQL("CREATE TABLE IF NOT EXISTS tracking_mutual_cut (peer TEXT NOT NULL, dataset TEXT NOT NULL, cut TEXT NOT NULL, PRIMARY KEY(peer,dataset))")
                 database.execSQL("CREATE TABLE IF NOT EXISTS sync_interface_revocations (peer TEXT NOT NULL PRIMARY KEY)")
                 database.execSQL("CREATE TABLE IF NOT EXISTS sync_interface_grants (peer TEXT NOT NULL PRIMARY KEY, dataset TEXT NOT NULL)")
                 database.execSQL("CREATE TABLE IF NOT EXISTS sync_interface_approvals (peer TEXT NOT NULL PRIMARY KEY, stamp TEXT NOT NULL, manifest TEXT)")

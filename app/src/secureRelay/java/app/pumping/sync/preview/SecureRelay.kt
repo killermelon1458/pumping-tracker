@@ -55,7 +55,7 @@ internal class SecureRelay(
             for (operation in if (submitPending) preview.pending(peer) else emptyList()) {
                 val key = "operation:${peer.toHex()}:$local:$remote:${operation.id}"
                 if (!preview.relayRetryDue(key, System.currentTimeMillis())) continue
-                submit(key, preview.prepare(peer, operation), operation.id)
+                preview.transferringRecords { submit(key, preview.prepare(peer, operation), operation.id) }
                 if (++sent == 2) break
             }
             if (checkProgress && preview.pendingCount(peer) == 0) {

@@ -427,7 +427,7 @@ class SyncEngine(private val repo:Repository) {
             dao.clearDirty()
         }
     }
-    internal suspend fun acceptImport(event:SyncImportEvent,incoming:List<SyncRow>,restoreDeleted:Boolean,reviewStamp:String?=null)=db.withTransaction {withContext(Capturing(db)) {
+    internal suspend fun acceptImport(event:SyncImportEvent,incoming:List<SyncRow>,restoreDeleted:Boolean,reviewStamp:String?=null,preserveCompeting:Boolean=false)=db.withTransaction {withContext(Capturing(db)) {
         val local=initialize()
         dao.importEvent(event.id)?.let{require(it.digest==event.digest && it.format==event.format){"Import identity conflicts"};return@withContext}
         if (reviewStamp != null) require(repo.importPreview(incoming).reviewStamp == reviewStamp) {
@@ -449,10 +449,24 @@ class SyncEngine(private val repo:Repository) {
         } while (previous != suppressed.size)
         val floor = dao.checkpointHeader(local.dataset)?.value?.let(::context).orEmpty()
         val safe = incoming.filterNot { it.token in suppressed }
-        val competing = if (floor.isEmpty()) emptyList() else safe.filter { row ->
+        val competing = (if (floor.isEmpty() && !preserveCompeting) emptyList() else safe.filter { row ->
+            if (preserveCompeting && row.table == "deletions") {
+                val marker = JSONObject(requireNotNull(row.value))
+                val table = markerTable(marker.getString("kind"))
+                if (table != null && "$table/${SyncRows.key(table, marker.getString("id"))}" in current) return@filter true
+            }
             current[row.token]?.let { semanticValue(it) != semanticValue(row) } == true
-        }
+        }).toMutableList()
         val competingKeys = competing.mapTo(mutableSetOf()) { it.token }
+        if (preserveCompeting) {
+            do {
+                val added = safe.filter { row ->
+                    row.value != null && row.token !in competingKeys && references(row).any(competingKeys::contains)
+                }
+                competing.addAll(added)
+                competingKeys += added.map(SyncRow::token)
+            } while (added.isNotEmpty())
+        }
         val reviews = buildList {
             if (restoreDeleted && suppressed.isNotEmpty()) {
                 add(importReview("RESTORE", "DELETE_EDIT", "Backup restoration needs review",
@@ -466,7 +480,7 @@ class SyncEngine(private val repo:Repository) {
         val eventRow = SyncRows.read(db,"sync_imports",SyncRows.key("sync_imports",event.id)).single()
         val changed = (safe.filter { it.token !in competingKeys && it.value != current[it.token]?.value } +
             eventRow + reviews.filter { it.token !in current }).distinctBy { it.token }
-        var group=SyncGroup(event.id,local.dataset,"${local.replica}/${local.epoch}/import/${event.id}",1,stableJson(JSONObject(floor)),stableJson(JSONArray(changed.map{it.json()})),"","import",event.id)
+        var group=SyncGroup(event.id,local.dataset,"${local.replica}/${local.epoch}/import/${event.id}",1,stableJson(JSONObject(if (preserveCompeting) frontier(dependencyReady(dao.groups(local.dataset))) else floor)),stableJson(JSONArray(changed.map{it.json()})),"","import",event.id)
         group=group.copy(digest=digest(group));dao.group(group);reconcile();dao.clearDirty()
     }}
     private fun importReview(

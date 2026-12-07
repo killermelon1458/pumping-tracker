@@ -1,5 +1,7 @@
 package app.pumping
 
+import app.pumping.sync.preview.openSecureLab
+
 import android.content.Intent
 import android.os.Build
 import android.view.WindowManager
@@ -76,7 +78,7 @@ class UnifiedPreviewUiTest {
     @Test fun offeredQrAndUnapprovedPeerSurviveRecreation() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val card = runBlocking {
-            SecurePreview.open(context, UUID.randomUUID().toString().replace("-", "").take(14)).use {
+            openSecureLab(context, UUID.randomUUID().toString().replace("-", "").take(14)).use {
                 PairingCard(it.invitation(), "", emptyList(), 0).encode()
             }
         }

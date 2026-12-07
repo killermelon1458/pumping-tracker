@@ -96,7 +96,8 @@ Version| Version code
 1.6.10-dev| 37 (durable synthetic scheduling and authenticated LAN freshness)
 1.6.11-dev| 38 (accumulated synthetic backlog recovery, pairing, and transport corrections)
 1.6.12-dev| 39 (authenticated ARQS enrollment after IP pairing and transport attribution)
-1.6.13-dev| 40 (normal synchronization interface on isolated test data)
+1.6.13-dev| 40 (first normal synchronization interface)
+1.6.14-dev| 41 (regular tracking store restored, compact headers, device names and status corrections)
 
 Development and beta builds of the same revision may share a version code because their Android application IDs differ.
 
@@ -281,4 +282,4 @@ Published 1.5.5/code24 remains immutable. The next private milestone is **1.5.6-
 
 The Stage B integration checkpoint uses **1.5.7-dev/code26** with Room 9 and native backup v7. Published 1.5.5 and prior development artifacts retain their existing identities and bytes. See [Stage B verification](sync/STAGE_B_VERIFICATION.md).
 
-Synchronization development and its eventual stable release stay in the 1.6 series. The first production-interface milestone is 1.6.13-dev, code 40. Stage it only after the isolated-interface checks pass. Reserve 1.7.x for a subsequent substantial milestone, potentially including Bluetooth. Preserve the 1.5.7-dev artifact and all completed checkpoints. Stage the next version only for a completed, verified milestone.
+Synchronization development and its eventual stable release stay in the 1.6 series. The first production-interface milestone is 1.6.13-dev, code 40. The corrective 1.6.14-dev milestone uses the regular store and normal production-intended workflows in the separate development package. Reserve 1.7.x for a subsequent substantial milestone, potentially including Bluetooth. Preserve the 1.5.7-dev artifact and all completed checkpoints. Stage the next version only for a completed, verified milestone.

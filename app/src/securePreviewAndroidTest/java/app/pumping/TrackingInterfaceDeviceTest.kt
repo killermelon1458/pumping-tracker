@@ -26,13 +26,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 
-/** Runs only against the explicit, isolated normal-app build. USB transfers public pairing artifacts only. */
+/** Runs only on dedicated test installations. USB transfers public pairing artifacts and fixture metadata. */
 class TrackingInterfaceDeviceTest {
     @Test fun exchange() = runBlocking<Unit> {
-        assumeTrue(BuildConfig.SYNC_INTERFACE_TEST_DATA)
+        assumeTrue(BuildConfig.TRACKING_SYNC)
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val arguments = InstrumentationRegistry.getArguments()
-        val action = arguments.getString("trackingAction") ?: error("Physical fixture action is required")
+        val action = arguments.getString("trackingAction")
+        assumeTrue(action != null && instrumentation is TrackingQualificationRunner)
         val slot = requireNotNull(arguments.getString("trackingSlot")).also { require(it.matches(Regex("[a-f0-9]{12}"))) }
         val app = instrumentation.targetContext.applicationContext as PumpingApp
         val folder = File(app.filesDir, "tracking-interface-fixtures/$slot").apply { mkdirs() }
@@ -43,6 +44,13 @@ class TrackingInterfaceDeviceTest {
         val mode = requireNotNull(arguments.getString("trackingMode"))
         require(mode in setOf("ip", "relay", "both"))
         val runtime = withContext(Dispatchers.Main) { TrackingSyncRuntime.get(app) }
+
+        if (action == "snapshot") {
+            output("sessions", app.repository.dao.allSessions().joinToString("\n") { it.id })
+            output("feedings", app.repository.feeding.allFeedings().joinToString("\n") { it.id })
+            output("bags", app.repository.dao.allBags().joinToString("\n") { it.id })
+            return@runBlocking
+        }
 
         if (action == "seed") {
             val start = arguments.getString("trackingStart")!!.toLong()
@@ -157,6 +165,25 @@ class TrackingInterfaceDeviceTest {
                     } else assertEquals(null, response)
                     assertFalse(app.repository.sync.localState().linked)
                 }
+                "name-and-progress" -> withContext(Dispatchers.Main) {
+                    val since = arguments.getString("trackingSince")!!.toLong()
+                    val expectedName = arguments.getString("trackingPeerName")!!
+                    runtime.nameDevice(arguments.getString("trackingName")!!)
+                    val start = arguments.getString("trackingStart")!!.toLong()
+                    val marker = arguments.getString("trackingMarker")!!
+                    app.repository.saveSession(Session(id = marker, start = start, end = start + 60_000,
+                        activeSeconds = 60, volume = 64_137))
+                    val incomingId = arguments.getString("trackingIncoming")!!
+                    withTimeout(90_000L) {
+                        while (app.repository.dao.session(incomingId)?.volume != 64_137L ||
+                            runtime.pairedName.value != expectedName ||
+                            TrackingSyncStatusStore.status.value.let { (it.lastSynced ?: 0) < since || it.pending != 0 }) {
+                            delay(350)
+                        }
+                    }
+                    // Leave a bounded window for the other peer's final progress comparison.
+                    delay(15_000L)
+                }
                 "review" -> withContext(Dispatchers.Main) {
                     val expected = arguments.getString("trackingInitial")!!.toInt()
                     val preview = withTimeout(75_000L) { runtime.preview.filterNotNull().first() }
@@ -164,6 +191,8 @@ class TrackingInterfaceDeviceTest {
                     assertEquals(expected, app.repository.dao.allSessions().size)
                     runtime.approveMerge(preview.stamp)
                     val final = arguments.getString("trackingFinal")!!.toInt()
+                    val expectedFeeds = arguments.getString("trackingFeeds")?.toInt() ?: 2
+                    val expectedBags = arguments.getString("trackingBags")?.toInt() ?: 2
                     withTimeout(170_000L) {
                         while (true) {
                             val status = TrackingSyncStatusStore.status.value
@@ -171,11 +200,13 @@ class TrackingInterfaceDeviceTest {
                             val feeds = app.repository.feeding.allFeedings().size
                             val bags = app.repository.dao.allBags().size
                             output("progress", "sessions=$sessions feeds=$feeds bags=$bags linked=${app.repository.sync.localState().linked} review=${status.awaitingApproval} pending=${status.pending} mutual=${status.mutualAt != null}")
-                            if (sessions == final && feeds == 2 && bags == 2 && status.mutualAt != null && status.pending == 0) break
+                            if (sessions == final && feeds == expectedFeeds && bags == expectedBags && status.mutualAt != null && status.pending == 0) break
                             delay(400)
                         }
                     }
-                    app.repository.dao.allBags().forEach { assertEquals(80_000L, app.repository.dao.remaining(it.id)) }
+                    if (arguments.getString("trackingBags") == null) {
+                        app.repository.dao.allBags().forEach { assertEquals(80_000L, app.repository.dao.remaining(it.id)) }
+                    }
                     // Keep the sender and receiver visible through a complete final-check window.
                     delay(21_000L)
                     val groups = app.repository.sync.groups()

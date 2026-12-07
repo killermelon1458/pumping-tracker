@@ -1,0 +1,67 @@
+package app.pumping
+
+import androidx.datastore.preferences.core.*
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import app.pumping.data.*
+import app.pumping.sync.*
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [26, 35], application = PumpingApp::class)
+class TrackingStoreUpgradeTest {
+    @Test fun normalStoreReappearsAndOneTimeRecoveryKeepsRelationshipsAndBalances() = runBlocking {
+        val app: PumpingApp = ApplicationProvider.getApplicationContext()
+        val old = Room.databaseBuilder(app, PumpDatabase::class.java, "pumping.db").build()
+        val source = File(app.noBackupFilesDir, "sync-interface/tracking.db")
+        source.parentFile!!.mkdirs()
+        val shadow = Room.databaseBuilder(app, PumpDatabase::class.java, source.absolutePath).build()
+        val original = Session(start = 1000, end = 61000, activeSeconds = 60, volume = 88721, notes = "primary fixture")
+        val addition = Session(start = 200000, end = 260000, activeSeconds = 60, volume = 61000, notes = "alternate fixture")
+        val target = Repository(old)
+        val former = Repository(shadow)
+        target.saveSession(original)
+        former.saveSession(original.copy(notes = "competing fixture"))
+        former.saveSession(addition)
+        former.addBag(Allocation(100000, "Fridge", 4), 210000)
+        val bag = former.dao.allBags().single()
+        val feeding = Feeding(start = 250000, total = 30000)
+        former.saveFeeding(feeding, listOf(FeedingWithdrawalRequest(bagId = bag.id, amount = 40000)))
+        val reference = former.feeding.allWithdrawals().single()
+        old.close()
+        shadow.close()
+
+        val recovered = app.repository
+        assertEquals(original, recovered.dao.session(original.id))
+        assertEquals(addition, recovered.dao.session(addition.id))
+        assertEquals(feeding, recovered.feeding.feeding(feeding.id))
+        assertEquals(reference, recovered.feeding.allWithdrawals().single())
+        assertEquals(60000L, recovered.dao.remaining(bag.id))
+        assertTrue(recovered.db.syncDao().allConflicts().any { it.kind == "STRUCTURAL" })
+        assertNotNull(recovered.db.syncDao().importEvent(INTERFACE_RECOVERY_EVENT))
+        assertTrue(source.exists())
+        val previous = Room.databaseBuilder(app, PumpDatabase::class.java, source.absolutePath).build()
+        try { recoverTrackingStore(recovered, Repository(previous)) } finally { previous.close() }
+        assertEquals(2, recovered.dao.allSessions().size)
+        assertEquals(reference, recovered.feeding.allWithdrawals().single())
+        recovered.db.close()
+    }
+
+    @Test fun existingPreferencesWinAndExecutionStateDoesNotMigrate() {
+        val display = stringPreferencesKey("displayUnit")
+        val feeding = stringPreferencesKey("feedingInputUnit")
+        val timer = stringPreferencesKey("timerId")
+        val current = preferencesOf(display to "mL")
+        val old = preferencesOf(display to "oz", feeding to "oz", timer to "stale-timer")
+        val recovered = mergeTrackingPreferences(current, old)
+        assertEquals("mL", recovered[display])
+        assertEquals("oz", recovered[feeding])
+        assertNull(recovered[timer])
+    }
+}

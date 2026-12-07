@@ -73,7 +73,7 @@ class PreviewSyncJob : JobService() {
         val lanEnabled = slot == "device" && getSharedPreferences("preview-lan", MODE_PRIVATE).getBoolean("enabled", true)
         val relay = previewRelay(this, observe, slot)?.takeIf { it.enabled() }
         if (!lanEnabled && relay == null) return ResultCode.SKIPPED
-        SecurePreview.open(this, slot, observe).use { preview ->
+        openSecureLab(this, slot, observe).use { preview ->
             preview.recoverInbox()
             OpaqueSocketTransport(observe = observe).use { socket ->
                 val lan = PreviewLan(AndroidIpDiscovery(this), this, observe)

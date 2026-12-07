@@ -13,7 +13,6 @@ import android.net.Network
 import android.os.UserManager
 import app.pumping.BuildConfig
 import app.pumping.PumpingApp
-import app.pumping.observability.LocalObservability
 import app.pumping.observability.Observation
 import app.pumping.observability.ObservationEvent
 import app.pumping.observability.ResultCode
@@ -36,6 +35,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -52,16 +53,18 @@ internal data class TrackingSyncOptions(
     val remote: Boolean,
     val cellular: Boolean,
     val relayOrigin: String,
-    val peerName: String,
+    val deviceName: String,
 ) {
     val running get() = enabled && !paused && (ip || remote)
 }
 
 /** Android scheduling and UI ownership for the existing secure coordinator. */
 internal class TrackingSyncRuntime private constructor(private val app: PumpingApp) {
-    private val optionsFile = app.getSharedPreferences("tracking-sync-interface", Context.MODE_PRIVATE)
+    private val optionsFile = app.getSharedPreferences("tracking-sync-v1", Context.MODE_PRIVATE)
     private val _options = MutableStateFlow(readOptions())
     val options = _options.asStateFlow()
+    private val _pairedName = MutableStateFlow<String?>(null)
+    val pairedName = _pairedName.asStateFlow()
     private val _preview = MutableStateFlow<TrackingMergePreview?>(null)
     val preview = _preview.asStateFlow()
     private val _fingerprint = MutableStateFlow<String?>(null)
@@ -71,9 +74,9 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
     private val _connectionTest = MutableStateFlow<String?>(null)
     val connectionTest = _connectionTest.asStateFlow()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val observe = app.observability.testObserver(LocalObservability.TestScope.TRACKING_INTERFACE)
+    private val observe = app.observability::connection
     private fun relayFor(origin: String) =
-        requireNotNull(previewRelay(app, observe, "interface" + syncHash(origin).take(11)))
+        requireNotNull(previewRelay(app, observe, "track" + syncHash(origin).take(11)))
     private var relay = relayFor(_options.value.relayOrigin)
     private val passLock = Mutex()
     private val wake = Channel<Unit>(Channel.CONFLATED)
@@ -96,7 +99,7 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         optionsFile.getBoolean("enabled", false), optionsFile.getBoolean("paused", false),
         optionsFile.getBoolean("ip", true), optionsFile.getBoolean("remote", true),
         optionsFile.getBoolean("cellular", true), optionsFile.getString("relay", null) ?: DEFAULT_ARQS_RELAY,
-        optionsFile.getString("peerName", "").orEmpty(),
+        optionsFile.getString("deviceName", "").orEmpty(),
     )
 
     private fun publishOptions(value: TrackingSyncOptions) {
@@ -106,6 +109,7 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
 
     private suspend fun instance(): SecurePreview {
         return secure ?: SecurePreview.openTracking(app, observe).also {
+            it.setLocalDeviceName(_options.value.deviceName)
             secure = it
             _fingerprint.value = withContext(Dispatchers.IO) { it.fingerprint() }
         }
@@ -116,7 +120,7 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
             check(optionsFile.edit().putBoolean("enabled", value.enabled).putBoolean("paused", value.paused)
                 .putBoolean("ip", value.ip).putBoolean("remote", value.remote)
                 .putBoolean("cellular", value.cellular).putString("relay", value.relayOrigin)
-                .putString("peerName", value.peerName).commit())
+                .putString("deviceName", value.deviceName).commit())
         }
         _options.value = value
         _connectionTest.value = null
@@ -134,10 +138,12 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         if (foregroundOwners.isNotEmpty()) start()
     }
 
-    suspend fun namePeer(name: String) {
-        val value = name.trim().take(48)
-        withContext(Dispatchers.IO) { check(optionsFile.edit().putString("peerName", value).commit()) }
-        _options.value = _options.value.copy(peerName = value)
+    suspend fun nameDevice(name: String) {
+        val value = name.trim().take(48).filterNot(Char::isISOControl)
+        withContext(Dispatchers.IO) { check(optionsFile.edit().putString("deviceName", value).commit()) }
+        _options.value = _options.value.copy(deviceName = value)
+        passLock.withLock { secure?.setLocalDeviceName(value) }
+        request()
     }
 
     fun setForeground(owner: String, value: Boolean) {
@@ -245,6 +251,27 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         }
         launch { replica.committedChanges.collect { request(); scheduleImmediate() } }
         launch { replica.directInboundProgress.collect { request() } }
+        launch {
+            combine(replica.lastReconciliation, replica.lastPeerCoverage) { mutual, coverage -> mutual to coverage }
+                .collect { (mutual, coverage) ->
+                    val current = TrackingSyncStatusStore.status.value
+                    if (current.paired && !current.awaitingApproval) {
+                        TrackingSyncStatusStore.publish(current.copy(mutualAt = mutual, peerCoverageAt = coverage))
+                    }
+                }
+        }
+        launch {
+            combine(replica.activeTransfers, replica.transferAt) { active, at -> active to at }
+                .collectLatest { (active, at) ->
+                    val remaining = (1_400L - (syncClock() - at)).coerceIn(0L, 1_400L)
+                    val current = TrackingSyncStatusStore.status.value
+                    TrackingSyncStatusStore.publish(current.copy(transferring = active > 0 || at > 0L && remaining > 0L))
+                    if (active == 0 && remaining > 0L) {
+                        delay(remaining)
+                        TrackingSyncStatusStore.publish(TrackingSyncStatusStore.status.value.copy(transferring = false))
+                    }
+                }
+        }
         launch { relay.routeChanges.collect { request() } }
         var cooldown = ACTIVE_INTERVAL
         var nextRelaySetup = 0L
@@ -287,10 +314,11 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         val current = _options.value
         val approved = peer?.let { replica.isAuthorized(it) } == true
         if (peer != null && approved) replica.loadTrackingStatus(peer)
+        _pairedName.value = peer?.let { replica.peerDeviceName(it) }
         _preview.value = peer?.takeUnless { approved }?.let { replica.mergePreview(it) }
         TrackingSyncStatusStore.publish(TrackingSyncStatus(
             enabled = current.enabled, paused = current.paused, paired = peer != null, awaitingApproval = peer != null && !approved,
-            transferring = result?.directProgress == true || (result?.receivedViaRelay ?: 0) > 0,
+            transferring = replica.activeTransfers.value > 0 || replica.transferAt.value > 0L && syncClock() - replica.transferAt.value < 1_400L,
             pending = result?.pending ?: 0, custody = result?.custody ?: 0,
             mutualAt = replica.lastReconciliation.value.takeIf { approved },
             peerCoverageAt = replica.lastPeerCoverage.value.takeIf { approved },
@@ -333,6 +361,9 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         result.response?.let { card(it, hint) }
     }
 
+    fun currentIpCandidates(): List<String> =
+        if (_options.value.ip) PairingCard.forListener(app, "route", socketService, TRACKING_PORT).addresses else emptyList()
+
     private fun card(artifact: String, hint: RelayHint?): String =
         (if (_options.value.ip) PairingCard.forListener(app, artifact, socketService, TRACKING_PORT)
         else PairingCard(artifact, "", emptyList(), 0)).copy(relay = hint).encode()
@@ -361,7 +392,7 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
             }
             update(replica, null, null)
         }
-        configure(settings.copy(enabled = false, paused = false, peerName = ""))
+        configure(settings.copy(enabled = false, paused = false))
     }
 
     suspend fun hasRelayRoute(): Boolean = passLock.withLock {
@@ -369,7 +400,7 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
     }
 
     suspend fun removeDedicatedTestRelay() = passLock.withLock {
-        check(BuildConfig.SYNC_INTERFACE_TEST_DATA && !_options.value.enabled)
+        check(BuildConfig.TRACKING_SYNC && !_options.value.enabled)
         relay.removeTestIdentity()
     }
 
@@ -469,7 +500,7 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         private var runtime: TrackingSyncRuntime? = null
 
         fun get(context: Context): TrackingSyncRuntime {
-            check(BuildConfig.SYNC_INTERFACE_TEST_DATA)
+            check(BuildConfig.TRACKING_SYNC)
             return runtime ?: TrackingSyncRuntime(context.applicationContext as PumpingApp).also { runtime = it }
         }
     }
@@ -477,7 +508,7 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
 
 class TrackingSyncLifecycle : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (BuildConfig.SYNC_INTERFACE_TEST_DATA) {
+        if (BuildConfig.TRACKING_SYNC) {
             TrackingSyncRuntime.get(context).setForeground("tracking", intent.getBooleanExtra("visible", false))
         }
     }
@@ -488,7 +519,7 @@ class TrackingSyncJob : JobService() {
     private val jobs = mutableMapOf<Int, Job>()
 
     override fun onStartJob(params: JobParameters): Boolean {
-        if (!BuildConfig.SYNC_INTERFACE_TEST_DATA || !getSystemService(UserManager::class.java).isUserUnlocked) return false
+        if (!BuildConfig.TRACKING_SYNC || !getSystemService(UserManager::class.java).isUserUnlocked) return false
         jobs[params.jobId] = scope.launch {
             val retry = try { withTimeoutOrNull(20_000L) { TrackingSyncRuntime.get(this@TrackingSyncJob).background() } ?: true }
             catch (cancel: CancellationException) { throw cancel }

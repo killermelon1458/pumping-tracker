@@ -15,7 +15,7 @@ import org.json.JSONObject
 
 internal val INPUT_UNIT_KEYS = listOf("pumpingInputUnit", "feedingInputUnit", "stashInputUnit")
 
-private val Context.pumpStore by preferencesDataStore("pumping_settings")
+private val Context.pumpStore by preferencesDataStore("pumping_settings", produceMigrations = { listOf(TrackingPreferencesUpgrade(it)) })
 
 data class Settings(
     val pumpingInputUnit: String = "oz",

@@ -57,11 +57,15 @@ internal data class PairingCard(
         @Suppress("DEPRECATION") // Include non-default Wi-Fi networks in the bounded local routing hints.
         fun forListener(context: Context, artifact: String, service: String, port: Int): PairingCard {
             val connectivity = context.getSystemService(ConnectivityManager::class.java)
-            val wifi = connectivity.allNetworks.flatMap { network ->
-                if (connectivity.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) != true) {
-                    emptyList()
-                } else connectivity.getLinkProperties(network)?.linkAddresses.orEmpty().map { it.address }
+            fun addresses(transport: Int) = connectivity.allNetworks.flatMap { network ->
+                if (connectivity.getNetworkCapabilities(network)?.hasTransport(transport) != true) emptyList()
+                else connectivity.getLinkProperties(network)?.linkAddresses.orEmpty().map { it.address }
             }
+            val wifi = addresses(NetworkCapabilities.TRANSPORT_WIFI)
+            val vpn = addresses(NetworkCapabilities.TRANSPORT_VPN)
+            fun usable(values: List<InetAddress>) = values.filterNot {
+                it.isLinkLocalAddress || it.isLoopbackAddress || it.isAnyLocalAddress || it.isMulticastAddress
+            }.sortedBy { it.address.size }
             // SoftAP interfaces can be absent from ConnectivityManager's app-visible Networks.
             // Limit this fallback to local addresses on Wi-Fi interfaces, not cellular or VPN.
             val localWifi = runCatching {
@@ -71,10 +75,11 @@ internal data class PairingCard(
                     .filter { it.isSiteLocalAddress || it.address.size == 16 &&
                         (it.address[0].toInt() and 0xfe) == 0xfc }
             }.getOrDefault(emptyList())
-            val addresses = (localWifi + wifi)
-                .filterNot { it.isLinkLocalAddress || it.isLoopbackAddress || it.isAnyLocalAddress || it.isMulticastAddress }
-                .distinct().sortedBy { it.address.size }
-                .mapNotNull { it.hostAddress?.substringBefore('%') }.take(4)
+            val local = usable(localWifi + wifi).distinct()
+            val routed = usable(vpn).distinct()
+            // Reserve a hint for each available path before filling the compact QR budget.
+            val addresses = (local.take(1) + routed.take(1) + local.drop(1) + routed.drop(1))
+                .distinct().mapNotNull { it.hostAddress?.substringBefore('%') }.take(4)
             return PairingCard(artifact, service, addresses, port)
         }
     }

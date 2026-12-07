@@ -27,6 +27,13 @@ object Volume {
     fun convertInput(text: String, from: String, to: String): String =
         if (text.isBlank()) text else format(parse(text, from), to, 5)
 
+    /** Exact generated drafts can use extra places for round-trip arithmetic. */
+    fun editorDisplay(draft: String): String {
+        val value = draft.replace(',', '.').toBigDecimalOrNull() ?: return draft
+        return if (value.scale() > 2) value.setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+            else draft
+    }
+
     fun format(value: Long, unit: String, decimals: Int = 2): String =
         format(BigDecimal(value), unit, decimals)
 

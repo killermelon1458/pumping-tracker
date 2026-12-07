@@ -70,7 +70,7 @@ internal class OperationalPreviewRelay(
             check(preferences.edit().putString("configuredOrigin", origin)
                 .putString("registrationInProgress", origin).commit())
             val identity = try {
-                client(origin, null).use { it.register("Pumping Tracker synthetic test $slot") }
+                client(origin, null).use { it.register(if (slot.startsWith("track")) "Pumping Tracker" else "Pumping Tracker synthetic test $slot") }
             } catch (failure: ARQSHTTPError) {
                 if (failure.statusCode in 400..499 && failure.statusCode !in setOf(408, 409)) {
                     check(preferences.edit().remove("registrationInProgress").commit())
@@ -235,7 +235,7 @@ internal class OperationalPreviewRelay(
     }
 
     override suspend fun removeTestIdentity() = withContext(Dispatchers.IO) {
-        require(slot.startsWith("arqs") || BuildConfig.SYNC_INTERFACE_TEST_DATA && slot.startsWith("interface"))
+        require(slot.startsWith("arqs") || BuildConfig.DEBUG && slot.startsWith("track"))
         val (server, identity) = load() ?: return@withContext
         client(server, identity.apiKey).use { it.deleteIdentity() }
         vault.delete()

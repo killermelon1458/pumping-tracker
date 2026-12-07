@@ -211,3 +211,13 @@ fun Confirm(title: String, text: String, cancel: () -> Unit, accept: () -> Unit)
         dismissButton = { TextButton(cancel, Modifier.testTag("confirm-cancel")) { Text("Cancel") } },
     )
 }
+
+/** Present an exact internal quantity draft without feeding its rounded display back into the editor. */
+@Composable
+internal fun QuantityField(label: String, exactDraft: String, onChange: (String) -> Unit) {
+    val visible = Volume.editorDisplay(exactDraft)
+    Field(label, visible, { edited ->
+        if (edited != visible && edited.count { it == '.' || it == ',' } <= 1 &&
+            edited.substringAfterLast('.', edited.substringAfterLast(',', "")).length <= 2) onChange(edited)
+    }, numeric = true)
+}

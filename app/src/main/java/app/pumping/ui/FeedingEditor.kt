@@ -203,15 +203,15 @@ fun FeedingEditor(vm:PumpViewModel,s:Settings,existing:Feeding?,permission:()->U
                     val totalLabel=if(nursing)"Total bottle consumed ($unit)" else "Total consumed ($unit)"
                     when(source) {
                         FeedingSource.MIXED->{
-                            Field(totalLabel,total,{amountInput(BottleField.TOTAL,it)},true)
-                            Field("Breast milk consumed ($unit)",breast,{amountInput(BottleField.MILK,it)},true)
-                            Field("Formula consumed ($unit)",formula,{amountInput(BottleField.FORMULA,it)},true)
+                            QuantityField(totalLabel,total,{amountInput(BottleField.TOTAL,it)})
+                            QuantityField("Breast milk consumed ($unit)",breast,{amountInput(BottleField.MILK,it)})
+                            QuantityField("Formula consumed ($unit)",formula,{amountInput(BottleField.FORMULA,it)})
                         }
-                        FeedingSource.BREAST_MILK->Field(totalLabel,breast,{amountInput(BottleField.MILK,it)},true)
-                        FeedingSource.FORMULA->Field(totalLabel,formula,{amountInput(BottleField.FORMULA,it)},true)
-                        FeedingSource.UNKNOWN->if(!selection.nursingOnly)Field("Total consumed ($unit)",total,{amountInput(BottleField.TOTAL,it)},true)
+                        FeedingSource.BREAST_MILK->QuantityField(totalLabel,breast,{amountInput(BottleField.MILK,it)})
+                        FeedingSource.FORMULA->QuantityField(totalLabel,formula,{amountInput(BottleField.FORMULA,it)})
+                        FeedingSource.UNKNOWN->if(!selection.nursingOnly)QuantityField("Total consumed ($unit)",total,{amountInput(BottleField.TOTAL,it)})
                     }
-                    if(nursing)Field("Measured breastfeeding ($unit, optional)",nursingAmount,{nursingAmount=it;error=null},true)
+                    if(nursing)QuantityField("Measured breastfeeding ($unit, optional)",nursingAmount,{nursingAmount=it;error=null})
                 }
                 "formula" -> CardBlock {
                     if(involvesFormula) {
@@ -234,7 +234,7 @@ fun FeedingEditor(vm:PumpViewModel,s:Settings,existing:Feeding?,permission:()->U
                     }
                     requests.forEach { row ->
                         val bag=bags.find{it.bag.id==row.bag}
-                        Field("Withdraw bag #${bag?.bag?.number ?: "deleted"} ($unit)",row.text,{ v -> requestsText=encodeWithdrawals(requests.map{if(it.id==row.id)it.copy(text=v) else it}) },true)
+                        QuantityField("Withdraw bag #${bag?.bag?.number ?: "deleted"} ($unit)",row.text,{ v -> requestsText=encodeWithdrawals(requests.map{if(it.id==row.id)it.copy(text=v) else it}) })
                         TextButton({requestsText=encodeWithdrawals(requests.filterNot{it.id==row.id})},enabled=LocalEditorInteraction.current){Text("Remove planned withdrawal")}
                     }
                     Box {

@@ -25,7 +25,7 @@ internal data class LogAction(val label:String,val icon:ImageVector,val action:(
         }
     }
 }
-@Composable internal fun LastLog(label:String,value:String,tag:String="") {
-    Text(label,color=MaterialTheme.colorScheme.onSurfaceVariant)
+@Composable internal fun LastLog(label:String,value:String,tag:String="", controls: (@Composable () -> Unit)? = null) {
+    TrackingHeaderRow(label, controls)
     Text(value,Modifier.testTag(tag),style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
 }

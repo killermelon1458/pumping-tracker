@@ -29,7 +29,8 @@ class TrackingInterfaceUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
     @Test fun profileSetupPreselectsBothRoutesAndAllowsLocalOnlyActivation() {
-        assumeTrue(BuildConfig.SYNC_INTERFACE_TEST_DATA)
+        assumeTrue(BuildConfig.TRACKING_SYNC &&
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation() is TrackingQualificationRunner)
         compose.activityRule.scenario.onActivity { activity ->
             activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             if (Build.VERSION.SDK_INT >= 27) {

@@ -29,6 +29,7 @@ fun PumpScreen(
     detailedSessionIds: Set<String> = emptySet(),
     conflicts: Map<String, String> = emptyMap(),
     review: (String) -> Unit = {},
+    headerControls: (@Composable () -> Unit)? = null,
 ) {
     val scroll = rememberLazyListState()
     LazyColumn(
@@ -37,12 +38,13 @@ fun PumpScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item {
-            LastLog("Last Pump",
+            LastLog("Last pump",
                 latestPump(sessions)?.let { last ->
                     pumpReferenceTime(last, s.pumpReference)?.let {
                         "${gap((now-it).coerceAtLeast(0))} ago · ${s.pumpReference.verb}"
                     } ?: "Last pump time unavailable"
                 } ?: "Your journey starts here",
+                controls = headerControls,
             )
         }
         item {

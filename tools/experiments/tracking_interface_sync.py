@@ -3,9 +3,12 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import subprocess
+import time
 import uuid
 
-from secure_preview_lan import PACKAGE, RUNNER
+from secure_preview_lan import PACKAGE
+
+RUNNER = PACKAGE + ".test/app.pumping.TrackingQualificationRunner"
 
 TEST = "app.pumping.TrackingInterfaceDeviceTest#exchange"
 
@@ -17,6 +20,8 @@ def main():
     parser.add_argument("--mode", choices=("ip", "relay", "both"), default="ip")
     parser.add_argument("--reuse-seed", action="store_true",
                         help="Unpair the interrupted fixture while retaining its original synthetic records")
+    parser.add_argument("--existing-history", action="store_true",
+                        help="Qualify the already populated dedicated test stores, including names and status")
     parser.add_argument("--keep-pair", action="store_true", help="Keep the qualified pair for follow-up testing")
     parser.add_argument("--late-relay", action="store_true",
                         help="Use the existing qualified IP pair for late ARQS enrollment and offline delivery")
@@ -44,11 +49,18 @@ def main():
             if read(target, dest) != public_data:
                 raise RuntimeError("The pairing fixture did not transfer intact")
 
-    def action(serial, name, *extra, mode=args.mode, expected=16):
+    initial = dict.fromkeys(devices, 8)
+    final = {"sessions": 16}
+
+    def action(serial, name, *extra, mode=args.mode, expected=None):
+        counts = []
+        if args.existing_history and "feedings" in final:
+            counts = ["-e", "trackingFeeds", str(final["feedings"]), "-e", "trackingBags", str(final["bags"])]
+        expected = final["sessions"] if expected is None else expected
         output = adb(serial, "shell", "am", "instrument", "-w", "-e", "class", TEST,
                      "-e", "trackingSlot", slot, "-e", "trackingAction", name,
-                     "-e", "trackingMode", mode, "-e", "trackingInitial", "8",
-                     "-e", "trackingFinal", str(expected), *extra, RUNNER, timeout=335)
+                     "-e", "trackingMode", mode, "-e", "trackingInitial", str(initial[serial]),
+                     "-e", "trackingFinal", str(expected), *counts, *extra, RUNNER, timeout=335)
         if b"OK (1 test)" not in output:
             raise RuntimeError(f"{name} failed on {serial}:\n{output.decode(errors='replace')}")
         print(f"{name} passed on {serial}", flush=True)
@@ -96,8 +108,16 @@ def main():
         return
 
     print(f"{args.mode} normal-interface fixture {slot}", flush=True)
+    if args.existing_history:
+        for serial in devices:
+            action(serial, "snapshot")
+        for kind in ("sessions", "feedings", "bags"):
+            ids = [set(read(serial, kind).splitlines()) for serial in devices]
+            final[kind] = len(ids[0] | ids[1])
+            if kind == "sessions":
+                initial.update(zip(devices, map(len, ids)))
     for index, serial in enumerate(devices):
-        if args.reuse_seed:
+        if args.reuse_seed or args.existing_history:
             action(serial, "unpair")
         else:
             action(serial, "seed", "-e", "trackingStart", str(1_700_000_000_000 + index * 30 * 86_400_000))
@@ -111,6 +131,19 @@ def main():
         raise RuntimeError("The durable journals diverged")
     for serial in devices:
         action(serial, "verify")
+    if args.existing_history:
+        since = str(int(time.time() * 1000) - 3000)
+        names = ("Fixture Alpha", "Fixture Beta")
+        markers = (str(uuid.uuid4()), str(uuid.uuid4()))
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            trials = [pool.submit(action, serial, "name-and-progress",
+                                  "-e", "trackingSince", since,
+                                  "-e", "trackingName", names[i], "-e", "trackingPeerName", names[1 - i],
+                                  "-e", "trackingMarker", markers[i], "-e", "trackingIncoming", markers[1 - i],
+                                  "-e", "trackingStart", str(int(since) - i * 172_800_000))
+                      for i, serial in enumerate(devices)]
+            for trial in trials:
+                trial.result()
     # The normal interface uses real durable pairing and authorized test routes.
     if not args.keep_pair:
         for serial in devices:

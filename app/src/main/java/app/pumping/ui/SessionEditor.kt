@@ -467,10 +467,10 @@ fun SessionEditor(
                     Toggle("No milk expressed", zero, { zero = it })
                     if (!zero) {
                         if (split) {
-                            Field("Left Breast (${inputUnit})", left, { left = it }, true)
-                            Field("Right Breast (${inputUnit})", right, { right = it }, true)
+                            QuantityField("Left Breast (${inputUnit})", left, { left = it })
+                            QuantityField("Right Breast (${inputUnit})", right, { right = it })
                             Text("Total: ${output?.let{quantity(it,s)} ?: "—"}")
-                        } else Field("Volume (${inputUnit})", total, { total = it }, true)
+                        } else QuantityField("Volume (${inputUnit})", total, { total = it })
                         Toggle("Track each breast separately", split, { split = it })
                     }
                 }
@@ -498,13 +498,12 @@ fun SessionEditor(
                         )
                         allocationValues.forEachIndexed { i, v ->
                             Text("Bag allocation ${i+1}", color = MaterialTheme.colorScheme.secondary)
-                            Field(
+                            QuantityField(
                                 "Quantity (${inputUnit})",
                                 v,
                                 { n ->
                                     allocationValues = allocationValues.toMutableList().also { it[i] = n }
                                 },
-                                true,
                             )
                             Choices(
                                 if (s.deep) listOf("Fridge", "Freezer", "Deep Freezer")

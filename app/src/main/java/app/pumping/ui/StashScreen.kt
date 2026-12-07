@@ -28,6 +28,7 @@ fun StashScreen(
     detail: (String) -> Unit,
     conflicts: Map<String, String> = emptyMap(),
     review: (String) -> Unit = {},
+    headerControls: (@Composable () -> Unit)? = null,
 ) {
     var period by rememberSaveable { mutableStateOf("Week") }
     var offset by rememberSaveable { mutableIntStateOf(0) }
@@ -47,6 +48,9 @@ fun StashScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        if (headerControls != null) item {
+            Box(Modifier.fillMaxWidth(), contentAlignment = androidx.compose.ui.Alignment.Center) { headerControls() }
+        }
         item {
             Heading("Stash") {
                 TextButton(use) {
@@ -278,7 +282,7 @@ fun BagEditor(vm: PumpViewModel, s: Settings, close: () -> Unit) {
                 }
                 "timestamp" -> SessionTimestamp("Date", time, s, expandedTime, !busy,
                     { expandedTime = false }, { expandedTime = !expandedTime }, { expandedTime = false }) { time = it }
-                "volume" -> Field("Volume (${inputUnit})", amount, { amount = it }, true)
+                "volume" -> QuantityField("Volume (${inputUnit})", amount, { amount = it })
                 "storage" -> CardBlock {
                     Text("Location")
                     Choices(
@@ -401,7 +405,7 @@ fun UsageEditor(
                 }
                 "quantity" -> Column {
                 if (bag != null) {
-                    Field("Use quantity (${inputUnit})", amount, { amount = it }, true)
+                    QuantityField("Use quantity (${inputUnit})", amount, { amount = it })
                     Text("Partial withdrawals are supported. Remaining: ${quantity(bag.remaining,s)}.")
                 }
                     if (bag == null) Text("Select a bag to enter a quantity.")

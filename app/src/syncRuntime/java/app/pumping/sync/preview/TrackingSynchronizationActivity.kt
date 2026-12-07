@@ -29,7 +29,6 @@ import app.pumping.data.Settings
 import app.pumping.observability.LocalObservability
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import app.pumping.sync.TrackingSyncStatusStore
 import app.pumping.ui.CardBlock
 import app.pumping.ui.Heading
@@ -47,17 +46,17 @@ class TrackingSynchronizationActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        if (BuildConfig.SYNC_INTERFACE_TEST_DATA) TrackingSyncRuntime.get(this).setForeground(owner, true)
+        if (BuildConfig.TRACKING_SYNC) TrackingSyncRuntime.get(this).setForeground(owner, true)
     }
 
     override fun onStop() {
-        if (BuildConfig.SYNC_INTERFACE_TEST_DATA) TrackingSyncRuntime.get(this).setForeground(owner, false)
+        if (BuildConfig.TRACKING_SYNC) TrackingSyncRuntime.get(this).setForeground(owner, false)
         super.onStop()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!BuildConfig.SYNC_INTERFACE_TEST_DATA) {
+        if (!BuildConfig.TRACKING_SYNC) {
             finish()
             return
         }
@@ -85,7 +84,8 @@ class TrackingSynchronizationActivity : ComponentActivity() {
         var selectedRemote by rememberSaveable { mutableStateOf(true) }
         var advanced by rememberSaveable { mutableStateOf(false) }
         var server by rememberSaveable { mutableStateOf(options.relayOrigin) }
-        var peerName by rememberSaveable(options.peerName) { mutableStateOf(options.peerName) }
+        val pairedName by runtime.pairedName.collectAsStateWithLifecycle()
+        var deviceName by rememberSaveable(options.deviceName) { mutableStateOf(options.deviceName) }
         var unpair by rememberSaveable { mutableStateOf(false) }
         var manual by rememberSaveable { mutableStateOf(false) }
         var manualText by remember { mutableStateOf("") }
@@ -105,16 +105,11 @@ class TrackingSynchronizationActivity : ComponentActivity() {
         val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
             if (uri != null) run {
                 withContext(Dispatchers.IO) {
-                    val report = (application as PumpingApp).observability.testReport(
-                        LocalObservability.TestScope.TRACKING_INTERFACE,
-                        JSONObject().put("enabled", options.enabled).put("paused", options.paused)
-                            .put("ip", options.ip).put("remote", options.remote)
-                            .put("paired", status.paired).put("awaitingApproval", status.awaitingApproval)
-                            .put("pending", status.pending).put("custody", status.custody)
-                            .put("mutualAt", status.mutualAt ?: JSONObject.NULL)
-                            .put("peerCoverageAt", status.peerCoverageAt ?: JSONObject.NULL),
-                    )
-                    requireNotNull(contentResolver.openOutputStream(uri)).use { it.write(report.encodeToByteArray()) }
+                    requireNotNull(contentResolver.openOutputStream(uri)).use {
+                        (application as PumpingApp).observability.export(
+                            if (BuildConfig.CONNECTION_ANALYTICS) LocalObservability.Stream.CONNECTIONS
+                            else LocalObservability.Stream.DIAGNOSTICS, it)
+                    }
                 }
                 notice = "Synchronization report saved."
             }
@@ -141,7 +136,13 @@ class TrackingSynchronizationActivity : ComponentActivity() {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Heading("Synchronization") { TextButton(onClick = ::finish) { Text("Back") } }
-            Text("Development test data", style = MaterialTheme.typography.titleSmall)
+            CardBlock {
+                OutlinedTextField(deviceName, { deviceName = it.take(48) },
+                    label = { Text("This device's name") }, singleLine = true)
+                if (deviceName.trim() != options.deviceName) TextButton(enabled = !busy, onClick = {
+                    run { runtime.nameDevice(deviceName) }
+                }) { Text("Save device name") }
+            }
             if (!options.enabled) {
                 CardBlock {
                     Text("Keep tracking records in sync on your two devices. Only your paired devices can read encrypted updates.")
@@ -158,14 +159,9 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                         options.paused -> "Paused"
                         !status.paired -> "Pair a device"
                         status.awaitingApproval -> "Device trusted · review shared history"
-                        else -> options.peerName.ifBlank { "Paired device" }
+                        else -> "Paired device"
                     }, style = MaterialTheme.typography.titleMedium)
-                    if (status.paired) {
-                        OutlinedTextField(peerName, { peerName = it.take(48) }, label = { Text("Paired device name") }, singleLine = true)
-                        if (peerName.trim() != options.peerName) TextButton(onClick = {
-                            run { runtime.namePeer(peerName) }
-                        }) { Text("Save device name") }
-                    }
+                    if (status.paired) Text("Paired device: ${pairedName ?: "Name not received"}")
                     status.lastSynced?.let { Text("Last synced ${dateTime(it, settings)}") }
                     status.mutualAt?.let { Text("Both devices verified ${dateTime(it, settings)}") }
                     status.peerCoverageAt?.let { Text("Peer history covered through ${dateTime(it, settings)}") }
@@ -196,6 +192,14 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                     }
                     TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Hide advanced settings" else "Advanced settings") }
                     if (advanced) {
+                        if (options.ip) {
+                            val endpoints = runtime.currentIpCandidates()
+                            Text("Local/IP addresses")
+                            SelectionContainer {
+                                Text(endpoints.takeIf { it.isNotEmpty() }?.joinToString(" · ") ?: "No usable address detected")
+                            }
+                            Text("If a new VPN route cannot be found, reconnect using a route the pair already knows.")
+                        }
                         SettingToggle("Allow remote sync on cellular", options.cellular, !busy) {
                             run { runtime.configure(options.copy(cellular = it)) }
                         }

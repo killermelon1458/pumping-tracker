@@ -78,23 +78,6 @@ import kotlinx.coroutines.channels.Channel
 import us.voidpoint.arqs.e2ee.InspectedArtifact
 import us.voidpoint.arqs.e2ee.InspectedInvitation
 
-internal fun pairingQr(text: String): Bitmap =
-    BarcodeEncoder().encodeBitmap(text, BarcodeFormat.QR_CODE, 640, 640)
-
-/** Pairing material remains in memory across configuration changes, never in saved instance state. */
-internal data class PairingReview(val text: String, val external: Boolean)
-
-internal class PairingUiState : ViewModel() {
-    var pendingScan by mutableStateOf<PairingReview?>(null)
-    var reviewedBy by mutableStateOf<SecurePreview?>(null)
-    var scannedCard by mutableStateOf<PairingCard?>(null)
-    var replace by mutableStateOf<RelationshipId?>(null)
-    var scanned by mutableStateOf<InspectedArtifact?>(null)
-    var external by mutableStateOf(false)
-    var offered by mutableStateOf<String?>(null)
-    var qrInstruction by mutableStateOf("")
-}
-
 class SecurePreviewActivity : ComponentActivity() {
     private val pairing by viewModels<PairingUiState>()
     internal companion object {
@@ -237,7 +220,7 @@ class SecurePreviewActivity : ComponentActivity() {
                         suspend fun openStore() {
                             val started = syncClock()
                             try {
-                                val opened = SecurePreview.open(this@SecurePreviewActivity, slot, observer)
+                                val opened = openSecureLab(this@SecurePreviewActivity, slot, observer)
                                 opened.use {
                                     val work = SupervisorJob()
                                     try {
@@ -717,42 +700,4 @@ private suspend fun <T> withStoreWork(owner: Job, action: suspend () -> T): T {
     } finally {
         request.cancel()
     }
-}
-
-@Composable
-internal fun PairingApprovalDialog(
-    invitation: Boolean,
-    fingerprint: String,
-    onCancel: () -> Unit,
-    onApprove: () -> Unit,
-    external: Boolean = false,
-    replace: Boolean = false,
-) {
-    var details by remember { mutableStateOf(external) }
-    var comparison by remember { mutableStateOf("") }
-    val matches = comparison.filterNot { it.isWhitespace() || it == ':' || it == '-' }.equals(fingerprint, true)
-    AlertDialog(
-        onDismissRequest = onCancel,
-        title = { Text(if (invitation) "Approve invitation?" else "Approve response?") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (external) {
-                    Text("Verify the full peer fingerprint in person or over a separate authenticated channel. Do not rely on a fingerprint sent with the pairing data.")
-                    OutlinedTextField(comparison, { comparison = it.take(160) }, label = { Text("Independently verified full fingerprint") })
-                    if (!matches) Text("Approval requires the complete matching fingerprint.")
-                } else Text("Approve only if you scanned this code directly from the intended device’s screen while the device is with you. Cancel if the code came from a message, photo, or another source.")
-                if (replace) Text("This device is already known. Approving a new exchange replaces its previous pairing on this device. Approving the same exchange retries it.")
-                Text(if (invitation) "After approving, show your response QR to the device that invited you."
-                    else "Approval completes pairing for this invitation.")
-                TextButton(onClick = { details = !details }) {
-                    Text(if (details) "Hide peer fingerprint" else "Show peer fingerprint")
-                }
-                if (details) SelectionContainer { Text(fingerprint) }
-            }
-        },
-        confirmButton = { TextButton(onClick = onApprove, enabled = !external || matches) {
-            Text(if (external) "Approve verified device" else "I scanned it directly · Approve")
-        } },
-        dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
-    )
 }

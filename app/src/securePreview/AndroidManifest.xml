@@ -1,5 +1,4 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Foreground synthetic transport experiments. There is no production transport entry point. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -14,13 +13,12 @@
         <receiver android:name="app.pumping.sync.preview.TrackingSyncLifecycle" android:exported="false" />
         <service android:name="app.pumping.sync.preview.TrackingSyncJob"
             android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
+        <activity android:name="app.pumping.sync.preview.PairingScannerActivity"
+            android:screenOrientation="fullSensor" android:exported="false" android:theme="@style/zxing_CaptureTheme" />
         <receiver android:name="app.pumping.sync.preview.PreviewResumeReceiver" android:exported="false" />
         <service android:name="app.pumping.sync.preview.PreviewSyncJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
         <activity android:name="app.pumping.sync.preview.SecurePreviewActivity" android:label="Pumping Synthetic Sync" android:exported="false" />
         <activity android:name="app.pumping.sync.transport.TransportLabActivity"
             android:label="Pumping Transport Lab" android:exported="false" />
-        <activity android:name="app.pumping.sync.preview.PairingScannerActivity"
-            android:screenOrientation="fullSensor" android:exported="false"
-            android:theme="@style/zxing_CaptureTheme" />
     </application>
 </manifest>

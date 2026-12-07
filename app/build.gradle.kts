@@ -54,7 +54,6 @@ val validateReleaseCredentials = tasks.register("validateReleaseCredentials") {
     }
 }
 
-val syncInterface = providers.gradleProperty("pumpingSyncInterface").orNull == "true"
 val arqsRepository = providers.gradleProperty("pumpingArqsRepository").orNull
 if (arqsRepository != null) {
     val artifact = file(arqsRepository).resolve("us/voidpoint/arqs/arqs-kotlin/0.1.1")
@@ -104,8 +103,10 @@ android {
         versionCode = providers.gradleProperty("pumpingVersionCode").get().toInt()
         versionName = providers.gradleProperty("pumpingVersion").get()
         buildConfigField("boolean", "SYNTHETIC_SYNC", "false")
-        buildConfigField("boolean", "SYNC_INTERFACE_TEST_DATA", "false")
-        testInstrumentationRunner = "app.pumping.SyntheticTestRunner"
+        buildConfigField("boolean", "TRACKING_SYNC", (securePreviewRepo != null && arqsRepository != null).toString())
+        // Persisted fixtures require a deliberate build choice for dedicated test devices.
+        testInstrumentationRunner = if (providers.gradleProperty("pumpingTrackingQualification").orNull == "true")
+            "app.pumping.TrackingQualificationRunner" else "app.pumping.SyntheticTestRunner"
     }
     signingConfigs {
         create("release") {
@@ -121,10 +122,6 @@ android {
             versionNameSuffix = "-dev"
             buildConfigField("boolean", "CONNECTION_ANALYTICS", "true")
             buildConfigField("boolean", "SYNTHETIC_SYNC", (securePreviewRepo != null).toString())
-            require(!syncInterface || securePreviewRepo != null && arqsRepository != null) {
-                "The isolated synchronization interface requires both pinned transport dependencies"
-            }
-            buildConfigField("boolean", "SYNC_INTERFACE_TEST_DATA", syncInterface.toString())
             isDebuggable = true
             signingConfig = signingConfigs.getByName("debug")
         }
@@ -145,12 +142,14 @@ android {
     }
     testOptions { unitTests.isIncludeAndroidResources = true }
     if (securePreviewRepo != null) {
-        sourceSets.getByName("debug").kotlin.directories += "src/securePreview/java"
+        sourceSets.getByName("debug").kotlin.directories += listOf("src/securePreview/java", "src/syncRuntime/java")
         sourceSets.getByName("debug").manifest.srcFile("src/securePreview/AndroidManifest.xml")
         sourceSets.getByName("androidTest").kotlin.directories += "src/securePreviewAndroidTest/java"
     }
     if (arqsRepository != null && securePreviewRepo != null) {
         sourceSets.getByName("debug").kotlin.directories += "src/secureRelay/java"
+        sourceSets.getByName("release").manifest.srcFile("src/syncRuntime/AndroidManifest.xml")
+        sourceSets.getByName("release").kotlin.directories += listOf("src/syncRuntime/java", "src/secureRelay/java", "src/arqsTransport/java")
         sourceSets.getByName("androidTest").kotlin.directories += "src/secureRelayAndroidTest/java"
     } else if (securePreviewRepo != null) {
         sourceSets.getByName("debug").kotlin.directories += "src/noSecureRelay/java"
@@ -194,6 +193,10 @@ dependencies {
     if (securePreviewRepo != null) {
         debugImplementation("us.voidpoint.arqs:arqs-e2ee-android:0.2.0-dev.2")
         debugImplementation("com.journeyapps:zxing-android-embedded:4.3.0")
+        if (arqsRepository != null) {
+            releaseImplementation("us.voidpoint.arqs:arqs-e2ee-android:0.2.0-dev.2")
+            releaseImplementation("com.journeyapps:zxing-android-embedded:4.3.0")
+        }
         modules {
             module("com.google.crypto.tink:tink") {
                 replacedBy("com.google.crypto.tink:tink-android", "Android E2EE must use the Android Tink provider")
@@ -202,6 +205,7 @@ dependencies {
     }
     if (arqsRepository != null) {
         debugImplementation("us.voidpoint.arqs:arqs-kotlin:0.1.1")
+        if (securePreviewRepo != null) releaseImplementation("us.voidpoint.arqs:arqs-kotlin:0.1.1")
         add("testDebugImplementation", "com.squareup.okhttp3:mockwebserver:4.12.0")
         add("testDebugImplementation", "com.squareup.okhttp3:okhttp-tls:4.12.0")
     }

@@ -126,44 +126,17 @@ fun PumpingRoot(vm: PumpViewModel) {
         ) { padding ->
             Box(Modifier.padding(padding)) {
                 Column {
-                    if (BuildConfig.SYNC_INTERFACE_TEST_DATA && tab in listOf(0, 1, 4)) {
-                        Text("Synthetic test data only", Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
-                    }
-                    val showSync = BuildConfig.SYNC_INTERFACE_TEST_DATA && syncStatus.enabled && !syncStatus.paused &&
-                        tab in listOf(0, 1, 4)
-                    if (showSync || conflicts.isNotEmpty()) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                            if (showSync) {
-                                val last = syncStatus.lastSynced?.takeIf { it <= now }
-                                val label = when {
-                                    syncStatus.transferring -> "Syncing…"
-                                    syncStatus.pending > syncStatus.custody -> "Changes pending"
-                                    syncStatus.custody > 0 -> "Awaiting device"
-                                    syncStatus.actionable != null -> "Sync unavailable"
-                                    syncStatus.awaitingApproval -> "Review shared history"
-                                    !syncStatus.paired -> "Pair a device"
-                                    last == null -> "Waiting for sync"
-                                    now - last < 60_000 -> "Synced"
-                                    else -> "Last synced ${dateTime(last, s)}"
-                                }
-                                FilledTonalButton({ context.startActivity(trackingSyncIntent(context)) },
-                                    Modifier.testTag("tracking-sync-status")) {
-                                    if (syncStatus.transferring) {
-                                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                                        Spacer(Modifier.width(8.dp))
-                                    }
-                                    Text(label)
-                                }
-                            }
-                            if (conflicts.isNotEmpty()) {
-                                TextButton({ reviewFocus = null; sheet = "sync" }, Modifier.testTag("sync-conflict-banner")) {
-                                    Icon(Icons.Outlined.Warning, null, tint = MaterialTheme.colorScheme.error)
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("${conflicts.size} unresolved ${if (conflicts.size == 1) "conflict" else "conflicts"}")
-                                }
-                            }
+                    val showSync = BuildConfig.TRACKING_SYNC && syncStatus.enabled && !syncStatus.paused
+                    val controls: (@Composable () -> Unit)? =
+                        if (showSync || conflicts.isNotEmpty()) {
+                            { CompactSyncControls(syncStatus, showSync, conflicts.size, now, s,
+                                { context.startActivity(trackingSyncIntent(context)) },
+                                { reviewFocus = null; sheet = "sync" }) }
+                        } else null
+                    if (tab == 2 || tab == 3) {
+                        if (conflicts.isNotEmpty()) Box(Modifier.fillMaxWidth(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                            CompactSyncControls(syncStatus, false, conflicts.size, now, s, {},
+                                { reviewFocus = null; sheet = "sync" })
                         }
                     }
                     Box(Modifier.weight(1f)) {
@@ -187,9 +160,9 @@ fun PumpingRoot(vm: PumpViewModel) {
                                 },
                                 stashedSessionIds = bags.mapNotNull { it.bag.sourceSession }.toSet(),
                                 detailedSessionIds = detailedSessionIds.toSet(),
-                                conflicts = affectedRecords, review = reviewRecord,
+                                conflicts = affectedRecords, review = reviewRecord, headerControls = controls,
                             )
-                        4 -> FeedingScreen(feedings,s,now,{editId=null;sheet="feeding"},{editId=it.id;sheet="feeding"},{sheet="feedingManual"}, affectedRecords, reviewRecord)
+                        4 -> FeedingScreen(feedings,s,now,{editId=null;sheet="feeding"},{editId=it.id;sheet="feeding"},{sheet="feedingManual"}, affectedRecords, reviewRecord, controls)
                         1 ->
                             StashScreen(
                                 bags,
@@ -205,7 +178,7 @@ fun PumpingRoot(vm: PumpViewModel) {
                                     bagId = it
                                     sheet = "detail"
                                 },
-                                conflicts = affectedRecords, review = reviewRecord,
+                                conflicts = affectedRecords, review = reviewRecord, headerControls = controls,
                             )
                         2 -> StatsScreen(sessions, bags, movements, s, now, { sheet = "goal" }, pumps, phases, feedings)
                         3 -> ProfileScreen(vm, s, requestNotification, { sheet = it })

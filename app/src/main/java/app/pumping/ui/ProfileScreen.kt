@@ -54,7 +54,7 @@ fun ProfileScreen(
 
         item {
             CardBlock {
-                if (BuildConfig.SYNC_INTERFACE_TEST_DATA) {
+                if (BuildConfig.TRACKING_SYNC) {
                     TextButton({ context.startActivity(trackingSyncIntent(context)) }) { Text("Synchronization") }
                     TextButton({ open("sync") }) { Text("Conflict review") }
                 } else {
@@ -123,11 +123,7 @@ fun ProfileScreen(
             TextButton({ open("formulas") }) { Text("My Formulas") }
         } }
         item { CardBlock(Modifier.testTag("pump-parts")) { TextButton({ open("parts") }) { Text("Pump Parts Reminder") } } }
-        if (BuildConfig.SYNC_INTERFACE_TEST_DATA) {
-            item { CardBlock { Text("Isolated synchronization test records. Use synthetic records only. File import is unavailable.") } }
-        } else {
-            item { BackupControls(vm) }
-        }
+        item { BackupControls(vm) }
         item {
             CardBlock {
                 TextButton({ open("savings") }) { Text("Savings assumptions") }
@@ -332,8 +328,8 @@ fun SettingsDetail(
             }
             else -> {
                 Text(
-                    if (BuildConfig.SYNC_INTERFACE_TEST_DATA) {
-                        "This build uses isolated test records. Optional synchronization sends encrypted updates to your paired device, directly or through the remote relay. Android system backups are disabled."
+                    if (BuildConfig.TRACKING_SYNC) {
+                        "Optional synchronization sends encrypted updates to your paired device, directly or through the remote relay. Android system backups are disabled."
                     } else {
                         "Pumping stores your sessions, milk inventory and settings locally. No account, advertisements or automatic telemetry. Android system backups are disabled for these sensitive records."
                     }

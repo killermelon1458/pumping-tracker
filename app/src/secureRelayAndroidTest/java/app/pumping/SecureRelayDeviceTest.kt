@@ -1,5 +1,10 @@
 package app.pumping
 
+import app.pumping.sync.preview.openSecureLab
+import app.pumping.sync.preview.seed
+import app.pumping.sync.preview.seedFeedingAndStash
+import app.pumping.sync.preview.seedAccumulatedHistory
+
 import android.app.Activity
 import android.app.Application
 import android.app.job.JobScheduler
@@ -70,7 +75,7 @@ class SecureRelayDeviceTest {
         }
         if (action == "open-and-receive" || action == "submit-offline") {
             if (action == "open-and-receive") {
-                SecurePreview.open(context, slot).use { assertEquals(0, it.sessionCount()) }
+                openSecureLab(context, slot).use { assertEquals(0, it.sessionCount()) }
             }
             SecurePreviewActivity.instrumentationRelaySlot = slot
             val app = context.applicationContext as Application
@@ -121,7 +126,7 @@ class SecureRelayDeviceTest {
             return@runBlocking
         }
         if (action == "live-enrollment") {
-            val peer = SecurePreview.open(context, slot).use { it.activeRelationship() }
+            val peer = openSecureLab(context, slot).use { it.activeRelationship() }
             assertFalse(relay.hasRoute(peer))
             SecurePreviewActivity.instrumentationRelaySlot = slot
             SecurePreviewActivity.instrumentationLanEnabled = true
@@ -141,7 +146,7 @@ class SecureRelayDeviceTest {
             return@runBlocking
         }
         if (action == "multi-background") {
-            SecurePreview.open(context, slot, observe).use { it.seed() }
+            openSecureLab(context, slot, observe).use { it.seed() }
             val scheduler = context.getSystemService(JobScheduler::class.java)
             val submitted = android.os.SystemClock.elapsedRealtime()
             assertEquals(JobScheduler.RESULT_SUCCESS, scheduler.schedule(PreviewSyncJob.fixtureJob(context, slot)))
@@ -150,7 +155,7 @@ class SecureRelayDeviceTest {
                     while (scheduler.getPendingJob(PreviewSyncJob.FIXTURE) != null) delay(250)
                 }
                 val completed = android.os.SystemClock.elapsedRealtime()
-                SecurePreview.open(context, slot, observe).use { preview ->
+                openSecureLab(context, slot, observe).use { preview ->
                     val peer = preview.activeRelationship()
                     assertEquals(1, preview.pending(peer).size)
                     assertEquals(1, preview.relayCustodyCount(peer))
@@ -161,7 +166,7 @@ class SecureRelayDeviceTest {
             }
             return@runBlocking
         }
-        SecurePreview.open(context, slot, observe).use { preview ->
+        openSecureLab(context, slot, observe).use { preview ->
             suspend fun checkCycle() = assertTrue(relay.cycle(preview))
             suspend fun pending() = preview.pending(preview.activeRelationship()).size
             val coordinator = PreviewCoordinator(observe)
@@ -454,8 +459,8 @@ class SecureRelayDeviceTest {
         try {
             aRelay.enable(requireNotNull(origin))
             bRelay.enable(origin)
-            SecurePreview.open(context, aSlot, observe).use { a ->
-                SecurePreview.open(context, bSlot, observe).use { b ->
+            openSecureLab(context, aSlot, observe).use { a ->
+                openSecureLab(context, bSlot, observe).use { b ->
                     val response = b.approvePhysicallyScanned(b.inspect(a.invitation()))
                     val active = a.approvePhysicallyScanned(a.inspect(requireNotNull(response.response)))
                     val relayResponse = requireNotNull(bRelay.approve(response.relationship, aRelay.invite(), true))
@@ -482,7 +487,7 @@ class SecureRelayDeviceTest {
                     bRelay.revokeRoute(response.relationship)
                 }
             }
-            SecurePreview.open(context, bSlot).use { assertEquals("11 pumps · 12 feeds · 12 bags", it.counts()) }
+            openSecureLab(context, bSlot).use { assertEquals("11 pumps · 12 feeds · 12 bags", it.counts()) }
         } finally {
             try {
                 aRelay.removeTestIdentity()

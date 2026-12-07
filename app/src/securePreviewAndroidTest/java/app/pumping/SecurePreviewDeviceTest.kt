@@ -1,5 +1,12 @@
 package app.pumping
 
+import app.pumping.sync.preview.openSecureLab
+import app.pumping.sync.preview.seed
+import app.pumping.sync.preview.seedFeedingAndStash
+import app.pumping.sync.preview.editSyntheticSession
+import app.pumping.sync.preview.deleteSyntheticSession
+import app.pumping.sync.preview.seedAccumulatedHistory
+
 import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
 import app.pumping.sync.transport.AndroidWifiDirect
@@ -151,7 +158,7 @@ class SecurePreviewDeviceTest {
         }
         val foreground = if (action?.startsWith("direct-") == true) ActivityScenario.launch(TransportLabActivity::class.java) else null
         try {
-            SecurePreview.open(context, slot, observe).use { preview ->
+            openSecureLab(context, slot, observe).use { preview ->
                 when (action) {
                     "invite" -> {
                         output("artifact", preview.invitation())
@@ -322,7 +329,7 @@ class SecurePreviewDeviceTest {
         val context = registry.targetContext
         val expected = File(context.filesDir, "synthetic-upgrade-fixture-journal")
         // Keep the calls in this upgrade fixture compatible with the packaged 1.6.10-dev preview.
-        SecurePreview.open(context, "upgradefixture").use { store ->
+        openSecureLab(context, "upgradefixture").use { store ->
             if (phase == "seed") {
                 assertEquals("0 pumps · 0 feeds · 0 bags", store.counts())
                 store.seed()
@@ -339,8 +346,8 @@ class SecurePreviewDeviceTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val aSlot = UUID.randomUUID().toString().replace("-", "").take(12)
         val bSlot = UUID.randomUUID().toString().replace("-", "").take(12)
-        SecurePreview.open(context, aSlot).use { a ->
-            SecurePreview.open(context, bSlot).use { b ->
+        openSecureLab(context, aSlot).use { a ->
+            openSecureLab(context, bSlot).use { b ->
                 val shortLived = a.invitation(lifetimeMillis = 1)
                 val response = requireNotNull(b.approvePhysicallyScanned(b.inspect(shortLived)).response)
                 kotlinx.coroutines.delay(10)
@@ -355,8 +362,8 @@ class SecurePreviewDeviceTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val sender = UUID.randomUUID().toString().replace("-", "").take(12)
         val receiver = UUID.randomUUID().toString().replace("-", "").take(12)
-        SecurePreview.open(context, sender).use { a ->
-            SecurePreview.open(context, receiver).use { b ->
+        openSecureLab(context, sender).use { a ->
+            openSecureLab(context, receiver).use { b ->
                 val invited = b.approvePhysicallyScanned(b.inspect(a.invitation()))
                 a.approvePhysicallyScanned(a.inspect(requireNotNull(invited.response)))
                 a.seedAccumulatedHistory()
@@ -393,7 +400,7 @@ class SecurePreviewDeviceTest {
                 }
             }
         }
-        SecurePreview.open(context, receiver).use {
+        openSecureLab(context, receiver).use {
             assertEquals("11 pumps · 12 feeds · 12 bags", it.counts())
             assertEquals(0, it.pendingCount(it.activeRelationship()))
         }
@@ -404,13 +411,13 @@ class SecurePreviewDeviceTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val aSlot = UUID.randomUUID().toString().replace("-", "").take(12)
         val bSlot = UUID.randomUUID().toString().replace("-", "").take(12)
-        SecurePreview.open(context, aSlot).use { a ->
+        openSecureLab(context, aSlot).use { a ->
             OpaqueSocketTransport().use { socket ->
                 socket.listen(null, 0) { request -> runBlocking { a.receive(request) } }.use { listener ->
                     val card = PairingCard.forListener(context, a.invitation(),
                         "pumping-preview-0123456789abcdef", listener.port)
                     assumeTrue("This foreground fixture needs an app-visible Wi-Fi interface", card.addresses.isNotEmpty())
-                    SecurePreview.open(context, bSlot).use { b ->
+                    openSecureLab(context, bSlot).use { b ->
                         val pairing = b.approvePhysicallyScanned(b.inspect(card.artifact))
                         a.approvePhysicallyScanned(a.inspect(requireNotNull(pairing.response)))
                         b.rememberPeerRoute(pairing.relationship, card)
@@ -431,7 +438,7 @@ class SecurePreviewDeviceTest {
                         SecurePreviewActivity.instrumentationRelaySlot = null
                     }
                     assertEquals(0, a.pendingCount(a.activeRelationship()))
-                    SecurePreview.open(context, bSlot).use { b ->
+                    openSecureLab(context, bSlot).use { b ->
                         assertEquals(a.groups().map { it.digest }, b.groups().map { it.digest })
                     }
                 }
@@ -444,8 +451,8 @@ class SecurePreviewDeviceTest {
         fun slot() = UUID.randomUUID().toString().replace("-", "").take(12)
         val slotA = slot()
         val slotB = slot()
-        var a = SecurePreview.open(context, slotA)
-        var b = SecurePreview.open(context, slotB)
+        var a = openSecureLab(context, slotA)
+        var b = openSecureLab(context, slotB)
         try {
             assertNotEquals(a.fingerprint(), b.fingerprint())
             val invitationText = a.invitation()
@@ -467,8 +474,8 @@ class SecurePreviewDeviceTest {
             val originalFingerprint = a.fingerprint()
             a.close()
             b.close()
-            a = SecurePreview.open(context, slotA)
-            b = SecurePreview.open(context, slotB)
+            a = openSecureLab(context, slotA)
+            b = openSecureLab(context, slotB)
             assertEquals(originalFingerprint, a.fingerprint())
             val retry = b.approvePhysicallyScanned(b.inspect(decodePairingQr(invitationText)))
             assertEquals(response.response, retry.response)
@@ -496,8 +503,8 @@ class SecurePreviewDeviceTest {
             val identityB = b.fingerprint()
             a.close()
             b.close()
-            a = SecurePreview.open(context, slotA)
-            b = SecurePreview.open(context, slotB)
+            a = openSecureLab(context, slotA)
+            b = openSecureLab(context, slotB)
             assertEquals(identityA, a.fingerprint())
             assertEquals(identityB, b.fingerprint())
             assertEquals(scannedCard.copy(artifact = "route"), b.peerRoute(relationship))
@@ -541,8 +548,8 @@ class SecurePreviewDeviceTest {
             assertEquals(edited.id, a.pending(relationship).single().id)
             a.close()
             b.close()
-            a = SecurePreview.open(context, slotA)
-            b = SecurePreview.open(context, slotB)
+            a = openSecureLab(context, slotA)
+            b = openSecureLab(context, slotB)
             val sameSubmission = a.submission("fixture-edit", a.prepare(relationship, edited))
             assertEquals(initialSubmission.first, sameSubmission.first)
             assertTrue(initialSubmission.second.contentEquals(sameSubmission.second))
@@ -560,7 +567,7 @@ class SecurePreviewDeviceTest {
             val (created, amended) = a.pending(relationship)
             b.accept(a.prepare(relationship, amended))
             b.close()
-            b = SecurePreview.open(context, slotB)
+            b = openSecureLab(context, slotB)
             b.recoverInbox()
             assertEquals(0, b.sessionCount())
             a.send(relationship, created, loop)
@@ -571,7 +578,7 @@ class SecurePreviewDeviceTest {
             // No scheduling call or prepared envelope precedes this replica closing.
             b.seed()
             b.close()
-            b = SecurePreview.open(context, slotB)
+            b = openSecureLab(context, slotB)
             assertEquals(1, b.pendingCount(relationship))
             assertEquals(0, a.pendingCount(relationship))
             var exchanged = 0

@@ -1,6 +1,6 @@
 # Pumping Tracker — Synchronization Architecture and Implementation Plan
 
-**Status:** Stage B accepted, synthetic IP and ARQS functionally accepted at 1.6.12-dev, and Production V1 design approved. Production implementation requires separate authorization.
+**Status:** Stage B accepted, synthetic IP and ARQS functionally accepted at 1.6.12-dev, and Production V1 design and implementation authorized. The normal application uses one architecture across Android variants, as specified in the current V1 product plan. Household use and public release require explicit approval.
 
 **Start here:** [Production Sync V1](sync/PRODUCTION_SYNC_V1.md) governs the current product, release scope and 1.6.13-dev acceptance. This plan governs architecture and enduring invariants. The Stage B domain contract, Stage C consumer contract and observability addendum retain their respective boundaries. The original proposal and dated qualification sections preserve history.
 
