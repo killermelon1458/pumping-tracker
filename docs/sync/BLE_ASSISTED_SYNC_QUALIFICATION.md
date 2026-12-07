@@ -268,3 +268,93 @@ S21→tablet at 20/20. It needs investigation (no new transports). The interface
 
 **Staged:** this APK is `dev-builds/Transport-001.apk` and `dev-builds/Transport-Latest.apk` (identical SHA-256
 `9cc692e2…`), source commit `faa857437adb`. See `docs/sync/TRANSPORT_BUILD_HISTORY.md`.
+
+## 9. Transport-002 cycle (2026-12-06 night): connection failures, secure open, lifecycle
+Hardware: Galaxy S21 (API 34, owner's Battery Saver on) and Galaxy Tab S6 (API 32). The lock was taken after the
+primary agent's explicit handoff at 22:57. Only the experiment package was installed. Synthetic data only.
+
+### 9.1 Endurance with failure diagnostics (`bt_endurance.py --recover`, runs `27488ffe` and later)
+Eight runs of 20 sequential LE L2CAP connections, with link release on. Each pair of runs covered both directions:
+the tablet hosting while the S21 dialled, and the reverse. The connection gap was 1.5 s, except run 3 at 5 s.
+
+| Measure | Result |
+|---|---|
+| First attempts | 157/160 succeeded (1.9% failed) |
+| Completed with one retry after a fresh scan | 160/160 |
+| Failures by direction | 2 with the S21 hosting (tablet dialling), 1 with the tablet hosting |
+| Failure shape | fast: 384, 469 and 1597 ms (`IOException`, `BluetoothSocketException`); never at the 10 s timeout |
+| Host after the failure | still advertising at the **same address and PSM** every time; the retry connected at once |
+| 5 s gap instead of 1.5 s | still one failure in that run |
+| LE links accumulated | none (one pre-existing link before and after every variant) |
+
+- Address rotation is ruled out for these runs. The link-teardown explanation is weakened, because the longer gap
+  did not help.
+- The S21's Bluetooth stack log (counts only) holds 290 successful LE connection completions and these LE
+  disconnect reasons: 269 × 0x16 (local host), 4 × 0x13 (remote user), 15 × 0x22 (link-layer response timeout)
+  and 3 × 0x3E ("connection failed to be established"). These are controller and link-layer events.
+- Conclusion: about 2% of individual LE connection attempts fail at the link layer. One bounded retry on a fresh
+  scan recovers all of them. The sync path already retries this way.
+- The qualification app now reports both figures: first-try connections and connections completed with one retry.
+
+### 9.2 Secure open profile (`OpenProfiler`, woken phone, debug build)
+
+| Step (wall/thread-CPU ms) | S21 cold (first wake) | S21 warm (same process) |
+|---|---|---|
+| Room build + open | 122/112 | 35/34 |
+| Store, backup check, Keystore protector, probe | 89/82 | 22/18 |
+| `AndroidE2ee.load` | **5393/5248** | 148–199 |
+| `adoptDataset` (0 groups), cold / warm | 244 / 129 | 174–197 / 113–124 |
+| Total | 6058 | 570–661 |
+
+- The S21's slow open is CPU-bound first-use cost in the E2EE library's load. Tink pure-Java X25519/Ed25519 key
+  derivation and HPKE keyset construction run uncompiled in a cold, debuggable process. History plays no part.
+- ART kept `status=verify` after `cmd package compile -m speed`: debuggable packages are not compiled ahead of
+  time. The compilation state was reset afterwards.
+- A release build should be much faster. That is unmeasured, and it is a recommendation to the primary agent.
+- The S21 as a cold initiator opened its slot in 5.8 s.
+- One tablet-woken session failed (both forward dials `DISCONNECTED`, no reverse link). It ran right after the
+  S21's package compilation reset, which forces extra verification on the next cold start. On repeat, 3/3
+  succeeded.
+
+### 9.3 Wake lifecycle, Tab S6 woken (API 32, executor job-auto)
+Every probe used a fresh process unless the test says otherwise.
+
+| Probe | Woken | Session |
+|---|---|---|
+| Baseline, process dead | yes | PASS (L2CAP) |
+| After app open, close and background kill | yes | PASS |
+| After `am force-stop` | yes | PASS (API 32 keeps the PendingIntent scan; newer releases may not) |
+| After user reopen and background kill | yes | PASS |
+| BLUETOOTH_SCAN revoked; then granted again | yes; yes | PASS; PASS |
+| **After Bluetooth off/on, no re-registration** | **no** | none: the scan was dropped |
+| After explicit re-registration | yes | PASS |
+| Battery Saver on: L2CAP; LAN | yes | PASS (job-exp); PASS over LAN (job-exp-net) |
+| Light and deep Doze (forced step): L2CAP, LAN, both | yes | 6/6 PASS. LAN was chosen when offered |
+| Standby bucket rare and restricted: L2CAP, LAN | yes | 4/4 PASS. LAN works from an expedited job even when restricted |
+| Flood (random and replay tokens, 50 wakes) | — | gate: 4 ACCEPT, 25 BUSY, 21 COOLDOWN; 3 forged sessions ended at their budget |
+| Genuine request straight after the flood | yes | BUSY: lost to an in-flight forged session (the known cost of the backoff) |
+| Quota probe (about 25 sessions in the hour, active bucket) | yes | every session ran expedited. The hourly gate cap (30) stopped the last probe as designed |
+
+- Fix for the Bluetooth off/on gap (`5049e7a`). The adapter-state broadcast is not an implicit-broadcast exception,
+  so a manifest receiver cannot catch it. Instead, an hourly persisted maintenance job re-registers the enabled
+  scan, and so does opening the qualification screen.
+
+### 9.4 Wake lifecycle, S21 woken (API 34, owner's Battery Saver on, candidate `5049e7a`)
+26 of 27 probes woke and synced.
+- Passed: baseline, restart, force-stop (before and after the user reopens the app), BLUETOOTH_SCAN revoked and
+  granted again, Battery Saver (L2CAP and LAN), light and deep Doze (L2CAP, LAN, both), standby bucket rare
+  (L2CAP) and restricted (L2CAP and LAN), and 6 expedited sessions in a row.
+- **Bluetooth off/on:** on API 34 the scan **survived** (woken without re-registration), unlike API 32. The
+  maintenance-job recovery path also woke and synced.
+- **One miss:** in the rare bucket, the LAN probe's wake was not delivered at all, while the rare-bucket L2CAP
+  probe just before it and both restricted-bucket probes after it woke. Recorded as a single missed delivery;
+  more samples are needed before treating it as rare-bucket throttling.
+- Light Doze was not reached by stepping on the S21 (`reached=False`). Deep Doze was reached.
+- Restored afterwards: Battery Saver 1 (the owner's setting), Bluetooth on, no forced idle, battery reset to USB.
+  Standby bucket set back to active, which the platform re-evaluates.
+
+### 9.5 Connection reliability versus completed syncs
+Across 9.3 and 9.4, 47 woken-sync probes outside the deliberate failures (Bluetooth off without re-registration,
+flood, gate caps) completed 46. The one miss was a wake that was never delivered, not a failed connection. No woken
+session needed more than one link attempt. About 2% of raw LE connection attempts fail (9.1), and the sync path's
+bounded retries hide them.
