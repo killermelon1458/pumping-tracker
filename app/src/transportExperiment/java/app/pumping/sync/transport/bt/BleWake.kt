@@ -114,10 +114,18 @@ internal object BleWake {
 class BleWakeReceiver : BroadcastReceiver() {
     companion object {
         private val busy = AtomicBoolean()
+        private val busySince = java.util.concurrent.atomic.AtomicLong()
         private const val L2CAP_ATTEMPTS = 3
+        /**
+         * A session holds [busy] for at most its budget. Longer means a scheduled job never started (for example a
+         * network-constrained job with no network); without this bound every later wake in the process is BUSY.
+         */
+        internal const val STALE_BUSY_MS = BleWake.MAX_BUDGET_MS + 30_000L
 
         /** A scheduled job that cannot run its session clears the single-session flag itself. */
         internal fun releaseBusy() = busy.set(false)
+
+        private fun claimBusy(now: Long): Boolean = busy.compareAndSet(false, true).also { if (it) busySince.set(now) }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -141,6 +149,11 @@ class BleWakeReceiver : BroadcastReceiver() {
         val enabled = config?.optBoolean("enabled") == true
         val slot = config?.optString("slot")?.takeIf { it.isNotBlank() }
         val chosen = request ?: beacon ?: return
+        if (busy.get() && received - busySince.get() > STALE_BUSY_MS) {
+            BleWakeJobService.cancel(context)
+            BleWake.append(context, "stale session flag cleared heldMs=${received - busySince.get()} (scheduled job never ran)")
+            busy.set(false)
+        }
         val decision = synchronized(BleWake) {
             val gate = BleWake.gate(context)
             gate.decide(enabled && slot != null, chosen.second.tokenHex, System.currentTimeMillis(), busy.get())
@@ -148,7 +161,7 @@ class BleWakeReceiver : BroadcastReceiver() {
         }
         BleWake.append(context, "gate decision=$decision cpuMs=${Process.getElapsedCpuTime()} " +
             "handledMs=${SystemClock.elapsedRealtime() - received} cpuset=${cpuset()}")
-        if (decision != WakeGate.Decision.ACCEPT || !busy.compareAndSet(false, true)) return
+        if (decision != WakeGate.Decision.ACCEPT || !claimBusy(received)) return
         val app = context.applicationContext
         // Cycle 3: optionally hand the session to a JobScheduler job instead of running it in this broadcast.
         val exec = config!!.optString("exec", "broadcast")

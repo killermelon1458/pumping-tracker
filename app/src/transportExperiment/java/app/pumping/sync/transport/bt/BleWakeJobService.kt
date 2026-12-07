@@ -47,14 +47,21 @@ class BleWakeJobService : JobService() {
             "network=${network != null} internetCap=${caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)} " +
             "validated=${caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)} " +
             "restrictBackground=${connectivity?.restrictBackgroundStatus} handoff=${handoff != null}")
-        if (handoff == null) {
-            // The process died between scheduling and starting; the scan result is gone. Give up (bounded).
-            BleWake.append(this, "session result=NO_HANDOFF exec=$exec")
+        val late = started - received > STALE_START_MS
+        if (handoff == null || late) {
+            // The initiator's opportunity (about 30 s) is over, or the process died between scheduling and
+            // starting and the scan result is gone. Give up (bounded) rather than dialling nobody.
+            BleWake.append(this, "session result=${if (handoff == null) "NO_HANDOFF" else "STARTED_LATE"} exec=$exec " +
+                "scheduleToStartMs=${started - received} expedited=$expedited")
+            if (handoff != null && handoff.config.optBoolean("qualification")) runCatching {
+                app.pumping.sync.transport.qual.QualStore.recordWoken(applicationContext, "STARTED_LATE", execLabel(exec, expedited),
+                    "none", "scheduleToStartMs=${started - received}", started - received, handoff.config.optLong("armedWallMs", 0))
+            }
             BleWakeReceiver.releaseBusy()
             return false
         }
         session = BleWakeReceiver().connectBack(applicationContext, handoff.slot, handoff.config, handoff.device,
-            handoff.advert, received, exec) { jobFinished(params, false) }
+            handoff.advert, received, execLabel(exec, expedited)) { jobFinished(params, false) }
         return true
     }
 
@@ -65,11 +72,22 @@ class BleWakeJobService : JobService() {
         return false
     }
 
+    private fun execLabel(exec: String, expedited: Boolean) =
+        // An expedited request that runs as a regular job means the app had no expedited quota left.
+        if (exec.startsWith("job-exp") && Build.VERSION.SDK_INT >= 31 && !expedited) "$exec(no-quota)" else exec
+
     internal class Handoff(val slot: String, val config: JSONObject, val device: BluetoothDevice,
                            val advert: BleRendezvous.Advert)
 
     companion object {
         private const val JOB_ID = 0x7057
+        /** The initiator's opportunity lasts about 30 s; a session that starts later has nobody to meet. */
+        internal const val STALE_START_MS = 25_000L
+
+        internal fun cancel(context: Context) {
+            runCatching { context.getSystemService(JobScheduler::class.java).cancel(JOB_ID) }
+            synchronized(Companion) { pending = null }
+        }
         private var pending: Handoff? = null
 
         @android.annotation.SuppressLint("NewApi") // expedited executors are gated on API 31 above
