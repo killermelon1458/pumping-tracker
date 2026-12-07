@@ -109,6 +109,17 @@ class SyncEngine(private val repo:Repository) {
     /** Trusted caller must already have authenticated matching approvals from both devices. */
     internal suspend fun adoptReviewedMerge(dataset: String, reviewedStamp: String) = db.withTransaction {
         require(currentJoinManifest().stamp == reviewedStamp) { "Records changed. Review the updated merge." }
+        adoptMerge(dataset)
+    }
+
+    /** The approved writer is unchanged; later local edits belong in its Merge baseline. */
+    internal suspend fun adoptReviewedMerge(dataset: String, reviewed: JoinManifest) = db.withTransaction {
+        val previous = initialize()
+        require(!previous.linked && reviewed.origin == "${previous.replica}/${previous.epoch}")
+        adoptMerge(dataset)
+    }
+
+    private suspend fun adoptMerge(dataset: String) {
         val previous = initialize()
         val next = previous.copy(dataset = dataset, epoch = newId(), sequence = 0, linked = true)
         dao.local(next)

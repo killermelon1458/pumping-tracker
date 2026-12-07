@@ -137,7 +137,7 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                         }
                     }
                 }
-                notice = "Recovery backup saved. Approve sharing on the other device."
+                notice = "Recovery backup saved. Replacement can continue once both devices have approved."
             }
         }
         val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -207,7 +207,7 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                     TextButton(enabled = !busy, onClick = {
                         run { runtime.configure(options.copy(paused = !options.paused)) }
                     }) { Text(if (options.paused) "Resume" else "Pause") }
-                    TextButton(enabled = options.running, onClick = runtime::requestNow) { Text("Sync now") }
+                    TextButton(enabled = options.running, onClick = { run { runtime.syncNow() } }) { Text("Sync now") }
                     if (status.paired) TextButton(enabled = !busy, onClick = { unpair = true }) {
                         Text(if (status.awaitingApproval) "Cancel linking" else "Unpair device")
                     }
@@ -311,17 +311,18 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                             JoinChoice.REPLACE -> "Replacement approved. Waiting for the other device's records."
                             JoinChoice.SHARE -> "Sharing approved. Waiting for the other device to finish replacing its records."
                         })
-                        if (!reviewState.approved || reviewState.choice != JoinChoice.MERGE) {
+                        if (!reviewState.approved && (!reviewState.choiceLocked || reviewState.choice == JoinChoice.MERGE)) {
                             Button(enabled = !busy, onClick = { run { runtime.approveMerge(reviewState.stamp) } }) {
                                 Text("Merge records")
                             }
                         }
-                        if (!reviewState.approved || reviewState.choice != JoinChoice.REPLACE) {
+                        if (!reviewState.approved && (!reviewState.choiceLocked || reviewState.choice == JoinChoice.REPLACE)) {
+                            if (reviewState.choiceLocked) Text("Review your current records and save a new recovery backup to continue replacing them.")
                             TextButton(enabled = !busy, onClick = { replaceReview = reviewState.stamp }) {
                                 Text("Replace this device's records")
                             }
                         }
-                        if (reviewState.requestedReplacement && (!reviewState.approved || reviewState.choice != JoinChoice.SHARE)) {
+                        if (reviewState.requestedReplacement && !reviewState.approved && (!reviewState.choiceLocked || reviewState.choice == JoinChoice.SHARE)) {
                             Text("The other device asked to replace its history with yours. Your own records will be kept.")
                             TextButton(enabled = !busy, onClick = {
                                 run { runtime.approveMerge(reviewState.stamp, JoinChoice.SHARE) }

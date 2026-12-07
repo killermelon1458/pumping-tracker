@@ -95,6 +95,7 @@ data class SyncRoot(val digest: String, val context: String)
     @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun receipt(value:SyncReceipt)
     @Query("SELECT * FROM sync_dirty") suspend fun dirty():List<SyncDirty>
     @Query("DELETE FROM sync_dirty") suspend fun clearDirty()
+    @Query("SELECT EXISTS(SELECT 1 FROM sync_conflicts)") suspend fun hasConflicts():Boolean
     @Query("SELECT * FROM sync_conflicts ORDER BY kind,id") fun conflicts():Flow<List<SyncConflict>>
     @Query("SELECT * FROM sync_conflicts ORDER BY kind,id") suspend fun allConflicts():List<SyncConflict>
     @Query("SELECT * FROM sync_conflicts WHERE id=:id") suspend fun conflict(id:String):SyncConflict?

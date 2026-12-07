@@ -16,7 +16,7 @@ internal enum class JoinChoice { MERGE, REPLACE, SHARE }
 
 internal data class TrackingMergePreview(
     val stamp: String, val counts: JoinCounts, val approved: Boolean, val requestedReplacement: Boolean,
-    val choice: JoinChoice,
+    val choice: JoinChoice, val choiceLocked: Boolean,
 )
 
 /**
@@ -36,7 +36,17 @@ internal class TrackingMergeReview(private val repository: Repository) {
             if (it.isNull(1)) null else JoinManifest.read(JSONObject(it.getString(1)))) else null
     }
 
-    private suspend fun local(peer: RelationshipId) =
+    private data class PendingReview(val manifest: JoinManifest, val backupStamp: String?)
+
+    private fun pendingReview(peer: RelationshipId): PendingReview? = sql.query(
+        "SELECT manifest, backup_stamp FROM tracking_pending_review WHERE peer=?", arrayOf(peer.toHex()),
+    ).use {
+        if (it.moveToFirst()) PendingReview(JoinManifest.read(JSONObject(it.getString(0))), it.getString(1)) else null
+    }
+
+    private suspend fun offered(peer: RelationshipId) = pendingReview(peer)?.manifest ?: live(peer)
+
+    private suspend fun live(peer: RelationshipId) =
         approval(peer)?.frozen ?: repository.sync.joinManifest()
 
     private fun remote(peer: RelationshipId): JSONObject? = sql.query(
@@ -90,7 +100,7 @@ internal class TrackingMergeReview(private val repository: Repository) {
     }
 
     data class Replacement(val stamp: String, val dataset: String, val digest: String,
-        val recipient: JoinManifest, val source: JoinManifest)
+        val recipient: JoinManifest, val backedUp: JoinManifest, val source: JoinManifest)
 
     suspend fun replacement(peer: RelationshipId): Replacement? {
         if (fenced(peer)) return null
@@ -98,19 +108,22 @@ internal class TrackingMergeReview(private val repository: Repository) {
         if (current.frozen != null || choice(peer) != JoinChoice.REPLACE) return null
         val remote = remote(peer) ?: return null
         if (remoteChoice(remote) != JoinChoice.SHARE || !remote.getBoolean("activated")) return null
-        val recipient = local(peer)
+        val recipient = offered(peer)
         val source = JoinManifest.read(remote.getJSONObject("manifest"))
         val stamp = reviewStamp(peer, recipient, source, JoinChoice.REPLACE)
         if (stamp != current.stamp || remote.optString("approval") != stamp) return null
+        val backedUp = live(peer)
+        if (pendingReview(peer)?.backupStamp != backedUp.stamp) return null
         val root = remote.optString("root").takeIf { it.length == 64 && it.all { ch -> ch in "0123456789abcdef" } } ?: return null
-        return Replacement(stamp, dataset(peer, JoinChoice.REPLACE, stamp), root, recipient, source)
+        return Replacement(stamp, dataset(peer, JoinChoice.REPLACE, stamp), root, recipient, backedUp, source)
     }
 
     suspend fun applyReplacement(peer: RelationshipId, group: SyncGroup) = room.withTransaction {
         val replacement = requireNotNull(replacement(peer))
         require(group.digest == replacement.digest)
-        repository.sync.installReviewedReplacement(group, replacement.dataset, replacement.recipient, replacement.source)
+        repository.sync.installReviewedReplacement(group, replacement.dataset, replacement.backedUp, replacement.source)
         saveApproval(peer, LocalApproval(replacement.stamp, replacement.recipient))
+        clearPendingReview(peer)
         grant(peer, replacement.dataset, replacement.source)
     }
 
@@ -142,34 +155,49 @@ internal class TrackingMergeReview(private val repository: Repository) {
 
     suspend fun preview(peer: RelationshipId): TrackingMergePreview? = room.withTransaction {
         val incoming = remote(peer)?.getJSONObject("manifest")?.let(JoinManifest::read) ?: return@withTransaction null
-        val existing = local(peer)
+        val existing = live(peer)
         val remote = requireNotNull(remote(peer))
         val choice = choice(peer)
         val stamp = mergeApprovalStamp(peer.toHex(), existing, incoming)
-        val approved = approval(peer)?.stamp == reviewStamp(peer, existing, incoming, choice)
+        val approved = approval(peer)?.stamp == reviewStamp(peer, offered(peer), incoming, choice) &&
+            (choice != JoinChoice.REPLACE || pendingReview(peer)?.backupStamp == existing.stamp) &&
+            !TrackingCheckpointTransfer(sql).hasRejected(peer.toHex())
         TrackingMergePreview(stamp, existing.compare(incoming), approved,
-            requestedReplacement = remoteChoice(remote) == JoinChoice.REPLACE, choice = choice)
+            requestedReplacement = remoteChoice(remote) == JoinChoice.REPLACE, choice = choice,
+            choiceLocked = approval(peer)?.frozen != null || pendingReview(peer) != null)
     }
 
     suspend fun approve(peer: RelationshipId, stamp: String, action: JoinChoice = JoinChoice.MERGE,
         saveRecovery: (suspend (String) -> Unit)? = null,
     ) = room.withTransaction {
-        val existing = local(peer)
+        require(!fenced(peer))
+        val existing = live(peer)
         val peerOffer = requireNotNull(remote(peer))
         val other = JoinManifest.read(peerOffer.getJSONObject("manifest"))
         require(approval(peer)?.frozen == null && mergeApprovalStamp(peer.toHex(), existing, other) == stamp) {
             "The history changed. Review the new preview."
         }
         require(action != JoinChoice.SHARE || remoteChoice(peerOffer) == JoinChoice.REPLACE)
-        val approved = reviewStamp(peer, existing, other, action)
+        val pending = pendingReview(peer)
+        require(pending == null || action == choice(peer)) { "Cancel pairing before changing the approved action." }
+        // Keep the advertised history stable. Renewing a Replace backup only changes what
+        // this device has explicitly authorized discarding, not the peer's approved lineage.
+        val manifest = pending?.manifest ?: existing
+        val approved = reviewStamp(peer, manifest, other, action)
         if (action == JoinChoice.REPLACE) {
             requireNotNull(saveRecovery)(approved)
-            require(local(peer) == existing) { "The history changed while making the recovery backup." }
+            require(live(peer) == existing) { "The history changed while making the recovery backup." }
         }
         if (action == JoinChoice.SHARE) TrackingCheckpointTransfer.encode(repository.sync.checkpointCandidate())
-        TrackingCheckpointTransfer(sql).clear(peer.toHex())
+        val transfer = TrackingCheckpointTransfer(sql)
+        if (approval(peer)?.stamp != approved) transfer.clear(peer.toHex())
+        transfer.allowRetry(peer.toHex())
         sql.execSQL("INSERT OR REPLACE INTO tracking_join_choice VALUES (?, ?)", arrayOf(peer.toHex(), action.name))
         saveApproval(peer, LocalApproval(approved, null))
+        if (action != JoinChoice.SHARE) {
+            sql.execSQL("INSERT OR REPLACE INTO tracking_pending_review VALUES (?, ?, ?)",
+                arrayOf(peer.toHex(), manifest.json().toString(), existing.stamp.takeIf { action == JoinChoice.REPLACE }))
+        }
     }
 
     /** Must be called inside the replay acceptance transaction, before reporting custody. */
@@ -177,11 +205,11 @@ internal class TrackingMergeReview(private val repository: Repository) {
         require(!fenced(peer)) { "Pairing authorization was revoked" }
         val manifest = JoinManifest.read(body.getJSONObject("manifest"))
         require(manifest.origin.substringBefore('/') != localReplica) { "The peer cannot claim this device's replica" }
-        if (approval(peer)?.frozen != null) {
-            val pinned = requireNotNull(pinnedManifest(peer)) { "The approved peer history is unavailable" }
-            require(manifest == pinned) { "The approved peer history cannot change after activation" }
-            pin(peer, pinned)
+        val localApproval = approval(peer)
+        val pinned = localApproval?.frozen?.let {
+            requireNotNull(pinnedManifest(peer)) { "The approved peer history is unavailable" }
         }
+        require(pinned == null || manifest == pinned) { "The approved peer history cannot change after activation" }
         val remoteApproval = if (body.isNull("approval")) null else body.getString("approval").also {
             require(it.length == 64 && it.all { ch -> ch in '0'..'9' || ch in 'a'..'f' })
         }
@@ -195,15 +223,18 @@ internal class TrackingMergeReview(private val repository: Repository) {
         // A delayed relay offer cannot invalidate a newer offer received over IP.
         val previous = remote(peer)
         if (previous != null && previous.getLong("revision") >= revision) return false
-        if (previous?.getBoolean("activated") == true && approval(peer)?.frozen != null) {
+        if (previous?.getBoolean("activated") == true && localApproval != null &&
+            (pinned != null || previous.optString("approval") == localApproval.stamp)) {
             require(body.getBoolean("activated") && remoteChoice(previous) == choice &&
                 previous.optString("approval") == body.optString("approval") &&
+                JoinManifest.read(previous.getJSONObject("manifest")) == manifest &&
                 (if (previous.isNull("root")) null else previous.getString("root")) == root) { "The peer already activated this history" }
         }
         val offer = JSONObject().put("manifest", manifest.json())
             .put("approval", remoteApproval ?: JSONObject.NULL).put("revision", revision)
             .put("activated", body.getBoolean("activated"))
             .put("choice", choice.name).put("root", root ?: JSONObject.NULL)
+        if (pinned != null) pin(peer, pinned)
         sql.execSQL("INSERT OR REPLACE INTO sync_interface_offers VALUES (?, ?)",
             arrayOf(peer.toHex(), offer.toString()))
         return previous == null || previous.getBoolean("activated") != offer.getBoolean("activated") ||
@@ -213,7 +244,7 @@ internal class TrackingMergeReview(private val repository: Repository) {
     }
 
     suspend fun offer(peer: RelationshipId, type: String, challenge: String): JSONObject = room.withTransaction {
-        val manifest = local(peer)
+        val manifest = offered(peer)
         val incoming = remote(peer)?.getJSONObject("manifest")?.let(JoinManifest::read)
         val action = choice(peer)
         val approved = approval(peer)?.stamp?.takeIf {
@@ -235,7 +266,7 @@ internal class TrackingMergeReview(private val repository: Repository) {
         val confirmed = approval(peer) ?: return@withTransaction
         if (confirmed.frozen != null) return@withTransaction
         val remote = remote(peer) ?: return@withTransaction
-        val existing = local(peer)
+        val existing = offered(peer)
         val incoming = JoinManifest.read(remote.getJSONObject("manifest"))
         val action = choice(peer)
         if (action == JoinChoice.REPLACE || !compatible(action, remoteChoice(remote))) return@withTransaction
@@ -243,11 +274,12 @@ internal class TrackingMergeReview(private val repository: Repository) {
         if (remote.optString("approval") != stamp || confirmed.stamp != stamp) return@withTransaction
         val dataset = dataset(peer, action, stamp)
         when (action) {
-            JoinChoice.MERGE -> repository.sync.adoptReviewedMerge(dataset, existing.stamp)
+            JoinChoice.MERGE -> repository.sync.adoptReviewedMerge(dataset, existing)
             JoinChoice.SHARE -> TrackingCheckpointTransfer.encode(repository.sync.startReviewedReplacement(dataset, existing))
             JoinChoice.REPLACE -> error("The recipient must install the authenticated checkpoint")
         }
         saveApproval(peer, LocalApproval(stamp, existing))
+        clearPendingReview(peer)
         grant(peer, dataset, incoming)
     }
 
@@ -259,19 +291,24 @@ internal class TrackingMergeReview(private val repository: Repository) {
         sql.execSQL("INSERT INTO sync_interface_grants VALUES (?, ?)", arrayOf(peer.toHex(), dataset))
     }
 
+    private fun clearPendingReview(peer: RelationshipId) =
+        sql.execSQL("DELETE FROM tracking_pending_review WHERE peer=?", arrayOf(peer.toHex()))
+
     suspend fun forget(peer: RelationshipId) = room.withTransaction {
         for (table in listOf("grants", "approvals", "offers", "revision", "status", "coverage")) {
             sql.execSQL("DELETE FROM sync_interface_$table WHERE peer=?", arrayOf(peer.toHex()))
         }
         sql.execSQL("DELETE FROM tracking_peer_manifest WHERE peer=?", arrayOf(peer.toHex()))
         sql.execSQL("DELETE FROM tracking_join_choice WHERE peer=?", arrayOf(peer.toHex()))
-        TrackingCheckpointTransfer(sql).clear(peer.toHex())
+        clearPendingReview(peer)
+        TrackingCheckpointTransfer(sql).apply { clear(peer.toHex()); allowRetry(peer.toHex()) }
         if (repository.sync.localState().linked) repository.sync.separateDataset(preserveReviews = true)
     }
     companion object {
         fun installTables(database: SupportSQLiteDatabase) {
             database.execSQL("CREATE TABLE IF NOT EXISTS tracking_identity_recovery (id INTEGER PRIMARY KEY NOT NULL)")
             database.execSQL("CREATE TABLE IF NOT EXISTS sync_interface_revocations (peer TEXT NOT NULL PRIMARY KEY)")
+            database.execSQL("CREATE TABLE IF NOT EXISTS tracking_pending_review (peer TEXT PRIMARY KEY NOT NULL, manifest TEXT NOT NULL, backup_stamp TEXT)")
             database.execSQL("CREATE TABLE IF NOT EXISTS tracking_peer_manifest (peer TEXT PRIMARY KEY NOT NULL, manifest TEXT NOT NULL)")
             database.execSQL("CREATE TABLE IF NOT EXISTS tracking_join_choice (peer TEXT PRIMARY KEY NOT NULL, choice TEXT NOT NULL)")
             database.execSQL("CREATE TABLE IF NOT EXISTS sync_interface_grants (peer TEXT NOT NULL PRIMARY KEY, dataset TEXT NOT NULL)")

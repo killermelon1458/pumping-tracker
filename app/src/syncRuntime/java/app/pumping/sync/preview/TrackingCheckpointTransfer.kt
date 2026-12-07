@@ -1,7 +1,12 @@
 package app.pumping.sync.preview
 
+import android.database.sqlite.SQLiteConstraintException
+import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
+import app.pumping.data.PumpDatabase
 import app.pumping.sync.SyncGroup
+import java.nio.charset.CharacterCodingException
+import org.json.JSONException
 import org.json.JSONObject
 import java.util.Base64
 
@@ -18,10 +23,14 @@ internal data class CheckpointRequest(val dataset: String, val digest: String, v
     }
 }
 
+internal class RejectedCheckpoint(cause: Exception) : Exception(cause)
+
 /** Rows hold one incomplete transfer per approved peer, independently of relay packet lifetimes. */
 internal class TrackingCheckpointTransfer(private val sql: SupportSQLiteDatabase) {
     fun start(peer: String, dataset: String, digest: String) {
         CheckpointRequest(dataset, digest, 0)
+        if (sql.query("SELECT 1 FROM tracking_checkpoint_rejections WHERE peer=? AND dataset=? AND digest=?",
+                arrayOf(peer, dataset, digest)).use { it.moveToFirst() }) return
         val current = active(peer)
         if (current?.dataset == dataset && current.digest == digest) return
         clear(peer)
@@ -80,10 +89,10 @@ internal class TrackingCheckpointTransfer(private val sql: SupportSQLiteDatabase
         val bytes = ByteArray(size)
         sql.query("SELECT part, data FROM tracking_checkpoint_parts WHERE peer=? ORDER BY part", arrayOf(peer)).use {
             for (part in 0 until count) {
-                check(it.moveToNext() && it.getInt(0) == part)
+                require(it.moveToNext() && it.getInt(0) == part)
                 val offset = part * PART_BYTES
                 val data = it.getBlob(1)
-                check(data.size == minOf(PART_BYTES, size - offset))
+                require(data.size == minOf(PART_BYTES, size - offset))
                 data.copyInto(bytes, offset)
             }
         }
@@ -93,9 +102,50 @@ internal class TrackingCheckpointTransfer(private val sql: SupportSQLiteDatabase
         return group
     }
 
+    /** Exit the failed transaction before dropping deterministic failures. Storage errors may retry. */
+    suspend fun installWhenComplete(
+        room: PumpDatabase, peer: String, eligible: suspend () -> Boolean,
+        install: suspend (SyncGroup) -> Unit,
+    ): Boolean {
+        var attempted: CheckpointRequest? = null
+        try {
+            return room.withTransaction {
+                attempted = active(peer) ?: return@withTransaction false
+                if (!eligible()) return@withTransaction false
+                val checkpoint = complete(peer) ?: return@withTransaction false
+                install(checkpoint)
+                clear(peer)
+                allowRetry(peer)
+                true
+            }
+        } catch (failure: Exception) {
+            if (failure !is IllegalArgumentException && failure !is JSONException &&
+                failure !is CharacterCodingException && failure !is SQLiteConstraintException) throw failure
+            val expected = attempted ?: throw failure
+            room.withTransaction { reject(peer, expected) }
+            throw RejectedCheckpoint(failure)
+        }
+    }
+
     fun clear(peer: String) {
         sql.execSQL("DELETE FROM tracking_checkpoint_parts WHERE peer=?", arrayOf(peer))
         sql.execSQL("DELETE FROM tracking_checkpoint_transfer WHERE peer=?", arrayOf(peer))
+    }
+
+    fun reject(peer: String, expected: CheckpointRequest): Boolean {
+        if (active(peer) != expected.copy(part = 0)) return false
+        clear(peer)
+        sql.execSQL("INSERT OR REPLACE INTO tracking_checkpoint_rejections VALUES (?, ?, ?)",
+            arrayOf(peer, expected.dataset, expected.digest))
+        return true
+    }
+
+    fun hasRejected(peer: String): Boolean = sql.query(
+        "SELECT 1 FROM tracking_checkpoint_rejections WHERE peer=?", arrayOf(peer),
+    ).use { it.moveToFirst() }
+
+    fun allowRetry(peer: String) {
+        sql.execSQL("DELETE FROM tracking_checkpoint_rejections WHERE peer=?", arrayOf(peer))
     }
 
     private fun size(peer: String) = sql.query("SELECT size FROM tracking_checkpoint_transfer WHERE peer=?",
@@ -109,6 +159,7 @@ internal class TrackingCheckpointTransfer(private val sql: SupportSQLiteDatabase
         fun installTables(sql: SupportSQLiteDatabase) {
             sql.execSQL("CREATE TABLE IF NOT EXISTS tracking_checkpoint_transfer (peer TEXT PRIMARY KEY NOT NULL, dataset TEXT NOT NULL, digest TEXT NOT NULL, size INTEGER NOT NULL)")
             sql.execSQL("CREATE TABLE IF NOT EXISTS tracking_checkpoint_parts (peer TEXT NOT NULL, part INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(peer,part))")
+            sql.execSQL("CREATE TABLE IF NOT EXISTS tracking_checkpoint_rejections (peer TEXT PRIMARY KEY NOT NULL, dataset TEXT NOT NULL, digest TEXT NOT NULL)")
         }
 
         fun encode(checkpoint: SyncGroup): ByteArray = JSONObject().put("id", checkpoint.id)

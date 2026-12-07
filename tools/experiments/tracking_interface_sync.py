@@ -27,6 +27,8 @@ def main():
                         help="Replace the second dedicated synthetic history from the first")
     parser.add_argument("--interrupt-replacement", action="store_true",
                         help="Stop the replacement recipient after it has staged checkpoint pages")
+    parser.add_argument("--edit-during-replacement", action="store_true",
+                        help="Save a new recipient record after staging a page, then restart and renew the backup")
     parser.add_argument("--verify-conflict-custody", action="store_true",
                         help="After ARQS replacement verify concurrent edits and following independent records")
     parser.add_argument("--keep-pair", action="store_true", help="Keep the qualified pair for follow-up testing")
@@ -36,6 +38,8 @@ def main():
     args = parser.parse_args()
     if args.interrupt_replacement and not args.replace:
         parser.error("--interrupt-replacement requires --replace")
+    if args.edit_during_replacement and not args.interrupt_replacement:
+        parser.error("--edit-during-replacement requires --interrupt-replacement")
     if args.verify_conflict_custody and (not args.replace or args.mode != "relay"):
         parser.error("--verify-conflict-custody requires --replace --mode relay")
     devices = (args.first, args.second)
@@ -151,7 +155,7 @@ def main():
             sharing = pool.submit(action, args.first, "replace-source")
             action(args.second, "replace-approve")
             if args.interrupt_replacement:
-                action(args.second, "replace-interrupt")
+                action(args.second, "replace-interrupt-with-edit" if args.edit_during_replacement else "replace-interrupt")
             adb(args.second, "shell", "am", "force-stop", PACKAGE)
             receiving = pool.submit(action, args.second, "replace-resume")
             receiving.result()

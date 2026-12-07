@@ -46,6 +46,16 @@ class TrackingInterfaceDeviceTest {
         require(mode in setOf("ip", "relay", "both"))
         val runtime = withContext(Dispatchers.Main) { TrackingSyncRuntime.get(app) }
 
+        suspend fun saveReplacementBackup(stamp: String, expectedId: String) {
+            runtime.approveMerge(stamp, JoinChoice.REPLACE) { backup ->
+                val saved = File(folder, "recovery.json")
+                saved.writeBytes(backup)
+                assertTrue(saved.readBytes().contentEquals(backup))
+                assertTrue(saved.readText().contains("replace-local-only"))
+                assertTrue(saved.readText().contains(expectedId))
+            }
+        }
+
         if (action == "snapshot") {
             output("sessions", app.repository.dao.allSessions().joinToString("\n") { it.id })
             output("feedings", app.repository.feeding.allFeedings().joinToString("\n") { it.id })
@@ -230,14 +240,10 @@ class TrackingInterfaceDeviceTest {
                     val preview = withTimeout(75_000L) { runtime.preview.filterNotNull().first() }
                     assertFalse(app.repository.sync.localState().linked)
                     assertEquals("replace-local-only", app.repository.dao.allSessions().single().id)
-                    runtime.approveMerge(preview.stamp, JoinChoice.REPLACE) { backup ->
-                        val saved = File(folder, "recovery.json")
-                        saved.writeBytes(backup)
-                        assertTrue(saved.readText().contains("replace-local-only"))
-                    }
+                    saveReplacementBackup(preview.stamp, "replace-local-only")
                     output("replacement-approved", "backup-ready")
                 }
-                "replace-interrupt" -> withContext(Dispatchers.Main) {
+                "replace-interrupt", "replace-interrupt-with-edit" -> withContext(Dispatchers.Main) {
                     assertTrue(File(folder, "recovery.json").isFile)
                     withTimeout(140_000L) {
                         while (true) {
@@ -254,6 +260,11 @@ class TrackingInterfaceDeviceTest {
                     }
                     assertFalse(app.repository.sync.localState().linked)
                     assertEquals("replace-local-only", app.repository.dao.allSessions().single().id)
+                    if (action == "replace-interrupt-with-edit") {
+                        val date = 1_820_000_000_000L
+                        app.repository.saveSession(Session(id = "replace-added-after-approval", start = date,
+                            end = date + 60_000L, activeSeconds = 60, volume = 31_000))
+                    }
                 }
                 "replace-source", "replace-resume" -> withContext(Dispatchers.Main) {
                     val isSource = action == "replace-source"
@@ -264,7 +275,16 @@ class TrackingInterfaceDeviceTest {
                         assertFalse(preview.counts.comparisonAvailable)
                         runtime.approveMerge(preview.stamp, JoinChoice.SHARE)
                     } else {
-                        assertTrue(File(folder, "recovery.json").readText().contains("replace-local-only"))
+                        val saved = File(folder, "recovery.json")
+                        assertTrue(saved.readText().contains("replace-local-only"))
+                        if (app.repository.dao.session("replace-added-after-approval") != null) {
+                            assertFalse(saved.readText().contains("replace-added-after-approval"))
+                            val preview = withTimeout(75_000L) {
+                                runtime.preview.filterNotNull().first { it.choice == JoinChoice.REPLACE && !it.approved }
+                            }
+                            assertFalse(app.repository.sync.localState().linked)
+                            saveReplacementBackup(preview.stamp, "replace-added-after-approval")
+                        }
                     }
                     val expected = arguments.getString("trackingFinal")!!.toInt()
                     withTimeout(230_000L) {

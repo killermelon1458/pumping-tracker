@@ -11,6 +11,7 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.UserManager
+import androidx.room.withTransaction
 import app.pumping.BuildConfig
 import app.pumping.PumpingApp
 import app.pumping.data.Backup
@@ -226,6 +227,11 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         }
     }
 
+    suspend fun syncNow() {
+        passLock.withLock { secure?.retryCheckpoint() }
+        requestNow()
+    }
+
     suspend fun retryRelay() {
         require(_options.value.running && networkEligible())
         passLock.withLock { relay.enable(_options.value.relayOrigin, retryUnconfirmed = true) }
@@ -389,7 +395,10 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         val peer = withContext(Dispatchers.IO) { replica.activeRelationship() }
         val saved = if (action == JoinChoice.REPLACE) {
             val writer = requireNotNull(writeRecovery)
-            val backup = Backup(app.repository, app.settings).export().encodeToByteArray()
+            val backup = app.repository.db.withTransaction {
+                require(replica.mergePreview(peer)?.stamp == stamp) { "The history changed. Review the new preview." }
+                Backup(app.repository, app.settings).export().encodeToByteArray()
+            }
             writer(backup)
             true
         } else false
