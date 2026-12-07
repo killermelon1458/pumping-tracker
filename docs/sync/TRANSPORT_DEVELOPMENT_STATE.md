@@ -100,8 +100,9 @@ Hardware results (Codex handed off at 22:57; details in BLE_ASSISTED_SYNC_QUALIF
   `5049e7a` (hourly maintenance job and on app open).
 - **Transport-002 staged** (`6ff8a6d`). Candidate `5049e7a`, SHA-256 ddd24cfc…, owner-workflow run `e6669779` all
   steps PASS except the tablet's Settings label (PIN keyguard, as in Transport-001). `Transport-001.apk` unchanged.
-- Running at 00:36: natural long idle, the S21 woken after 120 and 240 min (`longidle-s21-t002.log`). The probe
-  yields if primary requests hardware.
+- Natural long idle (00:36–04:38): the S21 reached deep `IDLE` on its own. After 2 h and after 4 h it was woken
+  and synced over L2CAP and LAN, 4/4. The lock was released at 04:38 and the devices' settings restored.
+- Cycle 5 is complete. Next steps are the owner-assisted experiments in OWNER_TESTING_PLAN.transport.md §9.
 - Transport-variant lint fails on existing `AndroidWifiAware.kt:87` (MissingPermission). It predates this cycle.
   The default variant is the lint gate.
 

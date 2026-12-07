@@ -359,3 +359,16 @@ flood, gate cooldown and caps) completed 51 (tablet 25/25, S21 26/27). The one m
 delivered, not a failed connection. No woken
 session needed more than one link attempt. About 2% of raw LE connection attempts fail (9.1), and the sync path's
 bounded retries hide them.
+
+### 9.6 Natural long idle, S21 woken (run `b89145ed`, 00:36–04:38)
+The S21 lay screen-off with Battery Saver on and a *simulated* unplug, so it could reach Doze without anyone
+forcing it. It was idled twice for 120 minutes, and after each interval the tablet requested one L2CAP sync and one
+LAN sync.
+- Deep Doze state `IDLE` was reached naturally in both intervals. Light idle stayed `OVERRIDE`, because deep Doze
+  supersedes it.
+- 4 of 4 wakes were delivered and 4 of 4 syncs succeeded:
+  - After 2 h: L2CAP in 10.2 s and LAN in 6.7 s.
+  - After 4 h: L2CAP in 5.6 s and LAN in 7.4 s.
+- One BUSY decision came from the initiator's own second request, which arrived while the first was still running.
+- These runs are lifecycle evidence only. The phone was powered over USB the whole time, so they say nothing about
+  battery consumption.
