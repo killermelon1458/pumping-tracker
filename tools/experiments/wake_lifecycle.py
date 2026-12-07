@@ -240,6 +240,35 @@ def t_flood(ctx):
     ctx.probe("flood", "legitimate request immediately after flood", timeout=25000)
 
 
+def quota_lines(ctx):
+    """The experiment package's own JobScheduler quota state (expedited-job time used and remaining). Lines that
+    mention any other package are dropped; addresses are redacted."""
+    text = ctx.sh("dumpsys", "jobscheduler", timeout=90).splitlines()
+    out = []
+    for i, line in enumerate(text):
+        if PACKAGE in line:
+            for nxt in text[i:i + 8]:
+                low = nxt.lower()
+                if (PACKAGE in nxt or "." not in nxt) and any(k in low for k in ("ej", "expedit", "quota", "remaining",
+                                                                                  "session", "bucket", "timing")):
+                    out.append(MAC.sub("<addr>", nxt.strip())[:200])
+    return sorted(set(out))[:60]
+
+
+def t_quota(ctx):
+    """Repeated wake-and-sync sessions with the expedited-job executor: per-session schedule-to-start latency,
+    whether each ran as expedited, and the platform's expedited quota for the package before and after. Stays
+    inside WakeGate's bounds (30 sessions per hour); a quota-exhausted run must fall back, not fail."""
+    ctx.rig.record(ctx.R, "QUOTA", {"phase": "before", "bucket": ctx.sh("am", "get-standby-bucket", PACKAGE).strip(),
+                                    "lines": quota_lines(ctx)})
+    rows = [ctx.probe("quota", f"expedited session {i + 1} of {ctx.args.quota_sessions}")
+            for i in range(ctx.args.quota_sessions)]
+    ctx.rig.record(ctx.R, "QUOTA", {"phase": "after", "bucket": ctx.sh("am", "get-standby-bucket", PACKAGE).strip(),
+                                    "lines": quota_lines(ctx),
+                                    "sessions": [(r.get("session") or {}).get("result") for r in rows],
+                                    "execs": [(r.get("session") or {}).get("exec") for r in rows]})
+
+
 MAC = __import__("re").compile(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}")
 
 
@@ -271,7 +300,7 @@ def t_offload(ctx):
 
 TESTS = {"offload": t_offload, "baseline": t_baseline, "forcestop": t_forcestop, "bluetooth": t_bluetooth, "permission": t_permission,
          "restart": t_restart, "upgrade": t_upgrade, "disable": t_disable, "doze": t_doze, "saver": t_saver,
-         "bucket": t_bucket, "flood": t_flood}
+         "bucket": t_bucket, "flood": t_flood, "quota": t_quota}
 
 
 def main():
@@ -280,6 +309,9 @@ def main():
     parser.add_argument("--initiator", default="R5CR3050Z7T")
     parser.add_argument("--responder", default="R52N10VMWAA")
     parser.add_argument("--profile-open", action="store_true")
+    parser.add_argument("--exec", default="job-auto", choices=["broadcast", "job-auto", "job-exp", "job-exp-net", "job-regular"],
+                        help="woken phone's session executor (the qualification app uses job-auto)")
+    parser.add_argument("--quota-sessions", type=int, default=10)
     parser.add_argument("--note", default="")
     parser.add_argument("--adb", default="/home/obtuse/Android/Sdk/platform-tools/adb")
     parser.add_argument("--output", default="dev-builds/transport-work/trials.jsonl")
@@ -294,7 +326,8 @@ def main():
         ctx = Ctx(rig, args)
         ctx.slot, _ = bt.pair(rig, ctx.I, ctx.R)
         lan = ws.wlan_ip(rig, ctx.I)
-        ctx.wake("register", **{"wake-slot": ctx.slot, "wake-prefer": "auto", "wake-lan-host": lan, "wake-lan-port": 38494})
+        ctx.wake("register", **{"wake-slot": ctx.slot, "wake-prefer": "auto", "wake-lan-host": lan, "wake-lan-port": 38494,
+                                "wake-exec": args.exec})
         if args.profile_open:
             ctx.wake("configure", **{"wake-profile": "true"})
         ctx.sh("input", "keyevent", "KEYCODE_SLEEP")
