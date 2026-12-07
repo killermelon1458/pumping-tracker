@@ -60,6 +60,8 @@ class QualificationActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Only a new process can have lost a test; a recreated activity in a live process still owns its test.
         if (QualRunner.job?.isActive != true) QualRunner.recovered = QualStore.recoverInterrupted(applicationContext) ?: QualRunner.recovered
+        // Opening the app restores a wake scan that a Bluetooth off/on dropped (bounded: one stop and start).
+        app.pumping.sync.transport.bt.BleWake.refresh(applicationContext, "app-open")
         setContent { PumpingTheme(isSystemInDarkTheme()) { Surface(Modifier.fillMaxSize()) { Qualification(this) } } }
     }
 }

@@ -34,6 +34,10 @@ class BleWakeJobService : JobService() {
     private var session: Job? = null
 
     override fun onStartJob(params: JobParameters): Boolean {
+        if (params.jobId == MAINTENANCE_JOB_ID) {
+            BleWake.refresh(applicationContext, "maintenance")
+            return false
+        }
         val started = SystemClock.elapsedRealtime()
         val extras = params.extras
         val received = extras.getLong("received")
@@ -83,6 +87,20 @@ class BleWakeJobService : JobService() {
         private const val JOB_ID = 0x7057
         /** The initiator's opportunity lasts about 30 s; a session that starts later has nobody to meet. */
         internal const val STALE_START_MS = 25_000L
+
+        /** Hourly re-registration of the wake scan while wake assistance is enabled (see BleWake.refresh). */
+        internal const val MAINTENANCE_JOB_ID = 0x7058
+        private const val MAINTENANCE_PERIOD_MS = 60 * 60_000L
+
+        internal fun scheduleMaintenance(context: Context) = runCatching {
+            context.getSystemService(JobScheduler::class.java).schedule(
+                JobInfo.Builder(MAINTENANCE_JOB_ID, ComponentName(context, BleWakeJobService::class.java))
+                    .setPeriodic(MAINTENANCE_PERIOD_MS, 15 * 60_000L).setPersisted(true).build())
+        }.getOrDefault(JobScheduler.RESULT_FAILURE)
+
+        internal fun cancelMaintenance(context: Context) {
+            runCatching { context.getSystemService(JobScheduler::class.java).cancel(MAINTENANCE_JOB_ID) }
+        }
 
         internal fun cancel(context: Context) {
             runCatching { context.getSystemService(JobScheduler::class.java).cancel(JOB_ID) }

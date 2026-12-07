@@ -95,13 +95,32 @@ internal object BleWake {
     fun enable(context: Context, slot: String, extra: JSONObject = JSONObject(), lowPower: Boolean = true): Int {
         writeConfig(context, JSONObject(extra.toString()).put("slot", slot).put("enabled", true))
         gateFile(context).delete()
+        BleWakeJobService.scheduleMaintenance(context)
         return register(context, lowPower)
     }
 
     /** Disable first (rejects queued deliveries), then stop and cancel the platform registration. */
     fun disable(context: Context) {
         config(context)?.let { writeConfig(context, it.put("enabled", false)) }
+        BleWakeJobService.cancelMaintenance(context)
         unregister(context)
+    }
+
+    /**
+     * Re-registers an enabled scan. Measured (Tab S6, API 32): turning Bluetooth off and on silently drops the
+     * PendingIntent scan, and Android does not deliver the adapter-state broadcast to a manifest receiver in the
+     * background (it is not an implicit-broadcast exception). So the registration is refreshed when the app opens
+     * and by an hourly maintenance job. Stop-then-start keeps exactly one registration. Returns the status, or
+     * null when wake assistance is disabled.
+     */
+    fun refresh(context: Context, reason: String): Int? {
+        if (config(context)?.optBoolean("enabled") != true) return null
+        intent(context, create = false)?.let { pending ->
+            runCatching { context.getSystemService(BluetoothManager::class.java)?.adapter?.bluetoothLeScanner?.stopScan(pending) }
+        }
+        val status = runCatching { register(context, freshLog = false) }.getOrElse { -2 }
+        append(context, "refresh reason=$reason status=$status")
+        return status
     }
 
     fun unregister(context: Context) {

@@ -106,9 +106,14 @@ def t_bluetooth(ctx):
     finally:
         if not set_bluetooth(ctx, True):
             raise RuntimeError("Bluetooth did not come back on")
-    ctx.probe("bluetooth", "after Bluetooth off/on, no re-registration")
-    ctx.wake("reregister")
-    ctx.probe("bluetooth", "after explicit re-registration")
+    first = ctx.probe("bluetooth", "after Bluetooth off/on, no re-registration")
+    # Product recovery path: the hourly maintenance job re-registers the scan. Run it now as the scheduler would.
+    ctx.sh("cmd", "jobscheduler", "run", "-f", PACKAGE, str(0x7058))
+    time.sleep(3)
+    recovered = ctx.probe("bluetooth", "after the maintenance job ran (product recovery path)")
+    if not recovered.get("woken"):
+        ctx.wake("reregister")
+        ctx.probe("bluetooth", "after explicit re-registration")
 
 
 def t_permission(ctx):
