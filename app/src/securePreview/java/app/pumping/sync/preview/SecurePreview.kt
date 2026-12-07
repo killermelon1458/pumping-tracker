@@ -62,7 +62,15 @@ internal class SecurePreview private constructor(
     private data class RelayProbe(val peer: RelationshipId, val id: UUID, val progress: SyncProgress, val started: Long)
     private val relayProbe = java.util.concurrent.atomic.AtomicReference<RelayProbe>()
     private val relayApplications = java.util.concurrent.atomic.AtomicInteger()
+    private val ipReceipts = java.util.concurrent.atomic.AtomicInteger()
+    private val relayReceipts = java.util.concurrent.atomic.AtomicInteger()
+    private val successfulPath = MutableStateFlow<Pair<PathKind, Long>?>(null)
+    val lastSuccessfulPath = successfulPath.asStateFlow()
     fun relayApplicationCount(): Int = relayApplications.get()
+    fun receiptCount(path: PathKind) = (if (path == PathKind.ARQS) relayReceipts else ipReceipts).get()
+    private fun authenticatedSuccess(path: PathKind) {
+        successfulPath.value = path to System.currentTimeMillis()
+    }
     var lastRelayReconciliation: Long? = null
         private set
     val committedChanges = room.syncDao().watchLocal().distinctUntilChanged()
@@ -234,7 +242,12 @@ internal class SecurePreview private constructor(
             if (duration >= 0) observe(ObservationEvent(Observation.RELAY_CUSTODY_TO_RECEIPT,
                 ResultCode.SUCCESS, path, durationMs = duration))
         }
-        return accepted.outcome == ReceiveOutcome.ACCEPTED && !previouslyConfirmed
+        val confirmed = accepted.outcome == ReceiveOutcome.ACCEPTED && !previouslyConfirmed
+        if (confirmed) {
+            (if (path == PathKind.ARQS) relayReceipts else ipReceipts).incrementAndGet()
+            authenticatedSuccess(path)
+        }
+        return confirmed
     }
 
     private suspend fun pendingArguments(peer: RelationshipId): Array<String> {
@@ -288,12 +301,14 @@ internal class SecurePreview private constructor(
                 val recorded = decode(confirmation.payload())
                 require(recorded.optString("type") == "receipt-recorded-v1" &&
                     recorded.optString("id") == group.id && recorded.optString("digest") == group.digest)
+                authenticatedSuccess(PathKind.IP)
                 FreshnessCheck.RECEIVED
             }
             "progress-v1" -> when {
                 remote.checkpoint != local.checkpoint -> FreshnessCheck.CHECKPOINT_REQUIRED
                 remote.complete && remote == local && repository.sync.progress() == local -> {
                     reconciliation.value = System.currentTimeMillis()
+                    authenticatedSuccess(PathKind.IP)
                     FreshnessCheck.VERIFIED
                 }
                 else -> FreshnessCheck.DIFFERENT
@@ -312,6 +327,20 @@ internal class SecurePreview private constructor(
         require(opened.relationshipId == peer)
         return opened
     }
+
+    suspend fun enrollRelay(peer: RelationshipId, route: OpaqueRoute, relay: PreviewRelayPort): Boolean =
+        withContext(Dispatchers.IO) {
+            val offer = relay.invite() ?: return@withContext false
+            val nonce = UUID.randomUUID().toString()
+            val reply = exchangeControl(peer, route, JSONObject().put("type", "relay-route-v1")
+                .put("challenge", nonce).put("hint", offer.json()))
+            val body = decode(reply.payload())
+            require(body.getString("type") == "relay-route-result-v1" && body.getString("challenge") == nonce)
+            val confirmed = body.optJSONObject("hint")?.let(RelayHint::decode) ?: return@withContext false
+            require(confirmed.code == null)
+            relay.approve(peer, confirmed, responding = false)
+            relay.hasRoute(peer)
+        }
 
     private suspend fun answerProgress(peer: RelationshipId, body: JSONObject): ByteArray {
         val challenge = body.getString("challenge")
@@ -359,6 +388,7 @@ internal class SecurePreview private constructor(
             val time = System.currentTimeMillis()
             lastRelayReconciliation = time
             reconciliation.value = time
+            authenticatedSuccess(PathKind.ARQS)
         }
         observe(ObservationEvent(Observation.PREVIEW_RECONCILIATION,
             if (same) ResultCode.SUCCESS else ResultCode.PENDING, PathKind.ARQS,
@@ -410,7 +440,10 @@ internal class SecurePreview private constructor(
                     val delivery = acceptVerified(verified, group, PathKind.ARQS)
                     // Keep the server copy until apply and the return envelope's relay submission succeed.
                     val receipt = applyAndReply(delivery)
-                    if (!appliedBefore) relayApplications.incrementAndGet()
+                    if (!appliedBefore) {
+                        relayApplications.incrementAndGet()
+                        authenticatedSuccess(PathKind.ARQS)
+                    }
                     reply(receipt)
                 }
             }
@@ -441,12 +474,27 @@ internal class SecurePreview private constructor(
         }
     }
 
-    suspend fun receive(envelope: ByteArray): ByteArray = withContext(Dispatchers.IO) {
+    suspend fun receive(envelope: ByteArray, relay: PreviewRelayPort? = null): ByteArray = withContext(Dispatchers.IO) {
         val receiving = syncClock()
         val opened = requireNotNull(e2ee.open(envelope).verifiedMessage)
         observe.timing(Observation.PREVIEW_AUTHENTICATE, receiving)
         val body = decode(opened.payload())
-        if (body.optString("type") == "progress-v1") {
+        if (body.optString("type") == "relay-route-v1") {
+            require(opened.relationshipId == activeRelationshipOrNull())
+            val challenge = body.getString("challenge")
+            require(UUID.fromString(challenge).toString() == challenge)
+            val hint = RelayHint.decode(body.getJSONObject("hint"))
+            require(hint.code != null)
+            // Consume the authenticated application-level enrollment request before making an external change.
+            // An interrupted attempt can use a fresh request and reuse the same active relay link.
+            val accepted = e2ee.acceptVerified(opened) { _, _ -> }
+            val response = if (accepted.outcome == ReceiveOutcome.ACCEPTED && relay?.enabled() == true) {
+                relay.approve(opened.relationshipId, hint, responding = true)
+            } else null
+            val result = JSONObject().put("type", "relay-route-result-v1").put("challenge", challenge)
+                .put("hint", response?.json() ?: JSONObject.NULL)
+            e2ee.seal(opened.relationshipId, result.toString().encodeToByteArray()).envelopeBytes()
+        } else if (body.optString("type") == "progress-v1") {
             answerProgress(opened.relationshipId, body)
         } else if (body.optString("type") == "receipt") {
             val group = requireNotNull(room.syncDao().group(body.getString("id")))
@@ -462,7 +510,10 @@ internal class SecurePreview private constructor(
             require(group.dataset == DATASET && group.kind != "checkpoint")
             val alreadyApplied = room.syncDao().receipt(group.id)?.outcome == "applied"
             applyAndReply(acceptVerified(opened, group, PathKind.IP)).also {
-                if (!alreadyApplied) inboundProgress.tryEmit(Unit)
+                if (!alreadyApplied) {
+                    authenticatedSuccess(PathKind.IP)
+                    inboundProgress.tryEmit(Unit)
+                }
             }
         }
     }

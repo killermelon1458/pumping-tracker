@@ -42,6 +42,7 @@ replay_pid*
 *.ap_
 /test-builds/
 /dev-builds/
+/owner-testing/
 
 # Signing material and local credentials. Never add production keys to the repository.
 *.jks

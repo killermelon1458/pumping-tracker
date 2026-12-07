@@ -7,9 +7,27 @@ import java.util.UUID
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import us.voidpoint.arqs.ARQSClient
+import us.voidpoint.arqs.ARQSConnectionError
+import us.voidpoint.arqs.ARQSHTTPError
 import us.voidpoint.arqs.AckStatus
 import us.voidpoint.arqs.Delivery
 import us.voidpoint.arqs.TransportPolicy
+
+internal fun Exception.arqsRouteMissing(): Boolean =
+    this is ARQSHTTPError && statusCode == 403 && detail == JsonPrimitive("no active directed route")
+
+internal fun Exception.arqsMetricResult(): ResultCode = when (this) {
+    is ARQSConnectionError -> ResultCode.DISCONNECTED
+    is ARQSHTTPError -> when (statusCode) {
+        401 -> ResultCode.PERMISSION
+        403 -> if (arqsRouteMissing()) ResultCode.UNAVAILABLE else ResultCode.PERMISSION
+        404, 409, 410, 422 -> ResultCode.UNAVAILABLE
+        408, 504 -> ResultCode.TIMEOUT
+        429 -> ResultCode.BUSY
+        else -> ResultCode.FAILURE
+    }
+    else -> metricResult()
+}
 
 /** Optional, debug-only asynchronous carrier. Calling send does not establish delivery or trust. */
 internal class ArqsCarrier(
@@ -52,7 +70,7 @@ internal class ArqsCarrier(
                 durationMs = (System.nanoTime() - start) / 1_000_000, bytes = bytes))
             return result
         } catch (failure: Exception) {
-            observe(ObservationEvent(operation, failure.metricResult(), PathKind.ARQS,
+            observe(ObservationEvent(operation, failure.arqsMetricResult(), PathKind.ARQS,
                 durationMs = (System.nanoTime() - start) / 1_000_000))
             throw failure
         }

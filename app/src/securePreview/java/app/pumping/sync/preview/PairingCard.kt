@@ -20,8 +20,7 @@ internal data class PairingCard(
 ) {
     fun encode(): String = JSONObject().put("p", 1).put("e", artifact).put("n", service)
         .put("a", JSONArray(addresses)).put("t", port).also { card ->
-            relay?.let { card.put("r", JSONObject().put("s", it.server).put("e", it.endpoint.toString())
-                .put("c", it.code ?: JSONObject.NULL)) }
+            relay?.let { card.put("r", it.json()) }
         }.toString()
 
     companion object {
@@ -49,12 +48,7 @@ internal data class PairingCard(
                 val ip = InetAddress.getByName(raw)
                 require(!ip.isAnyLocalAddress && !ip.isMulticastAddress && !ip.isLoopbackAddress && !ip.isLinkLocalAddress)
                 raw
-            }.distinct(), port, json.optJSONObject("r")?.let {
-                RelayHint(relayOrigin(it.getString("s")), UUID.fromString(it.getString("e")),
-                    if (it.isNull("c")) null else it.getString("c").also { code ->
-                        require(code.matches(Regex("[A-Za-z0-9-]{4,64}")))
-                    })
-            })
+            }.distinct(), port, json.optJSONObject("r")?.let(RelayHint::decode))
         }
 
         private val wifiInterface = Regex("(?:s?wlan|ap|softap|wifi)[0-9]+")
@@ -87,7 +81,19 @@ internal data class PairingCard(
 }
 
 internal data class RelayHint(val server: String, val endpoint: UUID, val code: String?) {
+    fun json(): JSONObject = JSONObject().put("s", server).put("e", endpoint.toString())
+        .put("c", code ?: JSONObject.NULL)
+
     override fun toString() = "RelayHint(<redacted>)"
+
+    companion object {
+        fun decode(json: JSONObject): RelayHint = RelayHint(
+            relayOrigin(json.getString("s")), UUID.fromString(json.getString("e")),
+            if (json.isNull("c")) null else json.getString("c").also { code ->
+                require(code.matches(Regex("[A-Za-z0-9-]{4,64}")))
+            },
+        )
+    }
 }
 
 internal fun relayOrigin(raw: String): String {

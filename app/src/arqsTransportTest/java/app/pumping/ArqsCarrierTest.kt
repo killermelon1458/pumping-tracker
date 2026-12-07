@@ -2,6 +2,7 @@ package app.pumping
 
 import app.pumping.sync.transport.ArqsCarrier
 import app.pumping.sync.transport.TransportException
+import app.pumping.sync.transport.arqsMetricResult
 import java.nio.file.Files
 import java.security.KeyStore
 import java.util.UUID
@@ -18,6 +19,20 @@ import org.junit.Test
 import us.voidpoint.arqs.AckStatus
 
 class ArqsCarrierTest {
+    @Test fun relayMetricsDistinguishConnectionAuthenticationAndPeerRouting() {
+        fun rejected(status: Int, reason: String) =
+            us.voidpoint.arqs.ARQSHTTPError(status, kotlinx.serialization.json.JsonPrimitive(reason), null, "")
+
+        assertEquals(app.pumping.observability.ResultCode.DISCONNECTED,
+            us.voidpoint.arqs.ARQSConnectionError("test").arqsMetricResult())
+        assertEquals(app.pumping.observability.ResultCode.PERMISSION,
+            rejected(401, "test").arqsMetricResult())
+        assertEquals(app.pumping.observability.ResultCode.PERMISSION,
+            rejected(403, "test").arqsMetricResult())
+        assertEquals(app.pumping.observability.ResultCode.UNAVAILABLE,
+            rejected(403, "no active directed route").arqsMetricResult())
+    }
+
     @Test fun mappingRejectsInvalidEncodingAndRequiresHttps() {
         val sample = byteArrayOf(-6)
         assertEquals("+g==", ArqsCarrier.encode(sample, 1))

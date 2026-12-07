@@ -53,7 +53,6 @@ import app.pumping.observability.Observation
 import org.json.JSONObject
 import app.pumping.observability.ResultCode
 import us.voidpoint.arqs.e2ee.RelationshipId
-import java.time.LocalTime
 import app.pumping.ui.PumpingTheme
 import app.pumping.sync.transport.OpaqueSocketTransport
 import com.google.zxing.BarcodeFormat
@@ -216,7 +215,7 @@ class SecurePreviewActivity : ComponentActivity() {
                             val outcome = try {
                                 if (relayEnabled) carrier.disable() else carrier.enable(relayServer, retry)
                                 relayEnabled = carrier.enabled()
-                                relayStatus = if (relayEnabled) "ARQS ready. Use pairing to prepare a relay route." else "ARQS disabled."
+                                relayStatus = if (relayEnabled) "This device is registered for ARQS. Preparing its peer route…" else "ARQS disabled."
                                 offered = null
                                 schedule()
                                 ResultCode.SUCCESS
@@ -317,7 +316,7 @@ class SecurePreviewActivity : ComponentActivity() {
                         try {
                             val owned = withContext(Dispatchers.IO) {
                                 live.listen(null, PREVIEW_PORT) { packet ->
-                                    runBlocking(work) { replica.receive(packet) }.also {
+                                    runBlocking(work) { replica.receive(packet, relay) }.also {
                                         val applied = syncClock()
                                         scope.launch {
                                             if (!foreground || preview !== replica) return@launch
@@ -355,6 +354,16 @@ class SecurePreviewActivity : ComponentActivity() {
                         // Serving a peer can change this device without advancing its local-writer sequence.
                         // Only new incoming work wakes a fresh check; probes and duplicate deliveries stay quiet.
                         replica?.directInboundProgress?.collect { schedule() }
+                    }
+                    LaunchedEffect(relay) { relay?.routeChanges?.collect { schedule() } }
+                    LaunchedEffect(replica) {
+                        replica?.lastSuccessfulPath?.collect { success ->
+                            if (success != null) {
+                                lastPath = if (success.first == app.pumping.observability.PathKind.ARQS) "ARQS" else "LAN/IP"
+                                lastConnected = java.time.Instant.ofEpochMilli(success.second)
+                                    .atZone(java.time.ZoneId.systemDefault()).toLocalTime().withNano(0).toString()
+                            }
+                        }
                     }
                     DisposableEffect(foreground, lanEnabled, relayEnabled) {
                         val manager = getSystemService(ConnectivityManager::class.java)
@@ -425,10 +434,6 @@ class SecurePreviewActivity : ComponentActivity() {
                             pendingCount = result.pending
                             relayCustody = result.custody
                             receipts += result.directReceipts + result.relayReceipts
-                            if (directProgress || relayProgress) {
-                                lastPath = if (result.relayReceipts > 0 || result.receivedViaRelay > 0) "ARQS" else "LAN/IP"
-                                lastConnected = LocalTime.now().withNano(0).toString()
-                            }
                             if (result.direct == ResultCode.FAILURE || result.direct == ResultCode.TIMEOUT) failureCount++
                             lanStatus = when {
                                 !result.paired -> "Waiting for pairing"
@@ -439,6 +444,8 @@ class SecurePreviewActivity : ComponentActivity() {
                             relayStatus = when {
                                 !result.paired -> "ARQS enabled. Pair the devices to enroll the relay route."
                                 result.relay == ResultCode.SUCCESS -> "ARQS relay checked. Application receipts clear pending sends."
+                                result.relay == ResultCode.UNAVAILABLE && result.relayRouteReady == false ->
+                                    "ARQS peer route needed. Enable LAN/IP and ARQS on both paired devices once."
                                 result.relay != null -> "ARQS route unavailable. Pending changes stay queued."
                                 else -> relayStatus
                             }
@@ -677,7 +684,7 @@ class SecurePreviewActivity : ComponentActivity() {
                                         } catch (cancel: CancellationException) {
                                             throw cancel
                                         } catch (_: Exception) {
-                                            relayStatus = "Identity was approved. ARQS enrollment failed. Verify both devices enabled the same relay and scan again."
+                                            relayStatus = "Identity was approved. ARQS enrollment can retry when both devices enable LAN/IP and the same relay."
                                             null
                                         }
                                         offered = paired.response?.let { makeCard(it, relayHint) }

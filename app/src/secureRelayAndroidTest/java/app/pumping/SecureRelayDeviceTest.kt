@@ -120,6 +120,26 @@ class SecureRelayDeviceTest {
             }
             return@runBlocking
         }
+        if (action == "live-enrollment") {
+            val peer = SecurePreview.open(context, slot).use { it.activeRelationship() }
+            assertFalse(relay.hasRoute(peer))
+            SecurePreviewActivity.instrumentationRelaySlot = slot
+            SecurePreviewActivity.instrumentationLanEnabled = true
+            val app = context.applicationContext as Application
+            app.registerActivityLifecycleCallbacks(SyntheticScreen)
+            try {
+                runAndroidComposeUiTest<SecurePreviewActivity>(testTimeout = 3.minutes) {
+                    waitUntil(timeoutMillis = 90_000) { relay.hasRoute(peer) }
+                    File(folder, "enrolled").writeText("ready")
+                    waitUntil(timeoutMillis = 40_000) { File(folder, "enrollment-finish").isFile }
+                }
+            } finally {
+                app.unregisterActivityLifecycleCallbacks(SyntheticScreen)
+                SecurePreviewActivity.instrumentationRelaySlot = null
+                SecurePreviewActivity.instrumentationLanEnabled = false
+            }
+            return@runBlocking
+        }
         if (action == "multi-background") {
             SecurePreview.open(context, slot, observe).use { it.seed() }
             val scheduler = context.getSystemService(JobScheduler::class.java)
@@ -170,6 +190,38 @@ class SecureRelayDeviceTest {
                     relay.enable(requireNotNull(args.getString("relayOrigin")))
                     publish(card(preview.invitation(), requireNotNull(relay.invite())))
                 }
+                "invite-lan" -> {
+                    assertFalse(relay.enabled())
+                    publish(card(preview.invitation(), null))
+                }
+                "respond-lan", "complete-lan" -> {
+                    assertFalse(relay.enabled())
+                    val remoteCard = PairingCard.decode(File(folder, "incoming").readText())
+                    assertEquals(PREVIEW_PORT, remoteCard.port)
+                    assertEquals(null, remoteCard.relay)
+                    val inspected = preview.inspectForReview(remoteCard.artifact)
+                    assertEquals(File(folder, "compared").readText(), inspected.peerIdentityId.toHex())
+                    val paired = preview.approvePhysicallyScanned(inspected)
+                    preview.rememberPeerRoute(paired.relationship, remoteCard)
+                    assertFalse(relay.hasRoute(paired.relationship))
+                    paired.response?.let { publish(card(it, null)) }
+                }
+                "enable-late" -> {
+                    val peer = preview.activeRelationship()
+                    relay.enable(requireNotNull(args.getString("relayOrigin")))
+                    assertTrue(relay.enabled())
+                    assertFalse(relay.hasRoute(peer))
+                    assertFalse(relay.cycle(preview))
+                    assertTrue(events.any { it.operation == Observation.RELAY_ELIGIBILITY && it.result == ResultCode.UNAVAILABLE })
+                }
+                "deposit-backlog" -> {
+                    val peer = preview.activeRelationship()
+                    assertTrue(relay.hasRoute(peer))
+                    assertEquals(38, pending())
+                    checkCycle()
+                    assertTrue(preview.relayCustodyCount(peer) > 0)
+                    assertEquals(38, pending())
+                }
                 "respond", "complete" -> {
                     if (action == "respond") relay.enable(requireNotNull(args.getString("relayOrigin")))
                     val remoteCard = PairingCard.decode(File(folder, "incoming").readText())
@@ -184,17 +236,36 @@ class SecureRelayDeviceTest {
                 "engine-backlog" -> {
                     // Android can keep the tablet screen unavailable while the physical relay still works.
                     // This fixture uses the coordinator directly and makes no foreground UI claim.
-                    withTimeout(200_000) {
-                        while (true) {
-                            val outcome = coordinator.advance(preview, null, relay, pollDue = true)
-                            if (outcome.pending == 0 && preview.lastRelayReconciliation != null &&
-                                preview.counts() == "11 pumps · 12 feeds · 12 bags") break
-                            delay(800)
+                    var nextReport = 0L
+                    try {
+                        withTimeout(200_000) {
+                            while (true) {
+                                val outcome = coordinator.advance(preview, null, relay, pollDue = true)
+                                val now = android.os.SystemClock.elapsedRealtime()
+                                if (now >= nextReport) {
+                                    reportTiming("pending=${outcome.pending} custody=${outcome.custody} " +
+                                        "applied=${preview.relayApplicationCount()} accepted=${preview.receiptCount(app.pumping.observability.PathKind.ARQS)} " +
+                                        "fresh=${preview.lastRelayReconciliation != null} relay=${outcome.relay}")
+                                    nextReport = now + 15_000L
+                                }
+                                if (outcome.pending == 0 && preview.lastRelayReconciliation != null &&
+                                    preview.counts() == "11 pumps · 12 feeds · 12 bags") break
+                                delay(800)
+                            }
                         }
+                    } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+                        val results = events.groupingBy { "${it.operation}/${it.result}" }.eachCount()
+                        throw AssertionError("ARQS backlog did not reconcile. Event counts: $results", timeout)
                     }
+                    assertEquals(app.pumping.observability.PathKind.ARQS, preview.lastSuccessfulPath.value?.first)
+                    assertTrue(events.none { it.operation == Observation.IP_EXCHANGE })
                     File(folder, "ui-verified").writeText("ready")
                     withTimeout(40_000) {
-                        while (!File(folder, "ui-finish").isFile) delay(100)
+                        // A replica that has verified locally still serves its peer's freshness challenge.
+                        while (!File(folder, "ui-finish").isFile) {
+                            coordinator.advance(preview, null, relay, pollDue = true)
+                            delay(800)
+                        }
                     }
                 }
                 "seed-backlog" -> {

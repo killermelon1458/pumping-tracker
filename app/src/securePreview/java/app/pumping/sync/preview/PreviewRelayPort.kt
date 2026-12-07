@@ -1,15 +1,18 @@
 package app.pumping.sync.preview
 
 import us.voidpoint.arqs.e2ee.RelationshipId
+import kotlinx.coroutines.flow.Flow
 
 internal const val DEFAULT_ARQS_RELAY = "https://arqs.voidpoint.us"
 internal class UnconfirmedRelayRegistration : IllegalStateException()
 
 internal interface PreviewRelayPort {
+    val routeChanges: Flow<Unit>
     suspend fun enable(server: String, retryUnconfirmed: Boolean = false)
     suspend fun configuredOrigin(): String?
     suspend fun disable()
     fun enabled(): Boolean
+    fun hasRoute(peer: RelationshipId): Boolean
     suspend fun invite(): RelayHint?
     suspend fun approve(peer: RelationshipId, hint: RelayHint?, responding: Boolean): RelayHint?
     suspend fun cycle(replica: SecurePreview, submitPending: Boolean = true, pollInbox: Boolean = true, checkProgress: Boolean = false): Boolean

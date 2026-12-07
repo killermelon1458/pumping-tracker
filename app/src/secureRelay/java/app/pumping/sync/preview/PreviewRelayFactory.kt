@@ -3,11 +3,20 @@ package app.pumping.sync.preview
 import android.content.Context
 import android.util.AtomicFile
 import app.pumping.observability.ObservationEvent
+import app.pumping.observability.Observation
+import app.pumping.observability.PathKind
+import app.pumping.observability.ResultCode
 import app.pumping.sync.transport.ArqsCarrier
+import app.pumping.sync.transport.arqsMetricResult
+import app.pumping.sync.transport.arqsRouteMissing
 import java.io.File
 import java.io.FileNotFoundException
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import us.voidpoint.arqs.ARQSClient
@@ -32,6 +41,16 @@ internal class OperationalPreviewRelay(
     private val vault = AtomicFile(File(context.noBackupFilesDir, "synthetic-arqs-identity-$slot.bin"))
     private val protector by lazy { AndroidKeystoreKeyProtector.create(context, namespace = "pmp-arqs-$slot") }
     private val binding = "pumping.synthetic.arqs.v1".encodeToByteArray()
+    private val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    override val routeChanges = changes.asSharedFlow()
+    private val enrollment = Mutex()
+
+    private fun peerKey(peer: RelationshipId) = "peer:${peer.toHex()}"
+    private fun repairKey(peer: RelationshipId) = "repair:${peer.toHex()}"
+    override fun hasRoute(peer: RelationshipId): Boolean =
+        preferences.contains(peerKey(peer)) && !preferences.getBoolean(repairKey(peer), false)
+    private fun metric(operation: Observation, result: ResultCode) =
+        observe(ObservationEvent(operation, result, PathKind.ARQS))
 
     override fun enabled(): Boolean = preferences.getBoolean("enabled", false)
 
@@ -99,44 +118,100 @@ internal class OperationalPreviewRelay(
         }
     }
 
-    override suspend fun approve(peer: RelationshipId, hint: RelayHint?, responding: Boolean): RelayHint? = withContext(Dispatchers.IO) {
-        if (!enabled() || hint == null) return@withContext null
-        val (server, identity) = requireNotNull(load())
-        require(server == hint.server && identity.defaultEndpointId != hint.endpoint)
-        val local = identity.defaultEndpointId
-        client(server, identity.apiKey).use { arqs ->
-            val alreadyLinked = arqs.listLinks().any { it.binding(local, hint.endpoint) }
-            val linked = if (alreadyLinked) true else if (responding && hint.code != null) {
-                arqs.redeemLinkCode(hint.code, local).binding(local, hint.endpoint)
-            } else false
-            require(linked) { "The relay link is unavailable" }
+    override suspend fun approve(peer: RelationshipId, hint: RelayHint?, responding: Boolean): RelayHint? =
+        withContext(Dispatchers.IO) {
+            enrollment.withLock {
+                if (!enabled() || hint == null) return@withLock null
+                val (server, identity) = requireNotNull(load())
+                val pinned = preferences.getString(peerKey(peer), null)
+                if (server != hint.server || identity.defaultEndpointId == hint.endpoint ||
+                    pinned != null && pinned != hint.endpoint.toString()) {
+                    metric(Observation.RELAY_PEER_ROUTE, ResultCode.INVALID)
+                    return@withLock null
+                }
+                val local = identity.defaultEndpointId
+                try {
+                    client(server, identity.apiKey).use { arqs ->
+                        fun linked(links: List<Link>) = links.any { it.binding(local, hint.endpoint) }
+                        if (!linked(arqs.listLinks())) {
+                            if (!responding || hint.code == null) {
+                                metric(Observation.RELAY_PEER_ROUTE, ResultCode.UNAVAILABLE)
+                                return@withLock null
+                            }
+                            val active = try {
+                                val created = arqs.redeemLinkCode(hint.code, local)
+                                val matches = created.binding(local, hint.endpoint)
+                                if (!matches) arqs.revokeLink(created.linkId)
+                                matches
+                            } catch (failure: ARQSHTTPError) {
+                                // A simultaneous enrollment may have installed the same bidirectional link.
+                                if (failure.statusCode != 409) throw failure
+                                linked(arqs.listLinks())
+                            }
+                            if (!active) {
+                                metric(Observation.RELAY_PEER_ROUTE, ResultCode.UNAVAILABLE)
+                                return@withLock null
+                            }
+                        }
+                    }
+                    if (!enabled()) return@withLock null
+                    if (!hasRoute(peer)) {
+                        check(preferences.edit().putString(peerKey(peer), hint.endpoint.toString())
+                            .remove(repairKey(peer)).commit())
+                        changes.tryEmit(Unit)
+                    }
+                    metric(Observation.RELAY_PEER_ROUTE, ResultCode.SUCCESS)
+                    if (responding) RelayHint(server, local, null) else null
+                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                    throw cancel
+                } catch (failure: Exception) {
+                    metric(Observation.RELAY_PEER_ROUTE, failure.arqsMetricResult())
+                    throw failure
+                }
+            }
         }
-        check(preferences.edit().putString("peer:${peer.toHex()}", hint.endpoint.toString()).commit())
-        if (responding) RelayHint(server, local, null) else null
-    }
 
     override suspend fun cycle(replica: SecurePreview, submitPending: Boolean, pollInbox: Boolean, checkProgress: Boolean): Boolean = withContext(Dispatchers.IO) {
         if (!enabled()) return@withContext false
         val peer = replica.activeRelationshipOrNull() ?: return@withContext false
-        val remote = preferences.getString("peer:${peer.toHex()}", null)?.let(UUID::fromString)
-            ?: return@withContext false
-        val (server, identity) = requireNotNull(load())
-        ArqsCarrier(server, identity.apiKey, observe = observe).use {
-            SecureRelay(replica, it, identity.defaultEndpointId, remote, peer, observe, afterCustody).cycle(submitPending, pollInbox, checkProgress)
+        val remote = if (hasRoute(peer)) preferences.getString(peerKey(peer), null)?.let(UUID::fromString) else null
+        if (remote == null) {
+            metric(Observation.RELAY_ELIGIBILITY, ResultCode.UNAVAILABLE)
+            return@withContext false
+        }
+        val (server, identity) = try {
+            requireNotNull(load())
+        } catch (failure: Exception) {
+            metric(Observation.RELAY_IDENTITY, ResultCode.FAILURE)
+            throw failure
+        }
+        try {
+            ArqsCarrier(server, identity.apiKey, observe = observe).use {
+                SecureRelay(replica, it, identity.defaultEndpointId, remote, peer, observe, afterCustody)
+                    .cycle(submitPending, pollInbox, checkProgress)
+            }
+        } catch (failure: Exception) {
+            if (!failure.arqsRouteMissing()) throw failure
+            if (hasRoute(peer)) {
+                check(preferences.edit().putBoolean(repairKey(peer), true).commit())
+                changes.tryEmit(Unit)
+            }
+            metric(Observation.RELAY_PEER_ROUTE, ResultCode.UNAVAILABLE)
+            return@withContext false
         }
         true
     }
 
     /** Test routes are removed from the dedicated node after verification. */
     internal suspend fun revokeRoute(peer: RelationshipId) = withContext(Dispatchers.IO) {
-        val (server, identity) = requireNotNull(load())
         val key = "peer:${peer.toHex()}"
-        val remote = UUID.fromString(requireNotNull(preferences.getString(key, null)))
+        val remote = preferences.getString(key, null)?.let(UUID::fromString) ?: return@withContext
+        val (server, identity) = requireNotNull(load())
         client(server, identity.apiKey).use { arqs ->
             arqs.listLinks().filter { it.binding(identity.defaultEndpointId, remote) }
                 .forEach { arqs.revokeLink(it.linkId) }
         }
-        check(preferences.edit().remove(key).commit())
+        check(preferences.edit().remove(key).remove(repairKey(peer)).commit())
     }
 
     internal suspend fun removeTestIdentity() = withContext(Dispatchers.IO) {

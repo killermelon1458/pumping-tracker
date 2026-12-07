@@ -17,6 +17,8 @@ def main():
     parser.add_argument("--relay-origin", required=True, help="Authorized HTTPS test relay")
     parser.add_argument("--backlog", action="store_true", help="Open both foreground previews once over a mixed offline backlog")
     parser.add_argument("--headless", action="store_true", help="Test the physical relay coordinator without a foreground UI")
+    parser.add_argument("--late-enrollment", action="store_true",
+                        help="Pair over LAN first, enroll ARQS through the foreground previews, then exchange over ARQS only")
     parser.add_argument("--receiver-initiates", action="store_true", help="Reverse roles for the accumulated fixture")
     parser.add_argument("--combined", action="store_true", help="Exercise actual WLAN and HTTPS coordinator fallback")
     parser.add_argument("--force-fixture-job", action="store_true",
@@ -25,7 +27,9 @@ def main():
     args = parser.parse_args()
     if args.sender == args.receiver:
         parser.error("Choose two separate test devices")
-    if args.headless and (not args.backlog or args.combined):
+    if args.late_enrollment and not (args.combined and args.backlog and args.headless):
+        parser.error("--late-enrollment requires --combined --backlog --headless")
+    if args.headless and (not args.backlog or args.combined and not args.late_enrollment):
         parser.error("--headless requires an ARQS-only backlog fixture")
     if args.receiver_initiates and not args.backlog:
         parser.error("--receiver-initiates requires --backlog")
@@ -140,14 +144,32 @@ def main():
     linked = False
     initiator, responder = ((args.receiver, args.sender) if args.receiver_initiates else (args.sender, args.receiver))
     try:
-        action(initiator, "invite")
+        action(initiator, "invite-lan" if args.late_enrollment else "invite")
         transfer_card(initiator, responder)
-        action(responder, "respond")
+        action(responder, "respond-lan" if args.late_enrollment else "respond")
         linked = True
         transfer_card(responder, initiator)
-        action(initiator, "complete")
+        action(initiator, "complete-lan" if args.late_enrollment else "complete")
         if args.backlog:
+            if args.late_enrollment:
+                for serial in (args.sender, args.receiver):
+                    action(serial, "enable-late")
+                    adb(serial, "shell", "input", "keyevent", "KEYCODE_WAKEUP")
+                    adb(serial, "shell", "wm", "dismiss-keyguard")
+                with ThreadPoolExecutor(max_workers=2) as workers:
+                    runs = {serial: workers.submit(action, serial, "live-enrollment") for serial in (args.sender, args.receiver)}
+                    try:
+                        for serial, worker in runs.items():
+                            wait_ready(serial, "enrolled", worker, timeout=100)
+                    finally:
+                        for serial in runs:
+                            run_as(serial, "touch", f"{folder}/enrollment-finish")
+                    for worker in runs.values():
+                        worker.result()
+                adb(args.receiver, "shell", "am", "force-stop", PACKAGE)
             action(args.sender, "seed-backlog")
+            if args.late_enrollment:
+                action(args.sender, "deposit-backlog")
             devices = (args.sender, args.receiver)
             for serial in devices:
                 adb(serial, "shell", "input", "keyevent", "KEYCODE_WAKEUP")
