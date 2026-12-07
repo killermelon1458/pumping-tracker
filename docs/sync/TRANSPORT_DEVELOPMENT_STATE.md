@@ -53,6 +53,56 @@ Status:
   manifests (launcher filters removed), `ProfileScreen` (tool list), and one `DevToolBar` line each in
   `SecurePreviewActivity` and `TransportLabActivity`.
 
+## Cycle 5 objective (2026-12-06 overnight, owner direction): reliability, background execution, secure init
+Codex owns production sync for 1.6.13-dev (engine, coordinator, outbox, scheduling, LAN, ARQS, integration) and has
+hardware priority: transport acquires the lock only after Codex posts an explicit handoff in the coordination
+records. Transport-001 stays unchanged. Transport-002 is staged only after owner-workflow validation on both phones.
+Also required:
+- separate connection reliability from completed-sync reliability, with no aggressive retries and no Bluetooth
+  toggling as recovery;
+- expedited jobs, quota, Doze, Battery Saver and lifecycle, using supported mechanisms only (no permanent
+  foreground service, persistent wake lock or required battery-optimization exemption);
+- profile secure init and recommend integration changes to Codex, without building a competing outbox or engine;
+- never commit `SYNCHRONIZATION_GOALS_AND_RATIONALE.md`, and never stage whole doc directories.
+
+Host-only progress (hardware held by Codex from 22:33):
+- `e4f7ecc`, `2ee1971`: endurance records each failed first attempt (exception, connect time, gap, release
+  outcome, adapter state). It then rescans: host still visible? Same address and PSM (booleans only)? It retries
+  once with the fresh scan. Results show first-try and completed-with-one-retry; PASS needs all 20 completed.
+  - Hypothesis (AOSP `btm_ble_multi_adv.cc`, Android 12): a connectable set is re-enabled with its old address
+    after a connection, but RPA rotation disables it briefly and assigns a new one. The old client dialled one
+    scanned address 20 times.
+- `158e03c`: the wake job bounds. The busy flag expires (budget + 30 s) if a scheduled job never runs. A job that
+  starts more than 25 s after the wake records STARTED_LATE (measured expedited starts: 150–171 ms).
+  Quota-less expedited runs are labelled `(no-quota)`.
+- `7c256a1`: WakeGate quota protection.
+  - Simulated forged flood: about 145 failing sessions a day pass the backoff, about 48 min, more than any
+    bucket's daily expedited quota.
+  - After 10 failed sessions in 24 h, and until a success, sessions run in the broadcast window. Unit-tested.
+- `1999a1d`: secure-init analysis.
+  - Existing trials: the woken S21's open has a median of 8.3 s (6.1–11.1). It grows by about 1 s per session
+    within a batch and resets per fresh slot. The woken tablet takes 1.8 s; either phone as initiator, 1.5 s.
+  - `E2ee.load` is constant-cost; `adoptDataset` runs a full reconcile on every open.
+  - Host scaling: 15 ms at 10 groups, 42 ms at 400.
+  - `OpenProfiler` now times adopt cold and warm in one process, with the group count and database size.
+- `711ad7e`: tools. `bt_endurance.py --recover` and the `s21host-eof-release` variant; `wake_lifecycle.py --exec`
+  (default job-auto) and a `quota` probe.
+- Coordination: `TRANSPORT_INTEGRATION_NOTES.md` (secure-open cost, quota, connection vs sync reliability).
+- Candidate T002: `dev-builds/transport-work/candidates/T002-candidate-7c256a1405cc.apk` (SHA-256 8b393654…),
+  with its test APK `T002-androidTest-7c256a1405cc.apk`. Not yet installed or validated.
+
+Hardware plan (after Codex's handoff; lock held per experiment; settings restored and logged):
+1. Install the T002 candidate and test APK on both phones (xport only).
+2. Endurance: `bt_endurance.py run --variant tabhost-eof-release --variant s21host-eof-release --cycles 20
+   --recover` (x2). Look for failure cycle positions, sameAddress and connectMs (timeout ~10 s vs fast refusal).
+   If inconclusive, repeat with `--gap-ms 5000` (ACL teardown hypothesis).
+3. Secure init: `wake_lifecycle.py baseline --profile-open` a few times on S21 as responder (cold vs warm adopt).
+4. Lifecycle (never run so far): `wake_lifecycle.py baseline restart forcestop permission bluetooth saver doze bucket
+   flood quota` with the tablet as responder, then the S21. The Bluetooth test toggles Bluetooth on the lab
+   responder only, as a test step, never as a recovery mechanism.
+5. Owner-workflow validation of the exact T002 APK: `qual_ui.py all --build 002` (about 35 min). Stage it only
+   if it passes.
+
 ## Decisions
 1. **Isolated experiment identity.** `-PpumpingTransportExperiment=<tag>` sets `applicationIdSuffix .debug.xport` and versionName `<base>-dev+xport.<tag>`, keeps versionCode 35, and skips official staging. It requires `-PpumpingSecurePreviewRepository`. *Why:* the primary agent's 1.6.9-dev/code 36 and its synthetic state are installed on the shared devices and must not be overwritten. No competing official code is allocated.
 2. **Experiment sources** are in `app/src/transportExperiment/` (code plus a manifest overlay through `variant.sources.manifests.addStaticManifestFile`), `transportExperimentAndroidTest/` and `transportExperimentTest/`. *Why:* the secure-preview manifest is already the debug manifest, so an overlay avoids touching it.
