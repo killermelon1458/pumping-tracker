@@ -1,5 +1,8 @@
 package app.pumping
 
+import android.os.Build
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
@@ -8,7 +11,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.pumping.data.Settings
@@ -20,11 +23,18 @@ import org.junit.Rule
 import org.junit.Test
 
 class CompactTrackingHeaderTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test fun conflictActionsRemainAvailableAtLargeFontScaleAndUseTheApprovedCount() {
         val count = mutableIntStateOf(0)
         var clickCount = 0
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (Build.VERSION.SDK_INT >= 27) {
+                activity.setShowWhenLocked(true)
+                activity.setTurnScreenOn(true)
+            }
+        }
         compose.setContent {
             val normal = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(normal.density, 1.6f)) {
