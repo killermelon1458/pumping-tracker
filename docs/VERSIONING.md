@@ -2,7 +2,7 @@ Pumping — Versioning and Build Artifact Policy
 
 This document defines the authoritative versioning, build identity, APK naming, and release progression conventions for Pumping.
 
-All development agents and build workflows must follow these rules.
+All development agents, tracks and build workflows must follow these rules. Historical milestones below record the practice at the time. The following rules govern every new official staging action.
 
 Version naming
 
@@ -176,23 +176,21 @@ Maintain `dev-builds/BUILD_HISTORY.json` with versions, codes, APK hashes, sourc
 
 After writing the completed build's report, run `python3 tools/archive_dev_builds.py` to refresh the index and review candidates. Once both tracks have identified any older dependencies, use `python3 tools/archive_dev_builds.py --apply` with repeatable `--keep VERSION` options for those dependencies. Keep this step out of Gradle's ordinary APK task, which can also produce unfinished candidates.
 
-Keep prior versioned APKs when practical. Never overwrite an existing, different build under the same versioned filename without explicitly identifying and resolving the version collision.
+## Immutable official artifacts
 
-A new code change intended for distribution or installation testing should ordinarily receive a new revision and version code.
+- Before first official staging, choose a unique full version identifier, check the active and archived indexes and released versions, and commit the exact build inputs on the local track. Use an appropriate Android version code, increasing it within the same application ID for the next finished artifact. Different package identities can use independent code sequences. An unchanged revision promoted to a new channel has a distinct full identifier, and must satisfy that channel's code and verification rules.
+- Official staging permanently associates the identifier with its exact byte sequence, source commit and checksum. Installation, distribution, audit and publication are later events and do not change the binding. A subsequent source change requires a new identifier for the next completed build. An abandoned, failed, rejected or archived official APK still reserves its identifier.
+- Never rebuild, replace, overwrite, or re-sign an officially staged version to refresh that version. For a collision, preserve the original and allocate a new identifier. Only the owner may authorize an exception for the specific artifact and circumstances. Preserve the original and document the scope, approvals and both provenances when an exception is authorized.
+- Verification, copying for installation or publication, and archival may use the original verified bytes and metadata. Recheck the checksum after copying. Keep release-only documentation follow-ups separate from the original APK build commit.
+- Intermediate compilation and temporary test APKs are exempt. Keep them in Gradle output or clearly labelled ignored work directories. Do not put them in official staging paths or index them as official. For debug tests, use `:app:packageDebug` rather than the automatic staging triggered by `:app:assembleDebug`.
 
-Test reports, checksums, and build metadata should identify the exact APK filename and version.
+## Official build workflow
 
-Build workflow requirements
-
-Whenever Codex creates an APK:
-
-1. Determine the intended version and channel.
-2. Verify that the Gradle configuration produces the correct application ID, version name, and version code.
-3. Build the corresponding Android variant.
-4. Stage development APKs at `dev-builds/VERSION/Pumping-VERSION.apk`; retain release staging under `test-builds/`. Derive VERSION from the configured Gradle variant output, then verify it matches the packaged versionName.
-5. Verify the staged APK's package identity, version name, and version code using Android build tools.
-6. Calculate the staged APK's SHA-256 checksum and record it in the build report.
-7. Report the exact APK path, version, application ID, and test results.
+1. Confirm channel, available version identifier and appropriate code for the application ID. Independent tracks reserve their own version sequence and follow the same provenance and retention rules.
+2. Freeze and commit the exact reviewed inputs before building. Record the local source commit and avoid uncommitted build-input changes.
+3. Build the intended Android variant. Resolve the name and code from actual variant metadata and verify packaged identity, version and SHA-256 before handoff. Stage only the intended official artifact.
+4. Preserve the APK, checksum and build metadata together. Record application ID, full identifier and code, source commit, SHA-256, build command/time, actual verification, and any limits in the versioned build report. Update the build-history index for the relevant track, including release artifacts and archived locations.
+5. Report the exact artifact path and provenance. Qualification, owner acceptance and authorization to publish are separate fields. Any subsequent documentation commit must keep the true APK build commit in the report.
 
 Do not report a build as complete if the expected versioned APK was not created and verified.
 
@@ -239,17 +237,17 @@ Development Git milestones
 2. An accepted development milestone may receive an annotated version tag only with separate explicit authorization. The standing local-commit authorization does not authorize tags, pushes or publication.
 3. The first checkpoint is the complete tested **1.4.2-dev / code 9** state since the published 1.4.0-beta.1 baseline: Quick Log authority/future-time UX, breastfeeding context, schema 4/native backup v2, Dev identity, versioned staging and related tests/docs/tooling. Do not artificially split that checkpoint into earlier feature commits.
 4. Commit reproducible source, resources, schemas/migrations, tests/fixtures that are synthetic, Gradle wrapper/configuration, build tooling and public documentation. Never commit signing credentials/keys, personal records, real backups, private notes, APKs or other generated build artifacts. Do not assume previously tracked files are safe without review.
-5. Every completed and verified development build must be paired with a local Git commit containing its exact source, tests, documentation and version changes. These local commits are authorized without further approval or physical-device acceptance. Use a descriptive versioned message and record its hash beside the APK checksum in BUILD_INFO.md. Tags, pushes and publication require separate explicit authorization.
-6. Record the source commit or pre-commit working-tree state and exact APK SHA-256 in the local version directory's verification report. A pre-commit build must not falsely claim its changes belong to the current HEAD. After authorized commit, record the new commit/rebuild verification before tagging an accepted milestone.
-7. Preserve each versioned artifact: identical bytes may be restaged; do not overwrite an existing artifact with different bytes. Resolve a collision explicitly or advance the revision for changed distributable content. Keep historical APKs/reports where practical.
+5. Commit exact source and build inputs locally before building any official APK. Use a descriptive versioned message and record that commit alongside the SHA-256 in BUILD_INFO.md.
+6. Temporary builds may record an uncommitted snapshot in their clearly labelled local reports. Never attribute those bytes to a different source commit or promote these reports to official provenance without following the official workflow.
+7. Retain build history and verify original bytes before copying or moving an artifact. See the immutable artifact rules above.
 
 The accepted Stage 4A checkpoint is committed/tagged as `v1.4.8-dev` (`70e373f`). The owner authorized promotion to `1.4.8-beta` / code 15 with the permanent production identity/certificate, local annotated beta tag, push and prerelease publication only after verification. Stage 4B remains deferred. Release-only documentation may be committed separately without rebuilding an unchanged application, provided provenance records the actual APK build commit and verifies every distributable/build input is identical; never relabel an old binary as built at a newer documentation commit.
 
-The accepted preceding private milestone is **1.4.9-dev / code 16**, above the immutable published 1.4.8-beta baseline. It changes editor presentation and device-local DataStore layout/picker preferences only; Room 6/native JSON v4 and permanent production identity/signing remain unchanged. Stage source for review only; this task does not authorize a commit, tag, release or Stage 4B. See [editor UX notes](EDITOR_LAYOUTS.md).
+The accepted preceding private milestone is **1.4.9-dev / code 16**, above the immutable published 1.4.8-beta baseline. It changes editor presentation and device-local DataStore layout/picker preferences only; Room 6/native JSON v4 and permanent production identity/signing remain unchanged. This historical milestone was staged for review under the instructions then in force. See [editor UX notes](EDITOR_LAYOUTS.md).
 
 The owner’s picker-style amendment remains part of 1.4.9-dev/code 16 because no 1.4.9 APK was finalized or distributed beforehand. Repeat verification for the complete amended source before staging the single deliverable; earlier internal candidate checks are not the final amended-build results.
 
-The owner physically accepted 1.4.9-dev/code 16. The cumulative uncommitted checkpoint now advances to **1.4.10-dev/code 17** for focused editor organization corrections: the unchanged customization buttons scroll at the bottom; section editing uses one row with the drag handle on the right. Retain the accepted 1.4.9 APK and reports unchanged. No persistence/backup/signing changes and no Stage 4B work are authorized. Stage source for review; do not commit/tag/push/publish.
+The owner physically accepted 1.4.9-dev/code 16. The cumulative uncommitted checkpoint now advances to **1.4.10-dev/code 17** for focused editor organization corrections: the unchanged customization buttons scroll at the bottom; section editing uses one row with the drag handle on the right. Retain the accepted 1.4.9 APK and reports unchanged. No persistence/backup/signing changes and no Stage 4B work are authorized. This historical milestone was staged for review under the instructions then in force.
 
 ## 1.4.10 beta promotion
 

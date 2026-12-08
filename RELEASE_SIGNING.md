@@ -1,8 +1,8 @@
 # Building and verifying signed production releases
 
-The permanent production application ID is `dev.killermelon1458.pumping`; namespace/Kotlin packages remain `app.pumping`. Current preparation is **1.5.5/code24**, stable (no suffix), from owner-accepted **1.5.5-dev/code23**. Previous published **1.4.10-beta/code17** and older releases remain immutable. Debug and production use separate IDs/keys. The permanent production certificate must remain unchanged; no key generation or rotation is authorized.
+The permanent production application ID is `dev.killermelon1458.pumping`; namespace/Kotlin packages remain `app.pumping`. **1.5.5/code24** below is the historical stable example from owner-accepted **1.5.5-dev/code23**. Check the current version allocation before signing. Previous published **1.4.10-beta/code17** and older releases remain immutable. Debug and production use separate IDs/keys. The permanent production certificate must remain unchanged; no key generation or rotation is authorized.
 
-Every production update must preserve records, preferences, Room migrations and supported backups, and use an increasing version code. Never clear/uninstall a real-data installation to make an update work. **Current authorization is local preparation/commits only: no tags, push, GitHub release or Play upload.** See [qualification](docs/releases/1.5.5-qualification.md) and [versioning](docs/VERSIONING.md).
+Every production update must preserve records, preferences, Room migrations and supported backups, and use an increasing version code. Never clear/uninstall a real-data installation to make an update work. Local staging grants no authority to tag, push, publish a GitHub release or upload to Play. Each requires separate owner authorization. See [qualification](docs/releases/1.5.5-qualification.md) and [versioning](docs/VERSIONING.md).
 
 ## 1. Retain the existing permanent release key
 
@@ -47,7 +47,7 @@ Do not use shell tracing, Gradle debug logging or shared configuration caches wh
 Commit the reviewed application changes yourself before producing the final publication artifact, so the recorded build commit is the code actually being tagged. Do not commit signing credentials, private references or generated artifacts.
 
 ```bash
-./gradlew :app:assembleDebug :app:testDebugUnitTest :app:testReleaseUnitTest :app:lintDebug :app:lintRelease
+./gradlew :app:packageDebug :app:testDebugUnitTest :app:testReleaseUnitTest :app:lintDebug :app:lintRelease
 python3 -m unittest discover -s tools/tests -v
 ```
 
@@ -65,7 +65,7 @@ Connected debug test tooling may install/uninstall the Dev app ID. Never run it 
 ./gradlew --no-daemon --no-configuration-cache :app:assembleRelease
 ```
 
-The internal signed APK is at `app/build/outputs/apk/release/app-release.apk`. `assembleRelease` automatically runs `stageReleaseApk` to verify/stage `test-builds/Pumping-<variant versionName>.apk` with checksum and build metadata. The filename comes from AGP's configured variant output, not a duplicated version constant. Python 3 (`python3` on PATH) is required. Existing different artifacts cause a clear version-collision failure; they are never silently replaced. See [docs/VERSIONING.md](docs/VERSIONING.md). Release mode is explicitly non-debuggable; R8/code shrinking and resource shrinking remain disabled. Test fixtures, instrumentation providers/runners and the debug Compose host activity are not production dependencies.
+The internal signed APK is at `app/build/outputs/apk/release/app-release.apk`. `assembleRelease` automatically runs `stageReleaseApk` to verify/stage `test-builds/Pumping-<variant versionName>.apk` with checksum and build metadata. The filename comes from AGP's configured variant output, not a duplicated version constant. Python 3 (`python3` on PATH) is required. Run automatic staging only for a new official version. A staged identifier stays bound to its original bytes and exact source even after archival. On collision use a new identifier. Rebuilding, re-signing or replacement requires explicit owner authorization for that particular circumstance. See [docs/VERSIONING.md](docs/VERSIONING.md). Release mode is explicitly non-debuggable; R8/code shrinking and resource shrinking remain disabled. Test fixtures, instrumentation providers/runners and the debug Compose host activity are not production dependencies.
 
 If signing credentials are unavailable, this command must fail with the missing variable names. This is expected. Do not rename a debug or unsigned APK to the release asset name.
 
@@ -88,7 +88,7 @@ After automatic Gradle staging, independently verify the permanent fingerprint w
 - `test-builds/Pumping-1.5.5-verification.json`
 - `test-builds/Pumping-1.5.5-verification.md`
 
-The helper derives the configured stable/beta filename and code from `gradle.properties`. This owner-approved stable preparation uses code24, above development code23. Ordinary same-channel updates must always increase code. The metadata records the actual signing fingerprint, checksum, current source HEAD and dirty-worktree state. A dirty build is a local candidate, not proof that HEAD contains those changes; commit/rebuild before tagging. The script refuses to overwrite a different existing beta asset: archive that local candidate first if replacing it intentionally. Record automated and device test results separately in `test-builds/BUILD_INFO.md`; the verifier does not invent test results or certify the freshness of old reports.
+The helper derives the stable or beta identity from the configured variant. The 1.5.5 example uses code24 above development code23. Before staging any release, ensure the source is committed and the new identifier is unused across active, archived and public artifacts. Preserve the actual build receipt (signing fingerprint, APK SHA-256 and source commit). When verifying an existing official APK from a later documentation checkout, keep the original receipt and record the verification separately. Use the preserved signed bytes for qualification and publication. Record actual results under `test-builds/`. See the [immutable artifact policy](docs/VERSIONING.md#immutable-official-artifacts).
 
 Unset passwords after the build:
 
@@ -108,16 +108,16 @@ For subsequent public releases, test `adb install -r` over the previously distri
 
 ## 7. Stop at local release readiness
 
-The current task authorizes builds, verification, documentation and local commits only. Retain the final source commit, APK/certificate SHA-256, complete test/upgrade evidence, known limits and readiness status under ignored `test-builds/`. Missing signature or mandatory upgrade checks mean **not ready**. Do not tag, push, upload or publish.
+Unless the owner explicitly authorizes further release actions, stop at local release readiness. Retain the final source commit, APK/certificate SHA-256, complete test/upgrade evidence, known limits and readiness status under ignored `test-builds/`. Missing signature or mandatory upgrade checks mean **not ready**. Do not tag, push, upload or publish.
 
 After separate owner approval, publication can use the final verified source commit, an annotated version tag, the verified signed APK/checksum and reviewed release notes. Do not rebuild from a dirty tree or claim old APK bytes were built from a newer application commit. Never modify previously published releases. The helper verifies/stages locally and never signs or publishes.
 
 Android references: [release signing](https://developer.android.com/studio/publish/app-signing), [Gradle signing configuration](https://developer.android.com/build/gradle-tips), [build variants](https://developer.android.com/build/build-variants).
 
 
-## Current stable preparation —1.5.5/code24
+## Historical stable preparation — 1.5.5/code24
 
-This section supersedes historical1.4.10 promotion instructions for the current task. The owner approved1.5.5-dev/code23 and authorized local preparation of stable **1.5.5/code24**, without changing the production ID/key. `pumpingReleaseChannel=stable` omits `-beta`; beta remains supported. No publication/tag/push is authorized. Source is frozen except release metadata/tooling/docs and narrowly justified qualification fixes.
+This historical section records the approved 1.5.5 qualification workflow. Use the current versioning policy for subsequent builds. The owner approved1.5.5-dev/code23 and authorized local preparation of stable **1.5.5/code24**, without changing the production ID/key. `pumpingReleaseChannel=stable` omits `-beta`; beta remains supported. No publication/tag/push is authorized. Source is frozen except release metadata/tooling/docs and narrowly justified qualification fixes.
 
 Use the same four external environment variables and permanent key described above. Never paste signing secrets into chat. If they are absent, complete unsigned compilation, host/Compose/tooling/lint checks and dev-channel synthetic upgrades, then mark signed artifacts and production upgrades **BLOCKED**. Do not bypass `validateReleaseCredentials`. No temporary key or debug-signed production APK is acceptable.
 

@@ -4,7 +4,7 @@
 **Historical public baseline:** `1.4.0-beta.1` (`versionCode 7`); current promotion is `1.4.8-beta` (`versionCode 15`).
 **Accepted application source:** `1.4.8-dev` / code 15, commit `70e373f7027cd97843475554f9b1904a4aa2c306`, annotated tag `v1.4.8-dev`; promoted without code/revision changes.
 **Location in repository:** `docs/NEXT_BETA_PLAN.md`.
-**Related policy:** `docs/VERSIONING.md` and root `AGENTS.md` take precedence for release/version/artifact conventions.
+**Current policy:** [Versioning](VERSIONING.md) and [repository instructions](../AGENTS.md) govern future builds. Historical promotion and staging instructions below describe their respective milestones. [Project defect tracker](BUG_TRACKER.md) records defects and points back to the evidence here.
 
 ## Product principles
 

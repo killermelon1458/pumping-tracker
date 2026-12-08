@@ -1,8 +1,8 @@
-> Current owner policy (2026-11-28): every completed, verified development build requires a local versioned Git commit, without further approval or physical acceptance. Record the exact commit and APK hash in BUILD_INFO.md. This supersedes historical no-commit text below; tags, pushes and publication still require separate authorization. APKs, personal data and signing secrets remain excluded.
+> Current policy: every official APK has a reserved full version identifier, appropriate Android code, exact local source commit, SHA-256 and build metadata. [Build policy](docs/VERSIONING.md) · [Project defect tracker](docs/BUG_TRACKER.md)
 
 # Development builds and revision counters
 
-Current private milestone: **1.5.6-dev / code25**, Room8/nativev6. Older milestone sections below describe their historical state.
+The milestone sections below describe historical work. Check the build-history index and [versioning policy](docs/VERSIONING.md) before allocating a new official version.
 The authoritative policy is [docs/VERSIONING.md](docs/VERSIONING.md). Pumping uses **MAJOR.MINOR.REVISION** with a build-channel suffix. The third number is an intentional revision counter, not strict Semantic Versioning.
 
 The published `1.4.0-beta.1` (code 7) remains unchanged. Stages 1–3 added breastfeeding context, pump profiles, power-pump intervals, Room 6 and native backup v4. Accepted UX baseline `1.4.7-dev` (code 14), commit `40c8e04` / tag `v1.4.7-dev`, retains independent date/time wheels, semantic discard and immediate Duration synchronization. Accepted `1.4.8-dev` (code 15), commit `70e373f` / annotated tag `v1.4.8-dev`, adds Stage 4A combined statistics filters and comparisons and is promoted unchanged to `1.4.8-beta` (code 15). Legacy-export improvements (Stage 4B) remain deferred. See [the implementation/acceptance plan](docs/NEXT_BETA_PLAN.md).
@@ -12,7 +12,7 @@ The published `1.4.0-beta.1` (code 7) remains unchanged. Stages 1–3 added brea
 `gradle.properties` holds the single shared `pumpingVersion` and `pumpingVersionCode`.
 
 - Advance REVISION and Android versionCode together when completing a feature or subsequent bug-fix revision.
-- Do not advance either merely to promote the validated development revision to beta: build type changes `-dev` to `-beta`.
+- Promotion can retain the validated revision number. The full production identifier is distinct, and its Android code must exceed previously staged codes for that application ID.
 - Keep public production version codes increasing relative to previously distributed production builds. Do not publish changed production content under an already distributed version code.
 - Do not pre-create future revisions. Keep existing release tags and assets immutable.
 
@@ -22,7 +22,7 @@ The published `1.4.0-beta.1` (code 7) remains unchanged. Stages 1–3 added brea
 | --- | --- | --- |
 | App ID | `dev.killermelon1458.pumping.debug` | `dev.killermelon1458.pumping` |
 | Name | Pumping Dev | Pumping |
-| Version suffix | `-dev` | `-beta` |
+| Version suffix | `-dev` | `-beta` for beta, none for stable |
 | Signing | Standard Android debug key | Existing permanent release key |
 | Debuggable | Yes | No |
 | Launcher icon | Bottle with blue DEV badge | Original bottle |
@@ -34,26 +34,28 @@ No automatic copying/migration between the two apps is performed. An old debug b
 ## Build and test
 
 ```bash
-./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+./gradlew :app:packageDebug :app:testDebugUnitTest :app:lintDebug
 python3 -m unittest discover -s tools/tests -v
 ```
 
 Use a disposable emulator for `./gradlew :app:connectedDebugAndroidTest`; instrumentation and its synthetic provider derive their IDs from the Dev package. `assembleDebug` automatically runs `stageDebugApk`; `assembleRelease` runs `stageReleaseApk` after the existing release-signing guards. Each staging task consumes AGP's completed APK artifact and the configured variant output's `versionName`, `versionCode` and application ID. It verifies the actual APK with SDK tools and stages debug artifacts in `dev-builds/<versionName>/Pumping-<versionName>.apk`, with `.apk.sha256` and `.build.json` verification reports beside them. Release artifacts remain in `test-builds/`; that workflow is unchanged. Python 3 (`python3` on PATH) is required. No version is hardcoded into the staging task.
 
-Identical builds may be restaged; a different APK under an existing versioned filename fails without replacing it. Explicitly resolve/archive a candidate collision or advance the revision for changed distributable content. Keep previous versioned APKs. Tests are not invented by staging: retain commands/results in each development version directory's `BUILD_INFO.md` (release verification reports remain under `test-builds/`).
+Use the staging tasks only when creating a new official artifact from its exact committed inputs. Once staged, the full identifier belongs to those bytes and source. A later build uses a new identifier, even if the first never went to testers or was rejected. Archive or transfer the original bytes with their metadata. Moving the original does not free its identifier. Only explicit circumstance-specific owner authorization can make an exception. Record commands, results and limitations in the local versioned report.
 
 ```bash
 adb install -r dev-builds/1.5.6-dev/Pumping-1.5.6-dev.apk
 ```
 
-Profile displays the variant's generated `BuildConfig.VERSION_NAME`, e.g. `1.4.10-dev`. Production updates retain their permanent ID/certificate and preserve all user data through tested migrations. See [RELEASE_SIGNING.md](RELEASE_SIGNING.md) for owner-configured external credentials, signing guards, verification and manual publication. The verifier reads the shared revision and stages `Pumping-<revision>-beta.apk` only after verifying a genuine release. A version convention alone does not authorize a release, tag, upload or publication. Each action still requires explicit owner authorization.
+Profile displays the variant's generated `BuildConfig.VERSION_NAME`, e.g. `1.4.10-dev`. Production updates retain their permanent ID/certificate and preserve all user data through tested migrations. See [RELEASE_SIGNING.md](RELEASE_SIGNING.md) for owner-configured external credentials, signing guards, verification and manual publication. The verifier reads the shared revision and stages the versioned beta or stable APK only after verifying a genuine release. A version convention alone does not authorize a release, tag, upload or publication. Each action still requires explicit owner authorization.
 
 
 ## Commit and tag checkpoints
 
-Each completed tested development milestone gets a version-identifying Git commit; each accepted milestone gets an annotated tag (for example `v1.4.2-dev`). Follow the authoritative policy for authorization: preparation/staging does not authorize committing, tagging, pushing or publishing. The first checkpoint includes the complete accumulated 1.4.2-dev state since the published baseline, not separate reconstructed 1.4.1/1.4.2 commits.
+Commit exact official build inputs locally before staging. Tags, pushes and publication require separate explicit owner approval. Keep generated APKs, private reports, records and signing material out of Git. The first historical checkpoint is the accumulated 1.4.2-dev state. Do not reconstruct earlier provenance from assumptions.
 
-Keep generated APKs, verification reports, private records and signing material out of Git. `dev-builds/` is locally retained and ignored, and remains available to Syncthing. Keep previous version directories and never overwrite an existing APK with different bytes. After owner review and authorized commit, record its exact commit ID in the local verification report before an accepted milestone is tagged. Stage 4A and the 1.4.8 beta promotion are owner-authorized. Stage 4B and future milestones require separate authorization.
+## Defects across development tracks
+
+Use [docs/BUG_TRACKER.md](docs/BUG_TRACKER.md) for intake, investigation, assignment, deferral, corrections, testing, independent review and regressions. Maintain it from first report through resolution. Coordinate worktree claims and handoffs there and in the shared coordination directory. Keep raw private reports and sensitive security reproductions in restricted evidence locations.
 
 ## 1.4.8 beta provenance
 
