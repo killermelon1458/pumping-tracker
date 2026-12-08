@@ -150,6 +150,11 @@ fun ProfileScreen(
                 "Pumping ${BuildConfig.VERSION_NAME} · Offline, with no account or subscription",
                 style = MaterialTheme.typography.bodySmall,
             )
+            if (BuildConfig.BUILD_TRACK.isNotEmpty()) Text(
+                "${BuildConfig.BUILD_TRACK} · ${BuildConfig.APPLICATION_ID}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

@@ -44,3 +44,19 @@ class StagingTests(unittest.TestCase):
         for version,channel,app,debug in [('1.5.5','debug',BASE_ID+'.debug',True),('1.5.5-dev','release',BASE_ID,False),('1.5.5-beta','debug',BASE_ID+'.debug',True)]:
             with self.subTest(version=version,channel=channel),self.assertRaises(VerificationError):
                 verify_metadata(self.badging(version,24,app,debug),app,version,24,channel)
+
+    def test_gui_development_identity_is_debug_only_and_bound_to_its_package(self):
+        gui=BASE_ID+'.gui'
+        verify_metadata(self.badging('1.6.16-gui',43,gui),gui,'1.6.16-gui',43,'debug')
+        self.assertEqual('Pumping-1.6.16-gui.apk',artifact_name('1.6.16-gui'))
+        self.assertEqual(pathlib.Path('/synthetic/dev-builds/1.6.16-gui'),
+                         artifact_directory(pathlib.Path('/synthetic/dev-builds'),'1.6.16-gui','debug'))
+        for version,channel,app,debug in [
+                ('1.6.16-gui','debug',BASE_ID+'.debug',True),   # GUI version on the primary development package
+                ('1.6.16-dev','debug',gui,True),                # primary version on the GUI package
+                ('1.6.16-gui','release',BASE_ID,False),         # never a release channel
+                ('1.6.16-gui','release',gui,False)]:
+            with self.subTest(version=version,channel=channel,app=app),self.assertRaises(VerificationError):
+                verify_metadata(self.badging(version,43,app,debug),app,version,43,channel)
+        for version in ['1.6.16-gui.1','1.6.16-gui-dev']:
+            with self.assertRaises(VerificationError): artifact_name(version)

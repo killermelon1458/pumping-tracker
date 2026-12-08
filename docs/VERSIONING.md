@@ -126,6 +126,15 @@ Production beta builds:
 - Non-debuggable
 - Existing user data preserved through upgrades
 
+GUI development builds (independent GUI track, `dev/gui`):
+
+- Built only with `-PpumpingGuiDevelopment=true`, which changes the debug build type alone. Without the property, debug and release identities are unchanged.
+- Application ID: "dev.killermelon1458.pumping.gui"
+- App label: "Pumping GUI"; Profile shows "GUI development build" and the package
+- Version: `pumpingGuiVersion` + "-gui", code `pumpingGuiVersionCode` (gradle.properties), allocated centrally with the other tracks. First allocation: `1.6.16-gui` / code 43.
+- Standard Android debug signing, debuggable, independent application data, Keystore entries, synchronization identity and relay registration
+- Staged by `assembleDebug` with the property as `dev-builds/<version>-gui/Pumping-<version>-gui.apk` in the GUI worktree. The primary `archive_dev_builds.py` index covers `-dev` builds only; the GUI track retains and indexes its own builds under the same immutability and three-build rules.
+
 Keep the Kotlin namespace independent of the application ID.
 
 Development and production installations must coexist on one device without sharing application storage.

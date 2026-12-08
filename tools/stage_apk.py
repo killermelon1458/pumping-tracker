@@ -15,11 +15,13 @@ from prepare_beta_release import VerificationError, run, sdk_tools
 
 
 BASE_ID = "dev.killermelon1458.pumping"
+# Debug-channel identities: the primary development line and the independent GUI development line.
+DEBUG_IDENTITIES = {"-dev": ".debug", "-gui": ".gui"}
 
 
 def artifact_name(version):
-    if not re.fullmatch(r"\d+\.\d+\.\d+(?:-(dev|beta))?", version):
-        raise VerificationError("Variant versionName must be MAJOR.MINOR.REVISION, optionally suffixed -dev or -beta.")
+    if not re.fullmatch(r"\d+\.\d+\.\d+(?:-(dev|beta|gui))?", version):
+        raise VerificationError("Variant versionName must be MAJOR.MINOR.REVISION, optionally suffixed -dev, -gui or -beta.")
     return f"Pumping-{version}.apk"
 
 
@@ -30,8 +32,9 @@ def artifact_directory(base, version, channel):
 
 def verify_metadata(badging, application_id, version, code, channel):
     artifact_name(version)
-    expected_id = BASE_ID + (".debug" if channel == "debug" else "")
-    valid_channel = version.endswith("-dev") if channel == "debug" else bool(re.fullmatch(r"\d+\.\d+\.\d+(?:-beta)?", version))
+    debug_suffix = next((suffix for name, suffix in DEBUG_IDENTITIES.items() if version.endswith(name)), None)
+    expected_id = BASE_ID + ((debug_suffix or ".debug") if channel == "debug" else "")
+    valid_channel = debug_suffix is not None if channel == "debug" else bool(re.fullmatch(r"\d+\.\d+\.\d+(?:-beta)?", version))
     if application_id != expected_id or not valid_channel or code <= 0:
         raise VerificationError("Configured variant identity/channel is inconsistent with VERSIONING.md.")
     match = re.search(r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'", badging, re.M)

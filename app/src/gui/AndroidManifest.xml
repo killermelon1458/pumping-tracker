@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- GUI development identity (-PpumpingGuiDevelopment=true) only: distinct launcher name. -->
+    <application android:label="Pumping GUI" tools:replace="android:label" />
+</manifest>

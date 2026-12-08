@@ -71,6 +71,17 @@ if (arqsRepository != null) {
     }
 }
 
+// GUI development application: an opt-in, independently installable debug identity for the GUI track.
+// Only the debug build type changes; production and the primary .debug identity are unaffected.
+val guiDevelopment = providers.gradleProperty("pumpingGuiDevelopment").map { it.toBooleanStrict() }.orElse(false).get()
+val guiVersion = providers.gradleProperty("pumpingGuiVersion").orNull
+val guiVersionCode = providers.gradleProperty("pumpingGuiVersionCode").orNull
+if (guiDevelopment) {
+    require(guiVersion != null && guiVersion.matches(Regex("\\d+\\.\\d+\\.\\d+")) && guiVersionCode?.toIntOrNull()?.let { it > 0 } == true) {
+        "pumpingGuiDevelopment requires pumpingGuiVersion (MAJOR.MINOR.REVISION) and a positive pumpingGuiVersionCode."
+    }
+}
+
 // Experimental transport and Keystore integration use the frozen upstream V1 review checkpoint.
 val securePreviewRepo = providers.gradleProperty("pumpingSecurePreviewRepository").orNull
 if (securePreviewRepo != null) {
@@ -103,6 +114,7 @@ android {
         versionCode = providers.gradleProperty("pumpingVersionCode").get().toInt()
         versionName = providers.gradleProperty("pumpingVersion").get()
         buildConfigField("boolean", "SYNTHETIC_SYNC", "false")
+        buildConfigField("String", "BUILD_TRACK", "\"\"")
         buildConfigField("boolean", "TRACKING_SYNC", (securePreviewRepo != null && arqsRepository != null).toString())
         // Persisted fixtures require a deliberate build choice for dedicated test devices.
         testInstrumentationRunner = if (providers.gradleProperty("pumpingTrackingQualification").orNull == "true")
@@ -118,8 +130,9 @@ android {
     }
     buildTypes {
         getByName("debug") {
-            applicationIdSuffix = ".debug"
-            versionNameSuffix = "-dev"
+            applicationIdSuffix = if (guiDevelopment) ".gui" else ".debug"
+            versionNameSuffix = if (guiDevelopment) "-gui" else "-dev"
+            if (guiDevelopment) buildConfigField("String", "BUILD_TRACK", "\"GUI development build\"")
             buildConfigField("boolean", "CONNECTION_ANALYTICS", "true")
             buildConfigField("boolean", "SYNTHETIC_SYNC", (securePreviewRepo != null).toString())
             isDebuggable = true
@@ -223,6 +236,14 @@ tasks.configureEach {
 
 // Staging is part of assemble, and consumes AGP's completed APK artifact (not a guessed path).
 androidComponents.onVariants { variant ->
+    if (guiDevelopment && variant.buildType == "debug") {
+        // Independent revision/code line for the GUI identity, and its launcher label overlay.
+        variant.outputs.forEach {
+            it.versionName.set("$guiVersion-gui")
+            it.versionCode.set(requireNotNull(guiVersionCode).toInt())
+        }
+        variant.sources.manifests.addStaticManifestFile("src/gui/AndroidManifest.xml")
+    }
     val capitalized = variant.name.replaceFirstChar { it.uppercase() }
     val apkDirectory = variant.artifacts.get(SingleArtifact.APK)
     val loader = variant.artifacts.getBuiltArtifactsLoader()
