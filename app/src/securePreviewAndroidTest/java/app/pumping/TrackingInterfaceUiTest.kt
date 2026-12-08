@@ -54,14 +54,14 @@ class TrackingInterfaceUiTest {
         compose.onNode(hasText("Synchronization") and hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
         compose.waitUntil(10_000L) {
-            compose.onAllNodesWithText("Enable synchronization").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+            compose.onAllNodesWithText("Enable synchronization and pair").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
-        compose.onNodeWithText("Enable synchronization").assertExists()
-        compose.onNodeWithContentDescription("Local/IP").assertIsOn()
-        compose.onNodeWithContentDescription("Remote sync").assertIsOn()
+        compose.onNodeWithText("Enable synchronization and pair").assertExists()
+        compose.onNodeWithContentDescription("Local network (IP)").assertIsOn()
+        compose.onNodeWithContentDescription("Remote relay").assertIsOn()
         compose.onNodeWithText("Show invitation QR").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Remote sync").performClick()
-        compose.onNodeWithText("Enable synchronization").performClick()
+        compose.onNodeWithContentDescription("Remote relay").performClick()
+        compose.onNodeWithText("Enable synchronization and pair").performClick()
         compose.waitUntil(10_000L) {
             compose.onAllNodes(hasText("Show invitation QR") and isEnabled())
                 .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
@@ -73,9 +73,13 @@ class TrackingInterfaceUiTest {
                 .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
         compose.onNodeWithContentDescription("Pairing QR").assertIsDisplayed()
-        compose.onNodeWithText("On the other device, tap Scan pairing QR, scan this invitation, then approve it to show the response code.")
-            .assertIsDisplayed()
+        compose.onNodeWithText("Let the other device scan this code").assertIsDisplayed()
+        compose.onNodeWithText("Scan response").assertExists()
         compose.onNodeWithText("Review shared history").assertDoesNotExist()
+        pressBack() // closes the focused QR screen; the invitation stays available
+        compose.waitUntil(10_000L) {
+            compose.onAllNodesWithText("Pairing in progress").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        }
         pressBack()
         compose.waitUntil(10_000L) {
             compose.onAllNodesWithTag("tab-pump").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()

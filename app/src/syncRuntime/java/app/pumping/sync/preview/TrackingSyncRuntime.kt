@@ -19,6 +19,7 @@ import app.pumping.observability.Observation
 import app.pumping.observability.ObservationEvent
 import app.pumping.observability.PathKind
 import app.pumping.observability.ResultCode
+import app.pumping.sync.SyncPairing
 import app.pumping.sync.TrackingSyncStatus
 import app.pumping.sync.TrackingSyncStatusStore
 import app.pumping.sync.syncHash
@@ -61,6 +62,22 @@ internal data class TrackingSyncOptions(
     val running get() = enabled && !paused && (ip || remote)
 }
 
+internal data class LocalPairing(
+    val pairing: SyncPairing,
+    val peerName: String? = null,
+    val review: TrackingMergePreview? = null,
+    val mutualAt: Long? = null,
+    val peerCoverageAt: Long? = null,
+)
+
+/** Separate manual checks. Relay server reachability never implies that the paired device answered. */
+internal enum class ConnectionCheck { IP_PEER, RELAY_SERVER, RELAY_PEER }
+
+/** Pairing states that a local read may replace. Determined states only change through a pass or an action. */
+private val UNDETERMINED = setOf(SyncPairing.UNKNOWN, SyncPairing.UNAVAILABLE, SyncPairing.RESET_REQUIRED)
+private const val START_FAILURE = "Synchronization could not start. Retry, or reset the synchronization identity if this continues."
+private const val RESET_FAILURE = "Reset the synchronization identity before pairing again."
+
 /** Android scheduling and UI ownership for the existing secure coordinator. */
 internal class TrackingSyncRuntime private constructor(private val app: PumpingApp) {
     private val optionsFile = app.getSharedPreferences("tracking-sync-v1", Context.MODE_PRIVATE)
@@ -74,14 +91,19 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
     val fingerprint = _fingerprint.asStateFlow()
     private val _relayNotice = MutableStateFlow<String?>(null)
     val relayNotice = _relayNotice.asStateFlow()
-    private val _connectionTest = MutableStateFlow<String?>(null)
-    val connectionTest = _connectionTest.asStateFlow()
+    private val _checks = MutableStateFlow<Map<ConnectionCheck, String>>(emptyMap())
+    val checks = _checks.asStateFlow()
+    private fun report(kind: ConnectionCheck, result: String?) {
+        _checks.value = if (result == null) _checks.value - kind else _checks.value + (kind to result)
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val observe = app.observability::connection
     private fun relayFor(origin: String) =
         requireNotNull(previewRelay(app, observe, "track" + syncHash(origin).take(11)))
     private var relay = relayFor(_options.value.relayOrigin)
     private val passLock = Mutex()
+    /** Serializes opening and replacing [secure], independently of [passLock], so local reads never wait for transport. */
+    private val openLock = Mutex()
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val retryIp = java.util.concurrent.atomic.AtomicBoolean()
     private val discovery = AndroidIpDiscovery(app)
@@ -111,11 +133,73 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         TrackingSyncStatusStore.publish(current.copy(enabled = value.enabled, paused = value.paused))
     }
 
-    private suspend fun instance(): SecurePreview {
-        return secure ?: SecurePreview.openTracking(app, observe).also {
+    private suspend fun instance(): SecurePreview = openLock.withLock {
+        secure ?: SecurePreview.openTracking(app, observe).also {
             it.setLocalDeviceName(_options.value.deviceName)
             secure = it
             _fingerprint.value = withContext(Dispatchers.IO) { it.fingerprint() }
+        }
+    }
+
+    private fun offline() = connections.activeNetwork == null
+
+    /**
+     * Publishes the durable pairing from local storage only: no transport work and no [passLock]. An installation
+     * that never attached synchronization storage is read as unpaired without creating an identity.
+     * Returns false when synchronization storage could not be opened.
+     */
+    suspend fun refreshPairing(): Boolean = try {
+        val local = localPairingOverride?.invoke() ?: when {
+            secure == null && !_options.value.enabled && !SecurePreview.trackingStorePresent(app) ->
+                LocalPairing(SyncPairing.ABSENT)
+            secure == null && SecurePreview.trackingIdentityFenced(app) -> null
+            else -> readLocal(instance())
+        }
+        if (local == null) publishFailure(fenced = true) else publishLocal(local)
+        local != null
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (_: Exception) {
+        publishFailure(fenced = runCatching { SecurePreview.trackingIdentityFenced(app) }.getOrDefault(false))
+        false
+    }
+
+    /** Durable relationship, authorization and freshness: local database reads only. */
+    private suspend fun readLocal(replica: SecurePreview): LocalPairing {
+        val peer = withContext(Dispatchers.IO) { replica.activeRelationshipOrNull() } ?: return LocalPairing(SyncPairing.ABSENT)
+        val approved = replica.isAuthorized(peer)
+        if (approved) replica.loadTrackingStatus(peer)
+        return LocalPairing(
+            if (approved) SyncPairing.PAIRED else SyncPairing.LINKING, replica.peerDeviceName(peer),
+            if (approved) null else replica.mergePreview(peer),
+            replica.lastReconciliation.value.takeIf { approved }, replica.lastPeerCoverage.value.takeIf { approved },
+        )
+    }
+
+    /** Applies only while the pairing is undetermined; a completed pass or an explicit action is never overwritten. */
+    private fun publishLocal(local: LocalPairing) {
+        val options = _options.value
+        var applied = false
+        TrackingSyncStatusStore.update { current ->
+            applied = current.pairing in UNDETERMINED
+            if (!applied) current else current.copy(
+                enabled = options.enabled, paused = options.paused, pairing = local.pairing,
+                mutualAt = local.mutualAt, peerCoverageAt = local.peerCoverageAt, offline = offline(),
+                actionable = _relayNotice.value.takeIf { !options.ip },
+            )
+        }
+        if (applied) {
+            _pairedName.value = local.peerName
+            _preview.value = local.review
+        }
+    }
+
+    private fun publishFailure(fenced: Boolean) {
+        val options = _options.value
+        TrackingSyncStatusStore.update { current ->
+            current.copy(enabled = options.enabled, paused = options.paused, transferring = false,
+                pairing = if (fenced) SyncPairing.RESET_REQUIRED else SyncPairing.UNAVAILABLE,
+                actionable = if (fenced) RESET_FAILURE else START_FAILURE)
         }
     }
 
@@ -127,7 +211,7 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
                 .putString("deviceName", value.deviceName).commit())
         }
         _options.value = value
-        _connectionTest.value = null
+        _checks.value = emptyMap()
         publishOptions(value)
         scheduler.cancel(RECOVERY_JOB)
         scheduler.cancel(IMMEDIATE_JOB)
@@ -176,21 +260,27 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         request()
     }
 
-    private fun start() {
-        if (!_options.value.running) return
+    /** Also used by settings to retry after a start failure. */
+    fun start() {
+        if (!_options.value.running) {
+            // Paused or disabled: still read the durable pairing so settings never guess it.
+            if (TrackingSyncStatusStore.status.value.pairing in UNDETERMINED) scope.launch { refreshPairing() }
+            return
+        }
         scheduleRecovery()
         request()
         if (foreground?.isActive == true) return
         foreground = scope.launch {
             try {
                 observe(ObservationEvent(Observation.PREVIEW_LIFECYCLE, ResultCode.STARTED))
+                // Authoritative local pairing first; the pass loop below may wait for passLock and the network.
+                if (!refreshPairing()) return@launch
                 val replica = passLock.withLock { instance() }
                 foregroundPasses(replica)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                val current = TrackingSyncStatusStore.status.value
-                TrackingSyncStatusStore.publish(current.copy(actionable = "Synchronization could not start. Open settings and retry."))
+                publishFailure(fenced = runCatching { SecurePreview.trackingIdentityFenced(app) }.getOrDefault(false))
             }
         }
     }
@@ -337,7 +427,8 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         _pairedName.value = peer?.let { replica.peerDeviceName(it) }
         _preview.value = peer?.takeUnless { approved }?.let { replica.mergePreview(it) }
         TrackingSyncStatusStore.publish(TrackingSyncStatus(
-            enabled = current.enabled, paused = current.paused, paired = peer != null, awaitingApproval = peer != null && !approved,
+            enabled = current.enabled, paused = current.paused, offline = offline(),
+            pairing = when { peer == null -> SyncPairing.ABSENT; approved -> SyncPairing.PAIRED; else -> SyncPairing.LINKING },
             transferring = replica.activeTransfers.value > 0 || replica.transferAt.value > 0L && syncClock() - replica.transferAt.value < 1_400L,
             pending = result?.pending ?: 0, custody = result?.custody ?: 0,
             mutualAt = replica.lastReconciliation.value.takeIf { approved },
@@ -425,14 +516,16 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         try {
             passLock.withLock {
                 relay.queueRouteRevocation()
-                secure = null
-                _fingerprint.value = null
-                val replica = SecurePreview.resetTrackingIdentity(app, observe)
-                secure = replica
-                _fingerprint.value = withContext(Dispatchers.IO) { replica.fingerprint() }
+                openLock.withLock {
+                    secure = null
+                    _fingerprint.value = null
+                    val replica = SecurePreview.resetTrackingIdentity(app, observe)
+                    secure = replica
+                    _fingerprint.value = withContext(Dispatchers.IO) { replica.fingerprint() }
+                }
                 _preview.value = null
                 _pairedName.value = null
-                TrackingSyncStatusStore.publish(TrackingSyncStatus())
+                TrackingSyncStatusStore.publish(TrackingSyncStatus(pairing = SyncPairing.ABSENT))
             }
         } finally {
             configure(settings.copy(enabled = false, paused = false))
@@ -448,11 +541,11 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
             catch (_: Exception) {
                 relay.queueRouteRevocation()
                 SecurePreview.fenceTrackingIdentity(app)
-                secure = null
+                openLock.withLock { secure = null }
                 _fingerprint.value = null
                 _preview.value = null
                 _pairedName.value = null
-                TrackingSyncStatusStore.publish(TrackingSyncStatus())
+                TrackingSyncStatusStore.publish(TrackingSyncStatus(pairing = SyncPairing.RESET_REQUIRED, actionable = RESET_FAILURE))
                 return@withLock
             }
             val peer = withContext(Dispatchers.IO) { replica.activeRelationshipOrNull() }
@@ -470,6 +563,12 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         configure(settings.copy(enabled = false, paused = false))
     }
 
+    /**
+     * Turns synchronization off on this device without unpairing: trust, dataset authorization, relay registration
+     * and records are kept, and turning it back on resumes the same pairing.
+     */
+    suspend fun disable() = configure(_options.value.copy(enabled = false, paused = false))
+
     suspend fun hasRelayRoute(): Boolean = passLock.withLock {
         withContext(Dispatchers.IO) { instance().activeRelationshipOrNull()?.let(relay::hasRoute) == true }
     }
@@ -479,10 +578,35 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         relay.removeTestIdentity()
     }
 
+    /** Checks the relay server alone. Works without pairing; it never reports on the paired device. */
+    suspend fun testRelayServer(origin: String = _options.value.relayOrigin) {
+        val settings = _options.value
+        if (!settings.cellular && connections.getNetworkCapabilities(connections.activeNetwork)
+                ?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) != true) {
+            report(ConnectionCheck.RELAY_SERVER, "Remote sync is limited to unmetered networks. Connect to Wi‑Fi to test the server.")
+            return
+        }
+        report(ConnectionCheck.RELAY_SERVER, "Contacting the relay server…")
+        val reachable = try { withTimeoutOrNull(12_000L) { relay.checkServer(origin) } == true }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { false }
+        if (!reachable) {
+            report(ConnectionCheck.RELAY_SERVER, "The relay server did not respond. Check the address and this device's connection.")
+            return
+        }
+        val registered = settings.running && settings.remote && relay.configuredOrigin() == origin && try {
+            withTimeoutOrNull(8_000L) { relay.confirmRelay() } == true
+        } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { false }
+        report(ConnectionCheck.RELAY_SERVER,
+            if (registered) "Relay server is reachable and accepted this device's registration. This does not test the paired device."
+            else "Relay server is reachable. This does not test the paired device.")
+    }
+
     suspend fun testConnection(remote: Boolean) {
         val settings = _options.value
         require(settings.running && (if (remote) settings.remote else settings.ip))
-        _connectionTest.value = if (remote) "Checking remote sync…" else "Checking local connection…"
+        val kind = if (remote) ConnectionCheck.RELAY_PEER else ConnectionCheck.IP_PEER
+        report(kind, if (remote) "Asking the paired device through the relay…" else "Looking for the paired device on this network…")
         if (!remote) {
             val confirmed = passLock.withLock {
                 val replica = instance()
@@ -491,23 +615,24 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
                     withTimeoutOrNull(5_000L) { directRoute(replica, peer, it, true) } != null
                 }
             }
-            _connectionTest.value = if (confirmed) "Device confirmed over IP" else "No authenticated IP response from the paired device"
+            report(kind, if (confirmed) "The paired device answered over IP."
+                else "The paired device did not answer over IP. Both devices need sync turned on and a shared network or VPN.")
             return
         }
         val challenge = UUID.randomUUID()
         val replica = passLock.withLock {
             val carrier = prepareRelay()
             if (withTimeoutOrNull(6_000L) { carrier?.confirmRelay() } != true) {
-                _connectionTest.value = "Relay unavailable"
+                report(kind, "The relay could not be used. Test the relay server below, or check this device's connection.")
                 return
             }
-            _connectionTest.value = "Relay confirmed · waiting for the paired device"
             val secure = instance()
             val peer = withContext(Dispatchers.IO) { secure.activeRelationshipOrNull() }
             if (peer == null || carrier?.sendConnectionTest(secure, peer, challenge) != true) {
-                _connectionTest.value = "Relay confirmed · device route unavailable"
+                report(kind, "Relay reachable, but this pairing has no relay route yet. It is set up when both devices have remote sync on and connect once.")
                 return
             }
+            report(kind, "Relay reachable · waiting for the paired device to answer…")
             secure
         }
         val confirmed = withTimeoutOrNull(35_000L) {
@@ -518,8 +643,8 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
             replica.relayTestResult.value == challenge
         } == true
         if (_options.value.running && _options.value.remote) {
-            _connectionTest.value = if (confirmed) "Relay confirmed · Device confirmed over ARQS"
-                else "Relay confirmed · no response from the paired device"
+            report(kind, if (confirmed) "The paired device answered through the relay."
+                else "Relay reachable, but the paired device did not answer within 35 seconds. It may be offline or have sync paused.")
         }
     }
 
@@ -547,6 +672,8 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
     suspend fun background(): Boolean = passLock.withLock {
         if (!_options.value.running || foreground?.isActive == true) return@withLock false
         val started = syncClock()
+        // A job-started process must not leave the pairing unknown for the next app open.
+        check(refreshPairing()) { "Synchronization storage is unavailable" }
         val replica = instance()
         replica.recoverInbox()
         val coordinator = PreviewCoordinator(observe)
@@ -573,6 +700,9 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         private const val ACTIVE_INTERVAL = 1_000L
         private const val IDLE_INTERVAL = 20_000L
         private var runtime: TrackingSyncRuntime? = null
+        /** Test seam replacing the durable local read (the audit's "local pairing loader"). Never set in production. */
+        @androidx.annotation.VisibleForTesting
+        internal var localPairingOverride: (suspend () -> LocalPairing)? = null
 
         fun get(context: Context): TrackingSyncRuntime {
             check(BuildConfig.TRACKING_SYNC)

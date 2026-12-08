@@ -28,8 +28,25 @@ internal class PairingUiState : ViewModel() {
     var scanned by mutableStateOf<InspectedArtifact?>(null)
     var external by mutableStateOf(false)
     var offered by mutableStateOf<String?>(null)
+    /** Used by the synthetic laboratory screen only. */
     var qrInstruction by mutableStateOf("")
+    var offeredKind by mutableStateOf(OfferKind.INVITATION)
+    /** The guided QR screen is open. Closing it keeps [offered] available until it is cancelled or used. */
+    var qrOpen by mutableStateOf(false)
+
+    fun offer(code: String, kind: OfferKind) {
+        offered = code
+        offeredKind = kind
+        qrOpen = true
+    }
+
+    fun clearOffer() {
+        offered = null
+        qrOpen = false
+    }
 }
+
+internal enum class OfferKind { INVITATION, RESPONSE }
 
 @Composable
 internal fun PairingApprovalDialog(

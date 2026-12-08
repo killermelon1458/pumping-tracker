@@ -14,6 +14,8 @@ internal interface PreviewRelayPort {
     fun enabled(): Boolean
     fun hasRoute(peer: RelationshipId): Boolean
     suspend fun confirmRelay(): Boolean = false
+    /** Unauthenticated relay server health; needs no registration or pairing and proves nothing about a peer. */
+    suspend fun checkServer(server: String): Boolean = false
     suspend fun sendConnectionTest(replica: SecurePreview, peer: RelationshipId, challenge: java.util.UUID): Boolean = false
     suspend fun queueRouteRevocation(peer: RelationshipId? = null) = Unit
     suspend fun retryRouteCleanup(peer: RelationshipId? = null, force: Boolean = false) = Unit

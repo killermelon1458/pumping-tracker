@@ -147,7 +147,7 @@ fun ProfileScreen(
         }
         item {
             Text(
-                "Pumping ${BuildConfig.VERSION_NAME} · Offline, with no account or subscription",
+                "Pumping ${BuildConfig.VERSION_NAME} · Local-first · Free · No ads",
                 style = MaterialTheme.typography.bodySmall,
             )
             if (BuildConfig.BUILD_TRACK.isNotEmpty()) Text(
@@ -340,7 +340,7 @@ fun SettingsDetail(
                     }
                 )
                 if (BuildConfig.TRACKING_SYNC) {
-                    Text("Remote sync temporarily queues encrypted updates until the paired device connects. The relay can see addresses, routing identifiers, timing and message sizes. Choose Local/IP only to avoid the relay.")
+                    Text("The optional remote relay temporarily holds end-to-end encrypted updates until the paired device collects them. The relay can see network addresses, routing identifiers, timing and message sizes. Use only the local network (IP) connection to avoid the relay.")
                     Text("Unpairing stops further sharing from this device. Copies already received can remain on the other device. If a device's long-term key is stolen, earlier encrypted messages retained elsewhere may be exposed.")
                 }
                 Text(

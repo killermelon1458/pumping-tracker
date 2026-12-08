@@ -10,6 +10,7 @@ import app.pumping.data.Session
 import app.pumping.data.feeding
 import app.pumping.data.saveFeeding
 import app.pumping.sync.TrackingSyncStatusStore
+import app.pumping.sync.preview.ConnectionCheck
 import app.pumping.sync.preview.TrackingSyncRuntime
 import app.pumping.sync.preview.JoinChoice
 import app.pumping.sync.syncHash
@@ -150,9 +151,9 @@ class TrackingInterfaceDeviceTest {
                 "connection" -> withContext(Dispatchers.Main) {
                     assertTrue(runtime.options.value.ip && runtime.hasRelayRoute())
                     runtime.testConnection(remote = false)
-                    assertEquals("Device confirmed over IP", runtime.connectionTest.value)
+                    assertEquals("The paired device answered over IP.", runtime.checks.value[ConnectionCheck.IP_PEER])
                     runtime.testConnection(remote = true)
-                    assertEquals("Relay confirmed · Device confirmed over ARQS", runtime.connectionTest.value)
+                    assertEquals("The paired device answered through the relay.", runtime.checks.value[ConnectionCheck.RELAY_PEER])
                     delay(5_000L)
                 }
                 "relay-select" -> {

@@ -214,6 +214,10 @@ internal class OperationalPreviewRelay(
         true
     }
 
+    override suspend fun checkServer(server: String): Boolean = withContext(Dispatchers.IO) {
+        client(relayOrigin(server), null).use { it.health().status.equals("ok", ignoreCase = true) }
+    }
+
     override suspend fun sendConnectionTest(
         replica: SecurePreview, peer: RelationshipId, challenge: UUID,
     ): Boolean = withContext(Dispatchers.IO) {

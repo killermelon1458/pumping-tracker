@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.pumping.data.Settings
+import app.pumping.sync.SyncPairing
 import app.pumping.sync.TrackingSyncStatus
 import app.pumping.ui.CompactSyncControls
 import app.pumping.ui.TrackingHeaderRow
@@ -42,7 +44,7 @@ class CompactTrackingHeaderTest {
                     Box(Modifier.width(300.dp)) {
                         TrackingHeaderRow("Last feed") {
                             CompactSyncControls(
-                                TrackingSyncStatus(enabled = true, paired = true, transferring = true),
+                                TrackingSyncStatus(enabled = true, pairing = SyncPairing.PAIRED, transferring = true),
                                 true, count.intValue, 0L, Settings(), {}, { clickCount++ },
                             )
                         }
@@ -60,5 +62,26 @@ class CompactTrackingHeaderTest {
         compose.onNodeWithContentDescription("3 unresolved conflicts").assertIsDisplayed().performClick()
         compose.onNodeWithText(" 3", useUnmergedTree = true).assertIsDisplayed()
         compose.runOnIdle { assertEquals(2, clickCount) }
+    }
+
+    @Test fun unknownPairingWithholdsThePillAndNeverShowsPairDevice() {
+        val status = mutableStateOf(TrackingSyncStatus(enabled = true))
+        compose.setContent {
+            MaterialTheme {
+                Box(Modifier.width(360.dp)) {
+                    TrackingHeaderRow("Last session") {
+                        CompactSyncControls(status.value, true, 0, 1_800_000_000_000L, Settings(), {}, {})
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("Last session").assertIsDisplayed()
+        compose.onNodeWithTag("tracking-sync-status").assertDoesNotExist()
+        compose.onNodeWithText("Pair device").assertDoesNotExist()
+        compose.runOnIdle { status.value = status.value.copy(pairing = SyncPairing.PAIRED, mutualAt = 1_800_000_000_000L - 1_000) }
+        compose.onNodeWithTag("tracking-sync-status").assertIsDisplayed()
+        compose.onNodeWithText("Synced").assertIsDisplayed()
+        compose.runOnIdle { status.value = TrackingSyncStatus(enabled = true, pairing = SyncPairing.ABSENT) }
+        compose.onNodeWithText("Pair device").assertIsDisplayed()
     }
 }

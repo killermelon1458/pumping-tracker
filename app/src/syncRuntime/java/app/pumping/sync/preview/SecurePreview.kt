@@ -1157,6 +1157,21 @@ internal class SecurePreview private constructor(
             }
         }
 
+        private fun tableExists(database: SupportSQLiteDatabase, table: String): Boolean =
+            database.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", arrayOf(table)).use { it.moveToFirst() }
+
+        /** Whether tracking synchronization storage was ever attached. Reads the schema only; creates nothing. */
+        suspend fun trackingStorePresent(app: PumpingApp): Boolean = withContext(Dispatchers.IO) {
+            tableExists(app.db.openHelper.writableDatabase, "preview_inbox")
+        }
+
+        /** Whether the recovery fence requires an identity reset. Read-only, unlike [recoveryFence]. */
+        suspend fun trackingIdentityFenced(app: PumpingApp): Boolean = withContext(Dispatchers.IO) {
+            val database = app.db.openHelper.writableDatabase
+            tableExists(database, "tracking_identity_recovery") &&
+                database.query("SELECT 1 FROM tracking_identity_recovery WHERE id=1").use { it.moveToFirst() }
+        }
+
         suspend fun openTracking(app: PumpingApp, observe: (ObservationEvent) -> Unit): SecurePreview =
             withContext(Dispatchers.IO) {
                 check(BuildConfig.TRACKING_SYNC)

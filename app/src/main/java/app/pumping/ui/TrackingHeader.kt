@@ -17,18 +17,28 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.pumping.data.Settings
+import app.pumping.sync.SyncPairing
 import app.pumping.sync.TrackingSyncStatus
 import app.pumping.domain.dayOf
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-internal fun compactSyncLabel(status: TrackingSyncStatus, now: Long, settings: Settings): String {
-    if (status.transferring) return "Syncing"
-    val time = status.lastSynced?.takeIf { it <= now } ?: return when {
-        status.awaitingApproval -> "Review history"
-        !status.paired -> "Pair device"
-        else -> "Waiting for sync"
+/**
+ * Compact header label, or null while the pairing has not been read yet (the pill is withheld rather than
+ * guessing). Freshness keeps its causal meaning: only mutual verification or authenticated peer coverage
+ * count as synced; relay acceptance and custody never do.
+ */
+internal fun compactSyncLabel(status: TrackingSyncStatus, now: Long, settings: Settings): String? {
+    when (status.pairing) {
+        SyncPairing.UNKNOWN -> return null
+        SyncPairing.UNAVAILABLE -> return "Sync unavailable"
+        SyncPairing.RESET_REQUIRED -> return "Sync needs reset"
+        SyncPairing.ABSENT -> return "Pair device"
+        SyncPairing.LINKING, SyncPairing.PAIRED -> Unit
     }
+    if (status.transferring) return "Syncing"
+    if (status.awaitingApproval) return "Review history"
+    val time = status.lastSynced?.takeIf { it <= now } ?: return "Waiting for sync"
     if (now - time < 60_000 && status.pending == 0 && status.custody == 0 && status.actionable == null) return "Synced"
     val today = dayOf(now)
     val day = dayOf(time)
@@ -45,13 +55,14 @@ internal fun CompactSyncControls(
     openSync: () -> Unit, openConflicts: () -> Unit,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (showSync) {
-            val label = compactSyncLabel(status, now, settings)
+        val label = if (showSync) compactSyncLabel(status, now, settings) else null
+        if (label != null) {
             Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = openSync)
-                .testTag("tracking-sync-status"), contentAlignment = Alignment.Center) {
+                .testTag("tracking-sync-status")
+                .semantics { contentDescription = "Synchronization: $label" }, contentAlignment = Alignment.Center) {
                 Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
                     Row(Modifier.padding(horizontal = 9.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (status.transferring) {
+                        if (label == "Syncing") {
                             CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
                             Spacer(Modifier.width(4.dp))
                         } else if (label == "Synced") {
