@@ -33,6 +33,13 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberUpdatedState
+import kotlinx.coroutines.delay
 import app.pumping.BuildConfig
 import app.pumping.PumpingApp
 import app.pumping.data.Settings
@@ -102,7 +109,9 @@ class TrackingSynchronizationActivity : ComponentActivity() {
         var advanced by rememberSaveable { mutableStateOf(false) }
         var server by rememberSaveable(options.relayOrigin) { mutableStateOf(options.relayOrigin) }
         val pairedName by runtime.pairedName.collectAsStateWithLifecycle()
-        var deviceName by rememberSaveable(options.deviceName) { mutableStateOf(options.deviceName) }
+        // Not keyed on the saved value: autosave trims, and resetting the field mid-typing would drop a trailing space.
+        var deviceName by rememberSaveable { mutableStateOf(options.deviceName) }
+        val registeredOrigin by produceState<String?>(null, options) { value = runtime.registeredRelayOrigin() }
         var unpair by rememberSaveable { mutableStateOf(false) }
         var resetIdentity by rememberSaveable { mutableStateOf(false) }
         var disable by rememberSaveable { mutableStateOf(false) }
@@ -122,6 +131,27 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                 catch (_: Exception) { notice = "Could not complete this action. Check the settings and try again." }
                 finally { busy = false }
             }
+        }
+        fun pendingName(): String? = cleanDeviceName(deviceName).takeIf { it != options.deviceName }
+        /** Saves a valid pending name first, so pairing and later messages use it. */
+        suspend fun flushName() { pendingName()?.let { runtime.nameDevice(it) } }
+        LaunchedEffect(deviceName) {
+            if (pendingName() == null) return@LaunchedEffect
+            delay(NAME_SAVE_DELAY_MS)
+            try { flushName() }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { notice = "Could not save the device name. The previous name is kept." }
+        }
+        val currentName by rememberUpdatedState(deviceName)
+        val savedName by rememberUpdatedState(options.deviceName)
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        DisposableEffect(lifecycle) {
+            val observer = LifecycleEventObserver { _, event ->
+                // Leaving the screen never loses a typed name.
+                if (event == Lifecycle.Event.ON_STOP && cleanDeviceName(currentName) != savedName) runtime.nameDeviceDetached(currentName)
+            }
+            lifecycle.addObserver(observer)
+            onDispose { lifecycle.removeObserver(observer) }
         }
         val replacementBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
             val stamp = replacementBackupStamp
@@ -186,12 +216,14 @@ class TrackingSynchronizationActivity : ComponentActivity() {
         val identityReady = fingerprint != null
         val canPair = pairingActions(options, status, identityReady) && !busy
         fun scan(prompt: String) {
+            pendingName()?.let(runtime::nameDeviceDetached)
             pairing.qrOpen = false
             scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
                 .setCaptureActivity(PairingScannerActivity::class.java)
                 .setPrompt(prompt).setBeepEnabled(false).setOrientationLocked(false))
         }
         fun showInvitation() = run {
+            flushName()
             pairing.offered?.let(runtime::cancelDisplayedInvitation)
             pairing.offer(runtime.invitation(), OfferKind.INVITATION)
         }
@@ -204,6 +236,12 @@ class TrackingSynchronizationActivity : ComponentActivity() {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Heading("Synchronization") { TextButton(onClick = ::finish) { Text("Back") } }
+            CardBlock(Modifier.testTag("sync-device-name")) {
+                CardTitle("This device")
+                OutlinedTextField(deviceName, { deviceName = it.take(48) }, Modifier.fillMaxWidth().testTag("device-name"),
+                    label = { Text("Device name") }, singleLine = true,
+                    supportingText = { Text(if (pendingName() == null) "Shown on the paired device. Saved automatically." else "Shown on the paired device. Saving…") })
+            }
             notice?.let { NoticeText(it) }
             CardBlock(Modifier.testTag("sync-status-card")) {
                 when (screen) {
@@ -220,16 +258,13 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                         Text("Devices connect directly over local Wi‑Fi or another IP network, including VPNs such as Tailscale. An optional remote relay holds encrypted updates while the other device is away.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                         SettingToggle("Local network (IP)", "Same Wi‑Fi, hotspot or VPN", selectedIp, !busy) { selectedIp = it }
-                        SettingToggle("Remote relay", "Sync when the devices are apart", selectedRemote, !busy) { selectedRemote = it }
-                        if (selectedRemote) {
-                            OutlinedTextField(server, { server = it.take(255) }, Modifier.fillMaxWidth(), label = { Text("Relay server") },
-                                singleLine = true, supportingText = { Text("Default: $DEFAULT_ARQS_RELAY") })
-                        }
-                        PrimaryAction("Enable synchronization and pair", !busy && (selectedIp || selectedRemote) &&
-                            (!selectedRemote || relayServerTest(server).enabled)) {
+                        SettingToggle("Remote synchronization", "Sync when the devices are apart", selectedRemote, !busy) { selectedRemote = it }
+                        if (selectedRemote) ReasonText("Uses the relay server set in Advanced: ${options.relayOrigin}")
+                        PrimaryAction("Enable synchronization and pair", !busy && (selectedIp || selectedRemote)) {
                             run {
+                                flushName()
                                 runtime.configure(options.copy(enabled = true, paused = false, ip = selectedIp, remote = selectedRemote,
-                                    relayOrigin = if (selectedRemote) relayOrigin(server) else options.relayOrigin))
+                                    deviceName = cleanDeviceName(deviceName)))
                             }
                         }
                         if (!selectedIp && !selectedRemote) ReasonText("Choose at least one way to connect.")
@@ -294,15 +329,6 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                 }
             }
             if (options.running && status.awaitingApproval) ReviewCard(runtime, preview, busy, ::run) { replaceReview = it }
-            CardBlock {
-                CardTitle("This device")
-                OutlinedTextField(deviceName, { deviceName = it.take(48) }, Modifier.fillMaxWidth(),
-                    label = { Text("Device name") }, singleLine = true,
-                    supportingText = { Text("Shown on the paired device.") })
-                if (deviceName.trim() != options.deviceName) SecondaryAction("Save device name", !busy) {
-                    run { runtime.nameDevice(deviceName) }
-                }
-            }
             val determined = screen !in setOf(SyncScreenState.CHECKING, SyncScreenState.UNAVAILABLE, SyncScreenState.RESET_REQUIRED)
             if (options.enabled && determined) CardBlock(Modifier.testTag("sync-connections")) {
                 CardTitle("Connections")
@@ -317,7 +343,7 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                     run { runtime.testConnection(remote = false) }
                 }
                 HorizontalDivider()
-                SettingToggle("Remote relay", "Sync when the devices are apart", options.remote, !busy) { value ->
+                SettingToggle("Remote synchronization", "Sync when the devices are apart", options.remote, !busy) { value ->
                     if (value || options.ip) run { runtime.configure(options.copy(remote = value)) }
                     else notice = "Keep at least one connection on, or turn synchronization off below."
                 }
@@ -327,13 +353,10 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                     SettingToggle("Use cellular data", "Otherwise the relay is used only on unmetered networks", options.cellular, !busy) {
                         run { runtime.configure(options.copy(cellular = it)) }
                     }
-                    val serverTest = relayServerTest(options.relayOrigin)
-                    CheckAction("Test relay server", serverTest.enabled && !busy, serverTest.reason, checks[ConnectionCheck.RELAY_SERVER]) {
-                        run { runtime.testRelayServer() }
-                    }
+                    ReasonText("Relay server: ${options.relayOrigin}. Change it or test it in Advanced.")
                 }
                 val relayTest = relayPeerTest(options, status)
-                if (options.remote) CheckAction("Test paired device via relay", relayTest.enabled && !busy, relayTest.reason, checks[ConnectionCheck.RELAY_PEER]) {
+                if (options.remote) CheckAction("Test remote connection to paired device", relayTest.enabled && !busy, relayTest.reason, checks[ConnectionCheck.RELAY_PEER]) {
                     run { runtime.testConnection(remote = true) }
                 }
                 relayNotice?.let {
@@ -363,15 +386,33 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                     Icon(if (advanced) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, if (advanced) "Hide advanced" else "Show advanced")
                 }
                 if (advanced) {
-                    if (options.enabled && determined) {
-                        OutlinedTextField(server, { server = it.take(255) }, Modifier.fillMaxWidth(), singleLine = true,
-                            label = { Text("ARQS relay server") }, supportingText = { Text("Default: $DEFAULT_ARQS_RELAY") })
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SecondaryAction("Save address", !busy && server != options.relayOrigin && relayServerTest(server).enabled) {
-                                run { runtime.configure(options.copy(relayOrigin = relayOrigin(server))) }
-                            }
-                            if (server != DEFAULT_ARQS_RELAY) TextButton(enabled = !busy, onClick = { server = DEFAULT_ARQS_RELAY }) { Text("Use default") }
+                    // Available before synchronization is enabled. Editing or saving never contacts the server.
+                    Text("ARQS relay server", fontWeight = FontWeight.SemiBold)
+                    Text("Remote synchronization exchanges end‑to‑end encrypted updates through this ARQS server. You can use the default server or one you host.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val typed = relayServerTest(server)
+                    OutlinedTextField(server, { server = it.take(255) }, Modifier.fillMaxWidth().testTag("relay-server"), singleLine = true,
+                        label = { Text("Server address") }, isError = !typed.enabled,
+                        supportingText = { Text(typed.reason ?: "Default: $DEFAULT_ARQS_RELAY") })
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        SecondaryAction("Save address", !busy && typed.enabled && relayOrigin(server) != options.relayOrigin) {
+                            run { runtime.configure(options.copy(relayOrigin = relayOrigin(server))); notice = "Relay server saved." }
                         }
+                        if (options.relayOrigin != DEFAULT_ARQS_RELAY || server != DEFAULT_ARQS_RELAY) TextButton(enabled = !busy, onClick = {
+                            server = DEFAULT_ARQS_RELAY
+                            run { runtime.configure(options.copy(relayOrigin = DEFAULT_ARQS_RELAY)); notice = "Default relay server restored." }
+                        }) { Text("Restore default") }
+                    }
+                    val target = if (typed.enabled) relayOrigin(server) else null
+                    registeredOrigin?.takeIf { target != null && it != target }?.let {
+                        ReasonText("This device's relay setup uses $it. Remote synchronization with a different server needs Reset synchronization identity first.")
+                    }
+                    CheckAction("Test relay server", typed.enabled && !busy, null, checks[ConnectionCheck.RELAY_SERVER]) {
+                        run { runtime.testRelayServer(relayOrigin(server)) }
+                    }
+                    ReasonText("Checks only that the server answers. It does not register this device or test the paired device.")
+                    HorizontalDivider()
+                    if (options.enabled && determined) {
                         if (options.ip) {
                             Text("This device's IP addresses", fontWeight = FontWeight.SemiBold)
                             val endpoints = remember(options) { runtime.currentIpCandidates() }
@@ -390,7 +431,6 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                     if (identityReady || failure) {
                         DestructiveAction("Reset synchronization identity", !busy) { resetIdentity = true }
                     }
-                    if (!options.enabled && !identityReady && !failure) ReasonText("More options appear after synchronization is enabled.")
                 }
             }
         }
@@ -514,6 +554,11 @@ private fun ReviewCard(
         }
     }
 }
+
+private const val NAME_SAVE_DELAY_MS = 700L
+
+/** Same rules the runtime applies when saving: trimmed, at most 48 characters, no control characters. */
+internal fun cleanDeviceName(raw: String): String = raw.trim().take(48).filterNot(Char::isISOControl)
 
 @Composable
 private fun CardTitle(text: String, modifier: Modifier = Modifier) =

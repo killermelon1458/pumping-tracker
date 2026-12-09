@@ -38,8 +38,13 @@ class BetaIdentityWorkflowTest {
         val app = app()
         assertEquals(if (BuildConfig.BUILD_TRACK.isEmpty()) "dev.killermelon1458.pumping.debug" else "dev.killermelon1458.pumping.gui", app.packageName)
         assertEquals(app.packageName, BuildConfig.APPLICATION_ID)
-        assertEquals("1.6.7-dev", BuildConfig.VERSION_NAME)
-        assertEquals(34, BuildConfig.VERSION_CODE)
+        // Version-independent: the installed package carries the build's version, and the channel suffix matches its identity.
+        val installed = app.packageManager.getPackageInfo(app.packageName, 0)
+        assertEquals(BuildConfig.VERSION_NAME, installed.versionName)
+        assertEquals(BuildConfig.VERSION_CODE.toLong(), androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(installed))
+        val suffix = if (BuildConfig.BUILD_TRACK.isEmpty()) "dev" else "gui"
+        assertTrue(BuildConfig.VERSION_NAME, Regex("""\d+\.\d+\.\d+-$suffix""").matches(BuildConfig.VERSION_NAME))
+        assertTrue(BuildConfig.VERSION_CODE > 34) // never below the identity's first namespace release
         assertEquals("Pumping Dev", app.getString(R.string.app_name))
         assertTrue(BuildConfig.DEBUG)
         assertEquals("app.pumping", MainActivity::class.java.`package`!!.name)

@@ -14,6 +14,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.pumping.sync.SyncPairing
 import app.pumping.sync.TrackingSyncStatusStore
 import app.pumping.sync.preview.OfferKind
+import app.pumping.sync.preview.ConnectionCheck
+import app.pumping.sync.preview.DEFAULT_ARQS_RELAY
+import app.pumping.sync.preview.relayOrigin
 import app.pumping.sync.preview.PairingReview
 import app.pumping.sync.preview.PairingUiState
 import app.pumping.sync.preview.TrackingSynchronizationActivity
@@ -97,7 +100,7 @@ class SyncSettingsWorkflowTest {
         screen.neverPairPrompt()
         compose.onNodeWithText("Enable synchronization and pair").assertIsEnabled()
         compose.onNodeWithContentDescription("Local network (IP)").assertIsOn()
-        compose.onNodeWithContentDescription("Remote relay").assertIsOff()
+        compose.onNodeWithContentDescription("Remote synchronization").assertIsOff()
         compose.onNodeWithText("Show invitation QR").assertDoesNotExist()
         compose.onNodeWithText("Connections").assertDoesNotExist()
         screen.shot("01-disabled-intro")
@@ -106,6 +109,25 @@ class SyncSettingsWorkflowTest {
         compose.onNodeWithText("Choose at least one way to connect.").assertExists()
         compose.onNodeWithText("Enable synchronization and pair").assertIsNotEnabled()
         compose.onNodeWithContentDescription("Local network (IP)").performClick()
+
+        // Device name is the first control and saves itself; no Save button.
+        compose.onNodeWithTag("device-name").assertIsDisplayed()
+        compose.onNodeWithText("Save device name").assertDoesNotExist()
+        compose.onNodeWithTag("device-name").performTextReplacement("Kitchen tablet")
+        compose.waitUntil(5_000L) { screen.runtime.options.value.deviceName == "Kitchen tablet" }
+        // Advanced works before enabling: the relay address is editable, persisted and restorable, never tested by itself.
+        screen.click("Advanced")
+        compose.onNodeWithTag("relay-server").performTextReplacement("https://relay.example.org")
+        screen.click("Save address")
+        compose.waitUntil(5_000L) { screen.runtime.options.value.relayOrigin == relayOrigin("https://relay.example.org") }
+        assertEquals(false, screen.runtime.options.value.enabled)
+        assertEquals(null, screen.runtime.checks.value[ConnectionCheck.RELAY_SERVER])
+        compose.onNodeWithText("Test relay server").assertIsEnabled()
+        screen.shot("01b-advanced-before-enable")
+        screen.click("Restore default")
+        compose.waitUntil(5_000L) { screen.runtime.options.value.relayOrigin == DEFAULT_ARQS_RELAY }
+        assertEquals(null, screen.runtime.checks.value[ConnectionCheck.RELAY_SERVER])
+        screen.click("Advanced")
 
         screen.click("Enable synchronization and pair")
         screen.await("Pair with the other device")
@@ -121,7 +143,7 @@ class SyncSettingsWorkflowTest {
         screen.scrollTo("Test local connection to paired device")
         compose.onNodeWithText("Test local connection to paired device").assertIsNotEnabled()
         compose.onNodeWithText("Available after pairing.").assertExists()
-        compose.onNodeWithText("Test paired device via relay").assertDoesNotExist() // relay is off
+        compose.onNodeWithText("Test remote connection to paired device").assertDoesNotExist() // relay is off
         compose.onNodeWithText("Test relay server").assertDoesNotExist()
         screen.shot("03-connections-unpaired")
 
@@ -133,8 +155,12 @@ class SyncSettingsWorkflowTest {
         screen.await("Pair with the other device")
         screen.shot("04-invalid-manual-data")
 
-        // Guided invitation: focused screen, back keeps the invitation, explicit cancel ends it.
+        // A name typed just before pairing is saved before the invitation is created.
+        compose.onNodeWithTag("device-name").performTextReplacement("Nursery phone")
         screen.click("Show invitation QR")
+        compose.waitUntil(5_000L) { screen.runtime.options.value.deviceName == "Nursery phone" }
+
+        // Guided invitation: focused screen, back keeps the invitation, explicit cancel ends it.
         screen.await("Let the other device scan this code")
         compose.onNodeWithContentDescription("Pairing QR").assertIsDisplayed()
         compose.onAllNodesWithText("Scan response").assertCountEquals(2) // QR screen and the pairing card behind it
@@ -160,7 +186,7 @@ class SyncSettingsWorkflowTest {
         screen.click("Resume")
         screen.await("Pair with the other device")
 
-        // Advanced controls appear only with their prerequisites (an identity now exists).
+        // Identity-dependent advanced controls appear once an identity exists.
         screen.click("Advanced")
         screen.await("This device's fingerprint")
         screen.scrollTo("Reset synchronization identity")

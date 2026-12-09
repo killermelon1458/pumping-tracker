@@ -59,9 +59,9 @@ class TrackingInterfaceUiTest {
         }
         compose.onNodeWithText("Enable synchronization and pair").assertExists()
         compose.onNodeWithContentDescription("Local network (IP)").assertIsOn()
-        compose.onNodeWithContentDescription("Remote relay").assertIsOn()
+        compose.onNodeWithContentDescription("Remote synchronization").assertIsOn()
         compose.onNodeWithText("Show invitation QR").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Remote relay").performClick()
+        compose.onNodeWithContentDescription("Remote synchronization").performClick()
         compose.onNodeWithText("Enable synchronization and pair").performClick()
         compose.waitUntil(10_000L) {
             compose.onAllNodes(hasText("Show invitation QR") and isEnabled())

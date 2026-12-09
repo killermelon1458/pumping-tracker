@@ -234,6 +234,14 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         request()
     }
 
+    /** Saves a pending name even if the settings screen is closing. Never touches the synchronization identity. */
+    fun nameDeviceDetached(name: String) {
+        scope.launch { runCatching { nameDevice(name) } }
+    }
+
+    /** The relay this installation is registered with, if any. Local storage only; never contacts the relay. */
+    suspend fun registeredRelayOrigin(): String? = passLock.withLock { runCatching { relay.configuredOrigin() }.getOrNull() }
+
     fun setForeground(owner: String, value: Boolean) {
         if (value) {
             foregroundOwners += owner

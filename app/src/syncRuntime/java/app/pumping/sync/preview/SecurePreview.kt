@@ -311,38 +311,27 @@ internal class SecurePreview private constructor(
 
     private val peerCoverage = MutableStateFlow<Long?>(null)
     val lastPeerCoverage = peerCoverage.asStateFlow()
+    private val freshness = TrackingFreshnessLedger(::sql)
 
     suspend fun loadTrackingStatus(peer: RelationshipId) = withContext(Dispatchers.IO) {
         if (lab || !dataAllowed(peer)) return@withContext
-        val dataset = repository.sync.localState().dataset
-        sql().query("SELECT mutual, covered FROM sync_interface_status WHERE peer=? AND dataset=?",
-            arrayOf(peer.toHex(), dataset)).use { row ->
-            if (row.moveToFirst()) {
-                val now = System.currentTimeMillis()
-                reconciliation.value = row.getLong(0).takeIf { it in 1..now }
-                peerCoverage.value = row.getLong(1).takeIf { it in 1..now }
-            }
+        val (mutual, covered) = freshness.load(peer.toHex(), repository.sync.localState().dataset)
+        if (mutual != null || covered != null) {
+            reconciliation.value = mutual
+            peerCoverage.value = covered
         }
     }
 
+    /**
+     * [mutual] is the local progress that an authenticated, challenge-bound comparison found equal to the peer's.
+     * Every such comparison re-stamps mutual freshness, including when no records changed since the previous one.
+     */
     private suspend fun recordTrackingStatus(peer: RelationshipId, mutual: SyncProgress? = null, coverage: Long? = null) {
         if (lab || !dataAllowed(peer)) return
         val dataset = repository.sync.localState().dataset
         room.withTransaction {
-            sql().execSQL("INSERT OR IGNORE INTO sync_interface_status VALUES (?, ?, 0, 0)", arrayOf(peer.toHex(), dataset))
-            if (mutual != null && repository.sync.progress() == mutual) {
-                val cut = syncHash(stableJson(mutual.json()))
-                val key = peer.toHex()
-                val prior = sql().query("SELECT cut FROM tracking_mutual_cut WHERE peer=? AND dataset=?", arrayOf(key, dataset))
-                    .use { if (it.moveToFirst()) it.getString(0) else null }
-                if (prior != cut) {
-                    sql().execSQL("INSERT OR REPLACE INTO tracking_mutual_cut VALUES (?, ?, ?)", arrayOf(key, dataset, cut))
-                    sql().execSQL("UPDATE sync_interface_status SET mutual=? WHERE peer=? AND dataset=?",
-                        arrayOf<Any>(System.currentTimeMillis(), key, dataset))
-                }
-            }
-            if (coverage != null) sql().execSQL("UPDATE sync_interface_status SET covered=max(covered, ?) WHERE peer=? AND dataset=?",
-                arrayOf<Any>(coverage, peer.toHex(), dataset))
+            if (mutual != null && repository.sync.progress() == mutual) freshness.recordMutual(peer.toHex(), dataset)
+            if (coverage != null) freshness.recordCoverage(peer.toHex(), dataset, coverage)
         }
         loadTrackingStatus(peer)
     }
@@ -362,32 +351,16 @@ internal class SecurePreview private constructor(
         val progress = runCatching { readProgress(raw) }.getOrNull() ?: return
         if (progress.dataset != dataset || !progress.complete || progress.tips.keys != progress.through.keys) return
         val encoded = stableJson(progress.json())
-        sql().execSQL("INSERT OR IGNORE INTO sync_interface_coverage VALUES (?, ?, ?, ?, ?)",
-            arrayOf<Any>(peer.toHex(), dataset, syncHash(encoded), at, encoded))
-        sql().execSQL("""
-            DELETE FROM sync_interface_coverage
-            WHERE peer=? AND dataset=? AND cut NOT IN (
-                SELECT cut FROM sync_interface_coverage WHERE peer=? AND dataset=? ORDER BY as_of DESC LIMIT 8
-            )
-        """.trimIndent(), arrayOf(peer.toHex(), dataset, peer.toHex(), dataset))
+        freshness.stage(peer.toHex(), dataset, at, syncHash(encoded), encoded)
     }
 
     private suspend fun advanceCoverage(peer: RelationshipId) {
         if (lab || !dataAllowed(peer)) return
         val dataset = repository.sync.localState().dataset
-        val offers = sql().query("""
-            SELECT as_of, summary FROM sync_interface_coverage WHERE peer=? AND dataset=? ORDER BY as_of DESC
-        """.trimIndent(), arrayOf(peer.toHex(), dataset)).use { cursor ->
-            buildList {
-                while (cursor.moveToNext()) add(cursor.getLong(0) to readProgress(JSONObject(cursor.getString(1))))
-            }
+        val covered = room.withTransaction {
+            freshness.advance(peer.toHex(), dataset) { repository.sync.covers(readProgress(JSONObject(it))) }
         }
-        for ((at, progress) in offers) {
-            if (at <= System.currentTimeMillis() && repository.sync.covers(progress)) {
-                recordTrackingStatus(peer, coverage = at)
-                return
-            }
-        }
+        if (covered != null) loadTrackingStatus(peer)
     }
     private data class RelayProbe(
         val peer: RelationshipId, val id: UUID, val progress: SyncProgress, val started: Long,
@@ -775,9 +748,13 @@ internal class SecurePreview private constructor(
     }
 
     private suspend fun verifyRelayProgress(verified: VerifiedMessage, body: JSONObject) {
-        val probe = relayProbe.get() ?: return
-        if (verified.relationshipId != probe.peer || body.optString("challenge") != probe.id.toString() ||
-            syncClock() - probe.started > 60_000) return
+        val probe = relayProbe.get()
+        if (probe == null || verified.relationshipId != probe.peer || body.optString("challenge") != probe.id.toString() ||
+            syncClock() - probe.started > 60_000) {
+            // A late or superseded response is still the peer's authenticated sender state: coverage only, never mutual.
+            if (!lab) runCatching { acceptProgressMetadata(verified, body, repository.sync.localState().dataset) }
+            return
+        }
         val remote = readProgress(body.getJSONObject("progress"))
         val local = repository.sync.progress()
         if (!relayProbe.compareAndSet(probe, null)) return
@@ -1208,8 +1185,7 @@ internal class SecurePreview private constructor(
                 database.execSQL("CREATE TABLE IF NOT EXISTS tracking_device_name (id INTEGER NOT NULL PRIMARY KEY, name TEXT NOT NULL, revision INTEGER NOT NULL)")
                 database.execSQL("CREATE TABLE IF NOT EXISTS tracking_peer_name (peer TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, revision INTEGER NOT NULL)")
                 database.execSQL("CREATE TABLE IF NOT EXISTS tracking_mutual_cut (peer TEXT NOT NULL, dataset TEXT NOT NULL, cut TEXT NOT NULL, PRIMARY KEY(peer,dataset))")
-                database.execSQL("CREATE TABLE IF NOT EXISTS sync_interface_coverage (peer TEXT NOT NULL, dataset TEXT NOT NULL, cut TEXT NOT NULL, as_of INTEGER NOT NULL, summary TEXT NOT NULL, PRIMARY KEY(peer,dataset,cut))")
-                database.execSQL("CREATE TABLE IF NOT EXISTS sync_interface_status (peer TEXT NOT NULL, dataset TEXT NOT NULL, mutual INTEGER NOT NULL, covered INTEGER NOT NULL, PRIMARY KEY(peer,dataset))")
+                TrackingFreshnessLedger.installTables(database)
             }
             database.execSQL("CREATE TABLE IF NOT EXISTS preview_confirmed (peer TEXT NOT NULL, operation TEXT NOT NULL, PRIMARY KEY(peer,operation))")
             database.execSQL("CREATE TABLE IF NOT EXISTS preview_submissions (id TEXT PRIMARY KEY NOT NULL, packet TEXT NOT NULL, wire BLOB NOT NULL)")
