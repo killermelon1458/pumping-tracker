@@ -1,5 +1,6 @@
 package app.pumping
 
+import app.pumping.sync.preview.RelayDisposition
 import app.pumping.sync.preview.openSecureLab
 import app.pumping.sync.preview.seed
 import app.pumping.sync.preview.seedFeedingAndStash
@@ -553,8 +554,8 @@ class SecurePreviewDeviceTest {
             val sameSubmission = a.submission("fixture-edit", a.prepare(relationship, edited))
             assertEquals(initialSubmission.first, sameSubmission.first)
             assertTrue(initialSubmission.second.contentEquals(sameSubmission.second))
-            assertTrue(b.relayReceive(relationship, editWire) { receipt ->
-                assertTrue(a.relayReceive(relationship, receipt) { error("Receipt must not generate a receipt") })
+            assertEquals(RelayDisposition.CONSUMED, b.relayReceive(relationship, editWire) { receipt ->
+                assertEquals(RelayDisposition.CONSUMED, a.relayReceive(relationship, receipt) { error("Receipt must not generate a receipt") })
             })
             assertTrue(a.pending(relationship).isEmpty())
             a.deleteSyntheticSession()

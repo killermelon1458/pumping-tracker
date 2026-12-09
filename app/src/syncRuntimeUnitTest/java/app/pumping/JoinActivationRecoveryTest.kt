@@ -9,6 +9,7 @@ import app.pumping.data.Repository
 import app.pumping.data.Session
 import app.pumping.data.newId
 import app.pumping.sync.preview.CheckpointRequest
+import app.pumping.sync.preview.RelayDisposition
 import app.pumping.sync.preview.JoinChoice
 import app.pumping.sync.preview.RejectedCheckpoint
 import app.pumping.sync.preview.SecurePreview
@@ -265,7 +266,7 @@ class JoinActivationRecoveryTest {
         val responseWires = mutableListOf<ByteArray>()
         suspend fun deliver(body: JSONObject): Boolean = receiver.relayReceive(
             relationship, beta.seal(relationship, body.toString().encodeToByteArray()).envelopeBytes(),
-        ) { responseWires.add(it) }
+        ) { responseWires.add(it) } == RelayDisposition.CONSUMED
 
         val first = b.review.offer(relationship, "merge-review-v1", UUID.randomUUID().toString())
         assertTrue(deliver(first))

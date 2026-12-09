@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import org.json.JSONException
 import org.json.JSONObject
+import us.voidpoint.arqs.e2ee.AcceptanceResult
 import us.voidpoint.arqs.e2ee.ApplicationContext
 import us.voidpoint.arqs.e2ee.E2ee
 import us.voidpoint.arqs.e2ee.E2eeConfig
@@ -91,13 +92,16 @@ internal class SecurePreview private constructor(
     private suspend fun storeCheckpointPart(verified: VerifiedMessage, request: CheckpointRequest, page: JSONObject?): Boolean {
         val peer = verified.relationshipId
         if (peer != activeRelationshipOrNull() || targetCheckpoint(peer) != request) return false
-        val stored = acceptControl(verified) {
+        val stored = try { acceptControl(verified) {
             if (mergeReview?.fenced(peer) != false) return@acceptControl false
             if (page == null || validatedControl { transfer().put(peer.toHex(), request, page) } == null) {
                 transfer().reject(peer.toHex(), request)
                 return@acceptControl false
             }
             true
+        } } catch (rejected: PermanentlyRejectedMessage) {
+            observe(ObservationEvent(Observation.CHECKPOINT, ResultCode.INVALID))
+            throw rejected
         }
         if (stored) recoverTransferredCheckpoint(peer)
         else observe(ObservationEvent(Observation.CHECKPOINT, ResultCode.INVALID))
@@ -178,12 +182,23 @@ internal class SecurePreview private constructor(
         body.getString("challenge").also { require(UUID.fromString(it).toString() == it) }
     }
 
+    /**
+     * Shared classification of one E2EE acceptance (GIR-01). True when newly accepted, false for a duplicate.
+     * A permanent refusal throws [PermanentlyRejectedMessage], which a relay mailbox removes without retrying.
+     * Every other outcome, including a failed storage transaction or application handler, throws
+     * [RetryableAcceptance] so the carrier keeps custody. Neither is ever an application-level receipt.
+     */
+    private fun AcceptanceResult.isNew(): Boolean = when (outcome) {
+        ReceiveOutcome.ACCEPTED -> true
+        ReceiveOutcome.DUPLICATE -> false
+        ReceiveOutcome.PERMANENT_REJECT -> throw PermanentlyRejectedMessage(category?.name)
+        else -> throw RetryableAcceptance(outcome.name, failureCause)
+    }
+
     /** Consume deterministic rejections without confusing a failed storage transaction with an ACK. */
     private suspend fun acceptControl(verified: VerifiedMessage, handle: () -> Boolean): Boolean {
         var valid = true
-        val receipt = e2ee.acceptVerified(verified) { _, _ -> valid = handle() }
-        if (receipt.outcome == ReceiveOutcome.PERMANENT_REJECT) return false
-        check(receipt.outcome == ReceiveOutcome.ACCEPTED || receipt.outcome == ReceiveOutcome.DUPLICATE)
+        e2ee.acceptVerified(verified) { _, _ -> valid = handle() }.isNew()
         return valid
     }
 
@@ -513,7 +528,7 @@ internal class SecurePreview private constructor(
             )
             sql().execSQL("INSERT OR IGNORE INTO preview_confirmed VALUES (?, ?)", arrayOf(response.relationshipId.toHex(), group.id))
         }
-        require(accepted.outcome == ReceiveOutcome.ACCEPTED || accepted.outcome == ReceiveOutcome.DUPLICATE)
+        accepted.isNew()
         observe(ObservationEvent(Observation.PREVIEW_RECEIPT,
             if (accepted.outcome == ReceiveOutcome.ACCEPTED && !previouslyConfirmed) ResultCode.SUCCESS else ResultCode.DUPLICATE,
             path, durationMs = syncClock() - started))
@@ -654,8 +669,8 @@ internal class SecurePreview private constructor(
             }
             if (changed) storePeerDeviceName(verified.relationshipId, body)
         }
-        if (rejected || result.outcome == ReceiveOutcome.PERMANENT_REJECT) return false
-        check(result.outcome == ReceiveOutcome.ACCEPTED || result.outcome == ReceiveOutcome.DUPLICATE)
+        if (rejected) return false
+        result.isNew()
         review.commitApproved(verified.relationshipId)
         if (changed) inboundProgress.tryEmit(Unit)
         return true
@@ -693,12 +708,9 @@ internal class SecurePreview private constructor(
 
     private suspend fun acceptProgressMetadata(message: VerifiedMessage, body: JSONObject, dataset: String): Boolean {
         if (lab) return true
-        val accepted = e2ee.acceptVerified(message) { _, _ -> stageCoverage(message.relationshipId, dataset, body) }
-        require(accepted.outcome == ReceiveOutcome.ACCEPTED || accepted.outcome == ReceiveOutcome.DUPLICATE)
-        if (accepted.outcome == ReceiveOutcome.ACCEPTED) {
-            advanceCoverage(message.relationshipId)
-        }
-        return accepted.outcome == ReceiveOutcome.ACCEPTED
+        val accepted = e2ee.acceptVerified(message) { _, _ -> stageCoverage(message.relationshipId, dataset, body) }.isNew()
+        if (accepted) advanceCoverage(message.relationshipId)
+        return accepted
     }
 
     private suspend fun answerProgress(message: VerifiedMessage, body: JSONObject): ByteArray {
@@ -795,18 +807,34 @@ internal class SecurePreview private constructor(
     }
 
     /** The caller retains relay custody on any exception, including a failed reply submission. */
-    suspend fun relayReceive(peer: RelationshipId, envelope: ByteArray, reply: suspend (ByteArray) -> Unit): Boolean =
+    /**
+     * Process one relay delivery and say what the mailbox should do with it. [RelayDisposition.REJECTED] removes
+     * a delivery that can never succeed so it cannot hold the bounded inbox; it applies nothing, sends no
+     * receipt and leaves freshness unchanged. Recoverable failures return [RelayDisposition.RETRY] or throw.
+     */
+    suspend fun relayReceive(peer: RelationshipId, envelope: ByteArray, reply: suspend (ByteArray) -> Unit): RelayDisposition =
+        withContext(Dispatchers.IO) {
+            try {
+                if (dispatchRelay(peer, envelope, reply)) RelayDisposition.CONSUMED else RelayDisposition.RETRY
+            } catch (rejected: PermanentlyRejectedMessage) {
+                observe(ObservationEvent(Observation.SECURE_ACCEPTANCE, ResultCode.INVALID, PathKind.ARQS))
+                RelayDisposition.REJECTED
+            }
+        }
+
+    private suspend fun dispatchRelay(peer: RelationshipId, envelope: ByteArray, reply: suspend (ByteArray) -> Unit): Boolean =
         withContext(Dispatchers.IO) {
             val started = syncClock()
             val open = e2ee.open(envelope)
             when (open.status) {
-                OpenResult.Status.PERMANENT_REJECT, OpenResult.Status.PAIRING_DEFERRED -> return@withContext true
+                OpenResult.Status.PERMANENT_REJECT -> throw PermanentlyRejectedMessage(open.category?.name)
+                OpenResult.Status.PAIRING_DEFERRED -> return@withContext true
                 OpenResult.Status.TRANSIENT, OpenResult.Status.IDENTITY_UNAVAILABLE -> return@withContext false
                 OpenResult.Status.VERIFIED -> Unit
             }
             val verified = requireNotNull(open.verifiedMessage)
-            if (verified.relationshipId != peer) return@withContext true
-            val body = validatedControl { decode(verified.payload()) } ?: return@withContext true
+            if (verified.relationshipId != peer) throw PermanentlyRejectedMessage("RELATIONSHIP_MISMATCH")
+            val body = validatedControl { decode(verified.payload()) } ?: throw PermanentlyRejectedMessage("INVALID_PAYLOAD")
             when (body.optString("type")) {
                 "checkpoint-request-v1" -> {
                     if (lab || !dataAllowed(peer)) return@withContext true
@@ -824,17 +852,15 @@ internal class SecurePreview private constructor(
                 "relay-test-v1" -> {
                     val challenge = body.getString("challenge")
                     require(UUID.fromString(challenge).toString() == challenge)
-                    val result = e2ee.acceptVerified(verified) { _, _ -> }
-                    if (result.outcome == ReceiveOutcome.ACCEPTED || result.outcome == ReceiveOutcome.DUPLICATE) {
-                        reply(e2ee.seal(peer, control("relay-test-result-v1", challenge)).envelopeBytes())
-                    }
+                    e2ee.acceptVerified(verified) { _, _ -> }.isNew()
+                    reply(e2ee.seal(peer, control("relay-test-result-v1", challenge)).envelopeBytes())
                 }
                 "relay-test-result-v1" -> {
                     val test = connectionTest.get()
                     if (test?.peer == peer && body.optString("challenge") == test.nonce.toString() &&
                         syncClock() - test.start <= 45_000L) {
-                        val result = e2ee.acceptVerified(verified) { _, _ -> }
-                        if (result.outcome == ReceiveOutcome.ACCEPTED && connectionTest.compareAndSet(test, null)) {
+                        val fresh = e2ee.acceptVerified(verified) { _, _ -> }.isNew()
+                        if (fresh && connectionTest.compareAndSet(test, null)) {
                             completedTest.value = test.nonce
                         }
                     }
@@ -1020,10 +1046,11 @@ internal class SecurePreview private constructor(
         val result = when (accepted.outcome) {
             ReceiveOutcome.ACCEPTED -> ResultCode.SUCCESS
             ReceiveOutcome.DUPLICATE -> ResultCode.DUPLICATE
+            ReceiveOutcome.PERMANENT_REJECT -> ResultCode.INVALID
             else -> ResultCode.FAILURE
         }
         observe(ObservationEvent(Observation.SECURE_ACCEPTANCE, result, path))
-        require(result != ResultCode.FAILURE)
+        accepted.isNew()
         return AcceptedDelivery(opened.relationshipId, message, group, accepted.outcome)
     }
 
@@ -1259,6 +1286,25 @@ internal class SecurePreview private constructor(
 }
 
 internal class UnavailablePairingReview : IllegalStateException()
+
+/** What a relay mailbox does with one delivery. A queue acknowledgment is never an application receipt. */
+internal enum class RelayDisposition {
+    /** Durably handled, already held, deferred by pairing or deliberately ignored: acknowledge as received. */
+    CONSUMED,
+    /** Permanently refused (GIR-01): remove it from the queue. Nothing was applied, receipted or made fresh. */
+    REJECTED,
+    /** Recoverable, such as storage or identity unavailability: keep custody for a later poll. */
+    RETRY,
+}
+
+/**
+ * The E2EE layer permanently refused an authenticated delivery, for example a reused message ID with different
+ * content. An [IllegalArgumentException] so existing deterministic-input handling on the IP path is unchanged.
+ */
+internal class PermanentlyRejectedMessage(reason: String?) : IllegalArgumentException("Permanently rejected: $reason")
+
+/** Acceptance did not complete and may succeed later. The delivery must stay eligible for retry. */
+internal class RetryableAcceptance(outcome: String, cause: Throwable?) : IllegalStateException("Retryable: $outcome", cause)
 
 internal data class PairingResult(val relationship: RelationshipId, val response: String?)
 

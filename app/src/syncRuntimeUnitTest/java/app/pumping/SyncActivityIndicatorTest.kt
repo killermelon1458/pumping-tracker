@@ -12,6 +12,7 @@ import app.pumping.data.newId
 import app.pumping.observability.ObservationEvent
 import app.pumping.sync.installSyncTriggers
 import app.pumping.sync.preview.FreshnessCheck
+import app.pumping.sync.preview.RelayDisposition
 import app.pumping.sync.preview.SecurePreview
 import app.pumping.sync.preview.TrackingCheckpointTransfer
 import app.pumping.sync.preview.TrackingFreshnessLedger
@@ -142,15 +143,15 @@ class SyncActivityIndicatorTest {
 
         val request = requireNotNull(client.relayProgressRequest(peer)).second
         var reply: ByteArray? = null
-        assertTrue(listener.relayReceive(peer, request) { reply = it })
+        assertEquals(RelayDisposition.CONSUMED, listener.relayReceive(peer, request) { reply = it })
         val lastPossibleSnapshot = System.currentTimeMillis()
         ShadowSystemClock.advanceBy(Duration.ofSeconds(61))
-        assertTrue(client.relayReceive(peer, requireNotNull(reply)) { error("Reply cannot request another reply") })
+        assertEquals(RelayDisposition.CONSUMED, client.relayReceive(peer, requireNotNull(reply)) { error("Reply cannot request another reply") })
         val covered = requireNotNull(client.lastPeerCoverage.value)
         assertTrue(covered <= lastPossibleSnapshot)
         assertNull(client.lastReconciliation.value)
         ShadowSystemClock.advanceBy(Duration.ofSeconds(5))
-        assertTrue(client.relayReceive(peer, requireNotNull(reply)) { error("Replay cannot request a reply") })
+        assertEquals(RelayDisposition.CONSUMED, client.relayReceive(peer, requireNotNull(reply)) { error("Replay cannot request a reply") })
         assertEquals(covered, client.lastPeerCoverage.value)
         assertNull(client.lastReconciliation.value)
     }
@@ -226,13 +227,13 @@ class SyncActivityIndicatorTest {
         later()
         val appliedBefore = b.transferAt.value
         // The peer collects the record from its mailbox while this device is away, and queues its receipt.
-        assertTrue(b.relayReceive(relationship, a.prepare(relationship, group)) { receipts += it })
+        assertEquals(RelayDisposition.CONSUMED, b.relayReceive(relationship, a.prepare(relationship, group)) { receipts += it })
         assertTrue(b.transferAt.value > appliedBefore)
 
         later()
         val sentBefore = a.transferAt.value
         // This device later collects the receipt: peer acceptance, but no record moves here.
-        assertTrue(a.relayReceive(relationship, receipts.single()) { error("A receipt must not produce a reply") })
+        assertEquals(RelayDisposition.CONSUMED, a.relayReceive(relationship, receipts.single()) { error("A receipt must not produce a reply") })
         assertTrue(a.pending(relationship).isEmpty())
         assertEquals(sentBefore, a.transferAt.value)
         assertEquals(0, a.activeTransfers.value)

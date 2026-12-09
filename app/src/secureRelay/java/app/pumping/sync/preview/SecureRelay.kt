@@ -4,7 +4,7 @@ import app.pumping.observability.Observation
 import app.pumping.observability.ObservationEvent
 import app.pumping.observability.PathKind
 import app.pumping.observability.ResultCode
-import app.pumping.sync.transport.ArqsCarrier
+import app.pumping.sync.transport.RelayMailbox
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -15,7 +15,7 @@ import us.voidpoint.arqs.e2ee.RelationshipId
 /** One bounded cycle for a dedicated synthetic relay route provisioned after offline pairing. */
 internal class SecureRelay(
     private val preview: SecurePreview,
-    private val carrier: ArqsCarrier,
+    private val carrier: RelayMailbox,
     private val local: UUID,
     private val remote: UUID,
     private val peer: RelationshipId,
@@ -31,11 +31,15 @@ internal class SecureRelay(
             for (delivery in if (pollInbox) carrier.poll() else emptyList()) {
                 try {
                     val wire = carrier.envelopeFromPinnedPeer(delivery, local, remote) ?: continue
-                    val finished = preview.relayReceive(peer, wire) {
+                    val disposition = preview.relayReceive(peer, wire) {
                         submit("receipt:$local:$remote:${delivery.deliveryId}", it)
                     }
-                    if (finished) carrier.acknowledge(delivery.deliveryId, AckStatus.RECEIVED)
-                    else result = ResultCode.PENDING
+                    // Queue acknowledgment only; an application receipt was submitted above when one is due.
+                    when (disposition) {
+                        RelayDisposition.CONSUMED -> carrier.acknowledge(delivery.deliveryId, AckStatus.RECEIVED)
+                        RelayDisposition.REJECTED -> carrier.acknowledge(delivery.deliveryId, AckStatus.REJECTED)
+                        RelayDisposition.RETRY -> result = ResultCode.PENDING
+                    }
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {

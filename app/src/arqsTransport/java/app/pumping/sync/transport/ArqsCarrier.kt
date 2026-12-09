@@ -11,6 +11,7 @@ import us.voidpoint.arqs.ARQSConnectionError
 import us.voidpoint.arqs.ARQSHTTPError
 import us.voidpoint.arqs.AckStatus
 import us.voidpoint.arqs.Delivery
+import us.voidpoint.arqs.PacketSendResult
 import us.voidpoint.arqs.TransportPolicy
 
 internal fun Exception.arqsRouteMissing(): Boolean =
@@ -29,13 +30,25 @@ internal fun Exception.arqsMetricResult(): ResultCode = when (this) {
     else -> metricResult()
 }
 
+/**
+ * The relay mailbox operations used by a synchronization cycle. [ArqsCarrier] is the production implementation;
+ * host tests model the bounded inbox with it. Acknowledging removes a delivery from the queue and is unrelated
+ * to any application-level receipt.
+ */
+internal interface RelayMailbox {
+    suspend fun send(from: UUID, to: UUID, attemptId: UUID, wireBytes: ByteArray): PacketSendResult
+    suspend fun poll(): List<Delivery>
+    suspend fun envelopeFromPinnedPeer(delivery: Delivery, local: UUID, remote: UUID): ByteArray?
+    suspend fun acknowledge(deliveryId: UUID, disposition: AckStatus)
+}
+
 /** Optional, debug-only asynchronous carrier. Calling send does not establish delivery or trust. */
 internal class ArqsCarrier(
     httpsEndpoint: String,
     apiKey: String,
     private val packetBodyBudget: Int = DEFAULT_BYTES,
     private val observe: (ObservationEvent) -> Unit = {},
-) : Closeable {
+) : RelayMailbox, Closeable {
     init {
         require(httpsEndpoint.startsWith("https://", ignoreCase = true))
         require(apiKey.isNotBlank() && packetBodyBudget in 1..DEFAULT_BYTES)
@@ -47,7 +60,7 @@ internal class ArqsCarrier(
         maxWireResponseBytes = RESPONSE_BYTES
     }
 
-    suspend fun send(from: UUID, to: UUID, attemptId: UUID, wireBytes: ByteArray) =
+    override suspend fun send(from: UUID, to: UUID, attemptId: UUID, wireBytes: ByteArray): PacketSendResult =
         measure(Observation.RELAY_SEND, wireBytes.size, { result ->
             if (result.result.equals("duplicate", ignoreCase = true)) ResultCode.DUPLICATE else ResultCode.QUEUED
         }) {
@@ -55,7 +68,7 @@ internal class ArqsCarrier(
                 packetId = attemptId)
         }
 
-    suspend fun poll(): List<Delivery> = measure(Observation.RELAY_POLL, null,
+    override suspend fun poll(): List<Delivery> = measure(Observation.RELAY_POLL, null,
         { if (it.isEmpty()) ResultCode.EMPTY else ResultCode.SUCCESS }) {
         client.pollInbox(wait = 0, limit = 2)
     }
@@ -86,7 +99,7 @@ internal class ArqsCarrier(
         return decode(packet.body, packetBodyBudget)
     }
 
-    suspend fun envelopeFromPinnedPeer(delivery: Delivery, local: UUID, remote: UUID): ByteArray? {
+    override suspend fun envelopeFromPinnedPeer(delivery: Delivery, local: UUID, remote: UUID): ByteArray? {
         val packet = delivery.packet
         val usable = packet.fromEndpointId == remote && packet.toEndpointId == local &&
             delivery.destinationEndpointId == local
@@ -100,10 +113,11 @@ internal class ArqsCarrier(
     }
 
     /** The caller may acknowledge only after the normative acceptance or custody condition. */
-    suspend fun acknowledge(deliveryId: UUID, disposition: AckStatus) =
+    override suspend fun acknowledge(deliveryId: UUID, disposition: AckStatus) {
         measure(Observation.RELAY_ACK, null, { ResultCode.SUCCESS }) {
             client.ackDelivery(deliveryId, disposition)
         }
+    }
 
     override fun close() = client.close()
 
