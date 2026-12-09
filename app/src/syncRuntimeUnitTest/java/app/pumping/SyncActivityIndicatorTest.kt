@@ -25,6 +25,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -120,6 +121,38 @@ class SyncActivityIndicatorTest {
         assertTrue(listener.isAuthorized(peer))
         client.reconcileDirect(peer, direct)
         assertTrue(client.lastReconciliation.value != null && listener.lastReconciliation.value != null)
+    }
+
+    @Test fun lateAuthenticatedRelayProgressAdvancesCoverageOnlyAndReplayDoesNotRefreshIt() = runBlocking {
+        val (client, _) = replica(lab = false)
+        val (listener, _) = replica(lab = false)
+        val response = requireNotNull(listener.approvePhysicallyScanned(listener.inspect(client.invitation())).response)
+        val peer = client.approvePhysicallyScanned(client.inspect(response)).relationship
+        val direct = object : OpaqueRoute {
+            override val kind = RouteKind.IP
+            override suspend fun exchange(message: ByteArray) = listener.receive(message)
+        }
+        client.reconcileDirect(peer, direct)
+        client.approveMerge(peer, requireNotNull(client.mergePreview(peer)).stamp)
+        listener.approveMerge(peer, requireNotNull(listener.mergePreview(peer)).stamp)
+        client.reconcileDirect(peer, direct)
+        assertTrue(client.isAuthorized(peer) && listener.isAuthorized(peer))
+        assertNull(client.lastReconciliation.value)
+        assertNull(client.lastPeerCoverage.value)
+
+        val request = requireNotNull(client.relayProgressRequest(peer)).second
+        var reply: ByteArray? = null
+        assertTrue(listener.relayReceive(peer, request) { reply = it })
+        val lastPossibleSnapshot = System.currentTimeMillis()
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(61))
+        assertTrue(client.relayReceive(peer, requireNotNull(reply)) { error("Reply cannot request another reply") })
+        val covered = requireNotNull(client.lastPeerCoverage.value)
+        assertTrue(covered <= lastPossibleSnapshot)
+        assertNull(client.lastReconciliation.value)
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(5))
+        assertTrue(client.relayReceive(peer, requireNotNull(reply)) { error("Replay cannot request a reply") })
+        assertEquals(covered, client.lastPeerCoverage.value)
+        assertNull(client.lastReconciliation.value)
     }
 
     @Before fun pair() = runBlocking {
