@@ -36,7 +36,15 @@ Not established: two physical phones for PT-0021, signed Replace completion, lon
 
 The independent review of `56dcddb`/`198813b` (audit branch `audit/gui-1.6.19-review`, `52c06e6`) found no release blockers. It independently verified PT-0020, PT-0024, PT-0025 and PT-0026, and the PT-0021 authorization boundary. Its host runs passed 625 debug and 619 release unit tests. It raised one Low finding, GIR-01, and three observations, GIR-O1 to GIR-O3. All are recorded in the defect tracker.
 
-GIR-01 is corrected in `f577818`. One acceptance classifier covers every relay message type. A permanent refusal is ACKed `REJECTED` and only removed from the queue: no records, application receipt or freshness. Recoverable failures keep custody. `RelayRejectionTest` covers this on host. Full host suites on `f577818` passed 627 debug and 621 release unit tests, and lint has 0 errors. The focused independent re-check (audit `c71a6ad`) found GIR-01 resolved with no regression and reported a test-reliability observation, GIR-O4. This source is not yet staged as a development build.
+GIR-01 is corrected in `f577818`. One acceptance classifier covers every relay message type. A permanent refusal is ACKed `REJECTED` and only removed from the queue: no records, application receipt or freshness. Recoverable failures keep custody. `RelayRejectionTest` covers this on host. Full host suites on `f577818` passed 627 debug and 621 release unit tests, and lint has 0 errors. The focused independent re-check (audit `c71a6ad`) found GIR-01 resolved with no regression and reported a test-reliability observation, GIR-O4. It is staged as 1.6.20-dev, code 47, from clean `4766fac` (APK SHA-256 `fbafc2a93d7470252e55b751df4103771e0b01cc42500a5fa026cfb960d489a7`).
+
+PT-0021 on two physical devices: the S21 and Tab S6 ran IP-only fixtures on the same Wi-Fi with byte-identical bytes, using dedicated synthetic `.debug` stores. All four passed:
+- Merge with the S21 inviting;
+- Merge with the Tab inviting;
+- Replace with the S21 as source;
+- Replace with the Tab as source.
+
+Each Replace source reached linked, mutual and no-pending completion on its own; none stayed at "Sharing approved". Still outstanding: signed production Replace, and physical one-way reachability, which is covered by a host test and the earlier S21 + emulator run.
 
 ## Acceptance boundary
 
