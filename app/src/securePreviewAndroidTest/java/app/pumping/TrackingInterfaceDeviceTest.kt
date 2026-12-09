@@ -20,6 +20,9 @@ import app.pumping.sync.preview.JoinChoice
 import app.pumping.sync.syncHash
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -165,10 +168,21 @@ class TrackingInterfaceDeviceTest {
                     assertTrue(runtime.hasRelayRoute())
                     val dataset = app.repository.sync.localState().dataset
                     val at = 1_760_000_000_000L
-                    app.repository.saveSession(Session(id = "disabled-privacy-fixture", start = at,
-                        end = at + 60_000, activeSeconds = 60, volume = 55_000))
-                    withTimeout(80_000L) {
-                        while (TrackingSyncStatusStore.status.value.let { it.pending != 1 || it.custody != 1 }) delay(250)
+                    coroutineScope {
+                        val activity = async(start = CoroutineStart.UNDISPATCHED) {
+                            withTimeout(80_000L) { TrackingSyncStatusStore.status.first { it.transferring } }
+                        }
+                        app.repository.saveSession(Session(id = "disabled-privacy-fixture", start = at,
+                            end = at + 60_000, activeSeconds = 60, volume = 55_000))
+                        withTimeout(80_000L) {
+                            while (TrackingSyncStatusStore.status.value.let { it.pending != 1 || it.custody != 1 }) delay(250)
+                        }
+                        activity.await()
+                    }
+                    delay(2_000L)
+                    repeat(20) {
+                        assertFalse("Empty polls do not transfer records", TrackingSyncStatusStore.status.value.transferring)
+                        delay(250)
                     }
                     assertTrue(app.getSystemService(JobScheduler::class.java).allPendingJobs.any { it.id == 14027 })
                     runtime.disable()
@@ -182,7 +196,12 @@ class TrackingInterfaceDeviceTest {
                     assertTrue(runtime.hasRelayRoute())
                     assertEquals(input("disabled-dataset"), app.repository.sync.localState().dataset)
                     withTimeout(100_000L) {
-                        while (TrackingSyncStatusStore.status.value.let { !it.paired || it.pending != 0 }) delay(250)
+                        while (true) {
+                            val status = TrackingSyncStatusStore.status.value
+                            assertFalse("A receipt for a previously uploaded operation does not transfer records", status.transferring)
+                            if (status.paired && status.pending == 0 && app.repository.sync.localState().linked) break
+                            delay(100)
+                        }
                     }
                     assertTrue(app.repository.dao.session("disabled-privacy-fixture") != null)
                 }

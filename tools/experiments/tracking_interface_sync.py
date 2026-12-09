@@ -104,8 +104,18 @@ def main():
 
     if args.relay_disable_privacy:
         sender, receiver = devices
+        if args.late_relay:
+            parallel("late-enroll", "both")
+        for serial in devices:
+            action(serial, "relay-select", mode="relay")
         adb(receiver, "shell", "am", "force-stop", package)
         action(sender, "relay-disable-privacy", mode="relay")
+        missing_job = subprocess.run(
+            [args.adb, "-s", sender, "shell", "cmd", "jobscheduler", "run", "-f", package, "14027"],
+            capture_output=True, text=True, check=False, timeout=30,
+        )
+        if "Could not find job" not in missing_job.stderr + missing_job.stdout:
+            raise RuntimeError("The disabled periodic job was still executable or could not be inspected")
         adb(sender, "shell", "am", "force-stop", package)
         action(sender, "relay-off-restart", mode="relay")
         with ThreadPoolExecutor(max_workers=2) as pool:
