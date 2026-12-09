@@ -200,11 +200,17 @@ class FeedingWorkflowTest {
     @Test fun feedingReminderUiPersistsStartIntervalAndIsolatesPump() {
         val f=runBlocking{app().repository.saveFeeding(Feeding(start=System.currentTimeMillis()-600000,end=System.currentTimeMillis()-300000,total=30000))}
         val pump=runBlocking{app().settings.pumpAlarm.first()}
-        compose.onNodeWithText("Profile",substring=false).performClick();compose.onNodeWithText("Feeding reminders",substring=false).performScrollTo().performClick()
+        fun openReminderSettings() {
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Feeding reminders", substring = false))
+            compose.onNodeWithText("Feeding reminders", substring = false).performClick()
+        }
+        compose.onNodeWithText("Profile",substring=false).performClick()
+        openReminderSettings()
         field("Minutes after feeding starts","195")
         compose.onNodeWithTag("Automatic feeding reminders").performScrollTo().performClick();save()
         runBlocking{val settings=app().settings.settings.first();assertEquals(195,settings.feedingMinutes);assertTrue(settings.feedingAutomatic);assertEquals(f.start+195*60000,app().settings.feedingAlarm.first().due);assertEquals(pump,app().settings.pumpAlarm.first())}
-        compose.activityRule.scenario.recreate();compose.onNodeWithText("Feeding reminders",substring=false).performScrollTo().performClick()
+        compose.activityRule.scenario.recreate()
+        openReminderSettings()
         compose.onNodeWithTag("Minutes after feeding starts").assertTextContains("195");compose.onNodeWithTag("Automatic feeding reminders").assertIsOn();compose.onNodeWithText("Cancel",substring=false).performClick();compose.onNodeWithText("Discard feeding reminder changes?").assertDoesNotExist()
     }
 
@@ -367,7 +373,7 @@ class FeedingWorkflowTest {
             }
         }
         compose.waitUntil(10000){compose.onAllNodesWithTag("Measured breastfeeding (mL, optional)").fetchSemanticsNodes().isNotEmpty()}
-        compose.onNodeWithTag("Measured breastfeeding (mL, optional)").performScrollTo().assertTextContains("12.345")
+        compose.onNodeWithTag("Measured breastfeeding (mL, optional)").performScrollTo().assertTextContains("12.35", substring = false)
         compose.waitUntil(10000){runBlocking{app().settings.settings.first().feedingInputUnit=="mL"}}
         compose.onNodeWithContentDescription("Input units").performClick();compose.onNodeWithTag("Measured breastfeeding (oz, optional)").assertExists()
         save();assertEquals(f,stored().single());runBlocking{assertEquals("oz",app().settings.settings.first().feedingInputUnit);assertEquals("mL",app().settings.settings.first().displayUnit)}

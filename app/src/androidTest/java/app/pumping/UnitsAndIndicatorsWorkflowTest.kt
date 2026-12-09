@@ -117,7 +117,7 @@ class UnitsAndIndicatorsWorkflowTest {
             toggleTo("mL")
         }
         toggleTo("oz")
-        compose.onNodeWithTag("Volume (oz)").assertTextContains(Volume.format(100000, "oz", 5))
+        compose.onNodeWithTag("Volume (oz)").assertTextContains(Volume.format(100000, "oz"))
         compose.onNodeWithText("Save").performClick()
         compose.waitUntil(10000) {
             runBlocking { app().repository.dao.allBags().size == 1 } &&
@@ -135,7 +135,7 @@ class UnitsAndIndicatorsWorkflowTest {
         toggleTo("mL")
         compose
             .onNodeWithTag("Volume (mL)")
-            .assertTextContains(Volume.format(Volume.parse("1", "oz"), "mL", 5))
+            .assertTextContains(Volume.format(Volume.parse("1", "oz"), "mL"))
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithText("Confirm").performClick()
         compose.onNodeWithText("+").performClick()
@@ -178,11 +178,12 @@ class UnitsAndIndicatorsWorkflowTest {
         compose.onNodeWithTag("Volume (mL)").assertExists()
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithText("Profile").performClick()
-        scroll(hasText("Pumping Input Units"))
-        compose.onNode(hasText("mL") and hasAnyAncestor(hasTestTag("display-units"))).performClick()
-        compose.waitForIdle()
+        scroll(hasTestTag("display-units"))
+        compose.onNode(hasText("mL") and hasAnyAncestor(hasTestTag("display-units"))).performScrollTo().performClick()
+        compose.waitUntil(10000) { runBlocking { app().settings.settings.first().displayUnit == "mL" } }
         runBlocking { assertEquals("mL", app().settings.settings.first().pumpingInputUnit) }
-        compose.onNode(hasText("oz") and hasAnyAncestor(hasTestTag("pumpingInputUnit"))).performClick()
+        scroll(hasTestTag("pumpingInputUnit"))
+        compose.onNode(hasText("oz") and hasAnyAncestor(hasTestTag("pumpingInputUnit"))).performScrollTo().performClick()
         compose.waitForIdle()
         runBlocking {
             assertEquals("oz", app().settings.settings.first().pumpingInputUnit)

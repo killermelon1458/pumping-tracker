@@ -113,7 +113,7 @@ class WorkflowInputUnitsTest {
         compose.onNodeWithTag(bagTag).performClick()
         compose.onNodeWithTag("Withdraw bag #${bag.number} (oz)").performScrollTo().performTextReplacement("2")
         toggle("mL")
-        compose.onNodeWithTag("Withdraw bag #${bag.number} (mL)").performScrollTo().assertTextContains(Volume.format(Volume.parse("2","oz"),"mL",5))
+        compose.onNodeWithTag("Withdraw bag #${bag.number} (mL)").performScrollTo().assertTextContains(Volume.format(Volume.parse("2","oz"),"mL"))
         save();units("oz","mL","oz")
         runBlocking {
             assertEquals(Volume.parse("1","oz"),app().repository.feeding.allFeedings().single().total)
@@ -125,7 +125,7 @@ class WorkflowInputUnitsTest {
         compose.onNodeWithTag("Volume (oz)").performTextInput("1")
         runBlocking {app().settings.string("pumpingInputUnit","mL")}
         compose.waitUntil(10000){compose.onAllNodesWithTag("Volume (mL)").fetchSemanticsNodes().isNotEmpty()}
-        compose.onNodeWithTag("Volume (mL)").assertTextContains(Volume.format(Volume.parse("1","oz"),"mL",5))
+        compose.onNodeWithTag("Volume (mL)").assertTextContains(Volume.format(Volume.parse("1","oz"),"mL"))
         runBlocking {app().settings.string("feedingInputUnit","mL");app().settings.string("displayUnit","mL")}
         current("mL");save();units("mL","mL","oz","mL")
         runBlocking {assertEquals(Volume.parse("1","oz"),app().repository.dao.allSessions().single().volume)}
