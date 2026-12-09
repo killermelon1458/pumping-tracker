@@ -16,6 +16,22 @@ Source review covers app launch, job entry, retries, inbound sockets and the exp
 
 The device fixture establishes an authenticated relay route, observes a durable pending operation in custody with the peer stopped, turns synchronization off, and compares Android app-UID traffic counters after an in-flight settling interval. It checks absence of sync jobs, restarts the process, repeats readings through foreground and background, then deliberately re-enables and requires the original dataset and authenticated acceptance. The fixture uses only dedicated synthetic relay registrations. UID counters exclude traffic attributed to other applications and Android system UIDs. They are aggregate counters and do not establish DNS or packet attribution where Android accounts that work to a system UID. A finite test does not establish behavior on every device, network or scheduling state.
 
+## Results
+
+Official build 1.6.19-dev, code 46, staged from clean `198813bda72af00a07f155a270899c58262ce098`. Its last application change is `56dcddb`. APK SHA-256 `a26acc0234ce874d765584ea59fc13aec265e7c80991a8cee35b0e3d4064d316`, debug certificate as for 1.6.14-dev. The versioned `BUILD_INFO.md` records the commands and evidence files. All device work used synthetic data under the shared hardware lock. The owner-reserved Tab S6 was not used.
+
+| Area | Result |
+| --- | --- |
+| Host | 625 debug unit cases on the exact source. 624 debug and 618 release cases at `56dcddb`, plus the late-relay case in focused debug and release runs. 36 tooling cases. Lint 0 errors. |
+| UI (emulator API 36.1) | 74 connected cases. 67 passed initially. 7 stale label, lazy-list or click-position assertions passed after test-only corrections. Precise typed quantities are kept; generated display stays compact. |
+| PT-0020 | Paired cold start online and offline showed only withheld then Synced, at about 1.2 and 1.3 s. Pair device never appeared. |
+| PT-0021 | Interrupted final activation exchange recovers on real Room/E2EE without early authorization. S21 + emulator IP-only Merge: 16 pumps, 2 feeds, 2 bags, matching journals after restart, both mutual, nothing pending. |
+| PT-0024 / PT-0025 | Hosted ARQS with disposable identities. Actual upload showed activity. Empty polls and the late receipt stayed quiet. The late authenticated progress case advances coverage only; a replay does not advance it. |
+| Disabled sync (PT-0026) | With the relay registration retained, app-UID counters held at 119508 TX / 140549 RX with zero tracking jobs: live, after reopening, in background and across a network cycle on the disposable emulator. Re-enable delivered the pending record without rescanning, and the receipt cleared the sender. Unpair and relay-identity cleanup passed on both devices. |
+| Exact bytes | The staged APK updated official 1.6.14-dev in place on a disposable emulator and launched twice without crashes. The UI-test APK has identical entry content to the staged APK. The privacy-fixture GUI APK matches a GUI build of `198813b` apart from its signature. |
+
+Not established: two physical phones for PT-0021, signed Replace completion, long natural battery use while disabled, and traffic attributed to system UIDs.
+
 ## Acceptance boundary
 
 Record exact source, staged APK SHA-256, device evidence and counts in the versioned build report. Before public release, obtain focused independent review of the changed runtime, complete owner acceptance and qualify the exact signed production artifact including a signed in-place upgrade. See the existing production synchronization specification and pending privacy checklist.
