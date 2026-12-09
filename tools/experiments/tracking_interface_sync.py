@@ -34,9 +34,13 @@ def main():
                         help="Use the existing qualified IP pair for late ARQS enrollment and offline delivery")
     parser.add_argument("--relay-disable-privacy", action="store_true",
                         help="Verify an existing relay-only synthetic pair stays quiet when disabled and survives restart")
+    parser.add_argument("--cycle-emulator-connectivity", action="store_true",
+                        help="Cycle airplane mode on the disposable sending emulator during the disabled restart test")
     parser.add_argument("--package", choices=(DEFAULT_PACKAGE, "dev.killermelon1458.pumping.gui"), default=DEFAULT_PACKAGE)
     parser.add_argument("--adb", default="/home/obtuse/Android/Sdk/platform-tools/adb")
     args = parser.parse_args()
+    if args.cycle_emulator_connectivity and (not args.relay_disable_privacy or not args.first.startswith("emulator-")):
+        parser.error("--cycle-emulator-connectivity requires a disposable sending emulator in the relay privacy test")
     package = args.package
     runner = package + ".test/app.pumping.TrackingQualificationRunner"
     if args.interrupt_replacement and not args.replace:
@@ -117,7 +121,21 @@ def main():
         if "Could not find job" not in missing_job.stderr + missing_job.stdout:
             raise RuntimeError("The disabled periodic job was still executable or could not be inspected")
         adb(sender, "shell", "am", "force-stop", package)
-        action(sender, "relay-off-restart", mode="relay")
+        if args.cycle_emulator_connectivity:
+            if adb(sender, "shell", "settings", "get", "global", "airplane_mode_on").strip() != b"0":
+                raise RuntimeError("The disposable sender must start connected")
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                restart = pool.submit(action, sender, "relay-off-restart", mode="relay")
+                try:
+                    time.sleep(8)
+                    adb(sender, "shell", "cmd", "connectivity", "airplane-mode", "enable")
+                    time.sleep(8)
+                finally:
+                    adb(sender, "shell", "cmd", "connectivity", "airplane-mode", "disable")
+                restart.result()
+            print("Cycled the disposable sender's connectivity while disabled and restored its prior setting.", flush=True)
+        else:
+            action(sender, "relay-off-restart", mode="relay")
         with ThreadPoolExecutor(max_workers=2) as pool:
             incoming = pool.submit(action, receiver, "relay-privacy-receive", mode="relay")
             affected = pool.submit(action, sender, "relay-reenable-privacy", mode="relay")

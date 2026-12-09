@@ -19,3 +19,12 @@ The device fixture establishes an authenticated relay route, observes a durable 
 ## Acceptance boundary
 
 Record exact source, staged APK SHA-256, device evidence and counts in the versioned build report. Before public release, obtain focused independent review of the changed runtime, complete owner acceptance and qualify the exact signed production artifact including a signed in-place upgrade. See the existing production synchronization specification and pending privacy checklist.
+
+## Owner acceptance on development installations
+
+1. Update Pumping Dev in place. With synchronization off, check prior synthetic Pumping and Feeding rows and a linked Stash balance. Open a precise measured Feeding amount, confirm the compact display and save without editing the amount.
+2. On two devices, pair through the normal camera workflow. Start with IP only. Approve Merge on both. Check that both leave review, see each other's records and show the saved pairing immediately after a cold launch, including one offline launch.
+3. Enable remote sync and establish its route. Turn IP off, stop the receiving app and add a synthetic record on the sender. The sender can show Syncing during upload, while no-change checks and the eventual receipt should leave the indicator quiet. Reopen the receiver, check delivery, and compare Last synced with the detailed peer-state and mutual verification times.
+4. With the relay route still configured, disable synchronization, reopen and track a local change. The other device should not receive it while this installation is off. Enable synchronization deliberately and check that the existing pair delivers the pending change without scanning again.
+
+The owner procedure uses synthetic histories. Retain separate production approval, signing, signed-upgrade and disclosure checks.
