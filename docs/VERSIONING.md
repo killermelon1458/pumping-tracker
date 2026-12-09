@@ -100,6 +100,7 @@ Version| Version code
 1.6.14-dev| 41 (regular tracking store restored, compact headers, device names and status corrections)
 1.6.15| 42 (local stable-format synchronization release preparation)
 1.6.19-dev| 46 (integrated GUI track and primary synchronization corrections; 1.6.16-gui to 1.6.18-gui, codes 43 to 45, are the independent GUI line)
+1.6.20-dev| 47 (GIR-01 relay rejection handling on the integrated 1.6.19 baseline)
 
 Development and beta builds of the same revision may share a version code because their Android application IDs differ.
 
