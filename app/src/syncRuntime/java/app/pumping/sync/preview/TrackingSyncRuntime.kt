@@ -31,6 +31,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
@@ -211,12 +212,19 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
     }
 
     suspend fun configure(value: TrackingSyncOptions) = configurationLock.withLock {
-        withContext(Dispatchers.IO) {
-            check(optionsFile.edit().putBoolean("enabled", value.enabled).putBoolean("paused", value.paused)
-                .putBoolean("ip", value.ip).putBoolean("remote", value.remote)
-                .putBoolean("cellular", value.cellular).putString("relay", value.relayOrigin)
-                .putString("deviceName", value.deviceName).commit())
+        // Once the preference write starts, finish applying it even if the settings Activity closes.
+        withContext(NonCancellable) {
+            withContext(Dispatchers.IO) {
+                check(optionsFile.edit().putBoolean("enabled", value.enabled).putBoolean("paused", value.paused)
+                    .putBoolean("ip", value.ip).putBoolean("remote", value.remote)
+                    .putBoolean("cellular", value.cellular).putString("relay", value.relayOrigin)
+                    .putString("deviceName", value.deviceName).commit())
+            }
+            applyOptions(value)
         }
+    }
+
+    private suspend fun applyOptions(value: TrackingSyncOptions) {
         _options.value = value
         _checks.value = emptyMap()
         publishOptions(value)
