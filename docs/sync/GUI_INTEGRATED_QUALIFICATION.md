@@ -32,6 +32,12 @@ Official build 1.6.19-dev, code 46, staged from clean `198813bda72af00a07f155a27
 
 Not established: two physical phones for PT-0021, signed Replace completion, long natural battery use while disabled, and traffic attributed to system UIDs.
 
+## Independent review and GIR-01 remediation
+
+The independent review of `56dcddb`/`198813b` (audit branch `audit/gui-1.6.19-review`, `52c06e6`) found no release blockers. It independently verified PT-0020, PT-0024, PT-0025 and PT-0026, and the PT-0021 authorization boundary. Its host runs passed 625 debug and 619 release unit tests. It raised one Low finding, GIR-01, and three observations, GIR-O1 to GIR-O3. All are recorded in the defect tracker.
+
+GIR-01 is corrected in `f577818`. One acceptance classifier covers every relay message type. A permanent refusal is ACKed `REJECTED` and only removed from the queue: no records, application receipt or freshness. Recoverable failures keep custody. `RelayRejectionTest` covers this on host. Full host suites on `f577818` passed 627 debug and 621 release unit tests, and lint has 0 errors. This source is not yet staged as a development build. A focused independent re-check of the correction has been requested.
+
 ## Acceptance boundary
 
 Record exact source, staged APK SHA-256, device evidence and counts in the versioned build report. Before public release, obtain focused independent review of the changed runtime, complete owner acceptance and qualify the exact signed production artifact including a signed in-place upgrade. See the existing production synchronization specification and pending privacy checklist.
