@@ -76,3 +76,47 @@ Relay traffic after turning off a remote-enabled pairing was not measured on a d
 **Not covered.**
 - Out-of-order and clock-skew cases were exercised only in unit tests.
 - Freshness after new peer records arrive asynchronously was not separately observed on devices; it is covered by unit tests.
+
+## Owner acceptance of 1.6.18-gui (recorded 2026-12-08)
+
+After physical-device testing, the owner accepted 1.6.18-gui (code 45, SHA-256 `86222d4e…5fd703`, source `2b21c26`). Owner-verified behavior:
+
+- Correct synchronization freshness presentation (PT-0024).
+- Successful asynchronous ARQS synchronization.
+- Accurate distinction between relay custody and peer acceptance.
+- Automatic device-name persistence and propagation to the paired device.
+- The Advanced settings organization.
+- Disabling and re-enabling synchronization with the pairing retained.
+
+The owner reported one remaining defect: the pill's activity indicator occasionally cycled without meaningful work (PT-0025, below).
+
+This acceptance covers the behaviors listed. It is not defect-specific acceptance for PT-0020, which the owner did not separately report on.
+
+**Still open (production qualification).** No measurement yet shows the absence of network traffic after disabling an established, ARQS-enabled pairing. The owner's disable and re-enable test establishes function only. The emulator measurement above covers a disabled installation and an IP-only enable/disable.
+
+## Activity indicator correction (PT-0025)
+
+**Cause.** `transferAt` holds the indicator on for 1.4 s. It was stamped whenever a peer **receipt** newly confirmed a delivery. Over ARQS, receipts arrive asynchronously in later mailbox polls, so a device that was doing nothing showed "Syncing" each time an acknowledgment came in. A record upload also showed activity when the operation was already confirmed and no packet was sent.
+
+**Correction.** Code: `SecurePreview.kt`, `SecureRelay.kt`.
+- Activity now marks only record movement this device performs:
+  - an IP delivery it sends that the peer newly accepts;
+  - a new operation it applies;
+  - a record upload the relay newly accepts.
+- Receipts and acknowledgments (IP or relay), duplicates, progress exchanges, polls and no-change reconciliation never set it.
+- In-flight brackets surround only real record work: the IP send, checkpoint transfer, applying a new operation and the relay upload request itself.
+- The 1.4 s hold is unchanged. No new delays were added.
+- Freshness is recorded independently and is unaffected.
+
+**Regression coverage.** `SyncActivityIndicatorTest` (JVM; two paired synthetic replicas, pinned real E2EE):
+- A delivery and apply is activity.
+- A duplicate delivery and no-change reconciliation are not activity, and freshness still advances.
+- A late relay receipt is not activity.
+
+Against the previous code, the late-receipt test fails. The relay upload change is covered by inspection only, because the test harness has no relay carrier.
+
+**Verification.**
+- `testDebugUnitTest` 623/623, `testReleaseUnitTest` 617/617.
+- `lintDebug` 0 errors, 33 warnings.
+- Instrumented sources compile.
+- No device run and no APK, by owner instruction: validation is in the next integrated development build.

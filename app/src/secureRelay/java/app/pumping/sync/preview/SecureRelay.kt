@@ -46,7 +46,7 @@ internal class SecureRelay(
             for (operation in if (submitPending) preview.pending(peer) else emptyList()) {
                 val key = "operation:${peer.toHex()}:$local:$remote:${operation.id}"
                 if (!preview.relayRetryDue(key, System.currentTimeMillis())) continue
-                preview.transferringRecords { submit(key, preview.prepare(peer, operation), operation.id) }
+                submit(key, preview.prepare(peer, operation), operation.id)
                 if (++sent == 2) break
             }
             if (checkProgress && preview.pendingCount(peer) == 0) {
@@ -70,9 +70,12 @@ internal class SecureRelay(
     private suspend fun submit(key: String, bytes: ByteArray, operation: String? = null) {
         val (packet, wire) = preview.relaySubmission(key, bytes, peer, operation) ?: return
         // A failed or ambiguous HTTP request leaves the exact packet ID and ciphertext for retry.
-        val queued = carrier.send(local, remote, packet, wire)
+        // Only uploading a record operation counts as synchronization activity; control and receipt packets do not.
+        val queued = if (operation != null) preview.transferringRecords { carrier.send(local, remote, packet, wire) }
+            else carrier.send(local, remote, packet, wire)
         require(queued.packetId == packet && queued.result in setOf("accepted", "duplicate"))
         afterCustody()
         preview.submitted(key, packet, if (operation != null) System.currentTimeMillis() else null)
+        if (operation != null && queued.result == "accepted") preview.recordsMoved()
     }
 }

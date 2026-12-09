@@ -268,13 +268,19 @@ internal class SecurePreview private constructor(
     private val transferCount = MutableStateFlow(0)
     val activeTransfers = transferCount.asStateFlow()
 
+    /**
+     * Activity indicator only: brackets moving or applying records. Progress probes, polls, receipts and
+     * acknowledgments must not use it; freshness is recorded separately and does not depend on it.
+     */
     internal suspend fun <T> transferringRecords(block: suspend () -> T): T {
         transferCount.update { it + 1 }
         return try { block() } finally { transferCount.update { it - 1 } }
     }
 
     private val lastTransfer = MutableStateFlow(0L)
+    /** When this device last completed a record transfer: a delivery it sent or a new operation it applied. */
     val transferAt = lastTransfer.asStateFlow()
+    internal fun recordsMoved() { lastTransfer.value = syncClock() }
 
     suspend fun setLocalDeviceName(name: String) = withContext(Dispatchers.IO) {
         if (lab) return@withContext
@@ -478,7 +484,8 @@ internal class SecurePreview private constructor(
         val receiving = syncClock()
         val response = e2ee.open(returned).verifiedMessage ?: error("Unverified application receipt")
         require(response.relationshipId == peer)
-        acceptReceipt(response, group, PathKind.IP, receiving)
+        // This device just delivered the record, so the completed transfer is real activity.
+        if (acceptReceipt(response, group, PathKind.IP, receiving)) recordsMoved()
     }
 
     private fun acceptReceipt(response: VerifiedMessage, group: SyncGroup, path: PathKind, started: Long): Boolean {
@@ -522,7 +529,8 @@ internal class SecurePreview private constructor(
             (if (path == PathKind.ARQS) relayReceipts else ipReceipts).incrementAndGet()
             authenticatedSuccess(path)
         }
-        if (confirmed) lastTransfer.value = syncClock()
+        // A receipt is an acknowledgment. It does not move records, so it never drives the activity indicator,
+        // in particular when it arrives later through the relay mailbox.
         return confirmed
     }
 
@@ -964,9 +972,7 @@ internal class SecurePreview private constructor(
     private suspend fun applyAndReply(delivery: AcceptedDelivery): ByteArray {
         val before = room.syncDao().receipt(delivery.operation.id)
         val outcome = if (before == null) transferringRecords {
-            apply(delivery.relationship.toHex(), delivery.message, delivery.operation).also {
-                lastTransfer.value = syncClock()
-            }
+            apply(delivery.relationship.toHex(), delivery.message, delivery.operation).also { recordsMoved() }
         } else apply(delivery.relationship.toHex(), delivery.message, delivery.operation)
         val group = delivery.operation
         return e2ee.seal(delivery.relationship, JSONObject().put("type", "receipt").put("id", group.id)

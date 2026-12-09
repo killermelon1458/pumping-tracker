@@ -1,0 +1,166 @@
+package app.pumping
+
+import android.content.Context
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.test.core.app.ApplicationProvider
+import app.pumping.data.PumpDatabase
+import app.pumping.data.Repository
+import app.pumping.data.Session
+import app.pumping.data.newId
+import app.pumping.observability.ObservationEvent
+import app.pumping.sync.installSyncTriggers
+import app.pumping.sync.preview.FreshnessCheck
+import app.pumping.sync.preview.SecurePreview
+import app.pumping.sync.transport.OpaqueRoute
+import app.pumping.sync.transport.RouteKind
+import java.time.Duration
+import java.util.concurrent.Callable
+import javax.crypto.KeyGenerator
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
+import us.voidpoint.arqs.e2ee.ApplicationContext
+import us.voidpoint.arqs.e2ee.E2ee
+import us.voidpoint.arqs.e2ee.JcaAesGcmKeyProtector
+import us.voidpoint.arqs.e2ee.RelationshipId
+import us.voidpoint.arqs.e2ee.android.SupportSqliteStores
+import us.voidpoint.arqs.e2ee.android.TransactionRunner
+
+/**
+ * PT-0025: the compact pill's activity indicator follows record movement only. Polls, progress exchanges,
+ * receipts and no-change reconciliation leave it idle, while freshness still advances.
+ * Two paired synthetic replicas (pinned real E2EE, in-memory Room) exchange through an in-process route.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = PumpingApp::class)
+class SyncActivityIndicatorTest {
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+    private val databases = mutableListOf<PumpDatabase>()
+    private lateinit var a: SecurePreview
+    private lateinit var b: SecurePreview
+    private lateinit var aRepo: Repository
+    private lateinit var relationship: RelationshipId
+    private var start = 1_000_000L
+
+    private fun replica(): Pair<SecurePreview, Repository> {
+        val db = Room.inMemoryDatabaseBuilder(context, PumpDatabase::class.java).allowMainThreadQueries()
+            .addCallback(object : RoomDatabase.Callback() {
+                override fun onCreate(db: SupportSQLiteDatabase) = installSyncTriggers(db)
+            }).build()
+        databases += db
+        val sql = db.openHelper.writableDatabase
+        listOf(
+            "CREATE TABLE preview_inbox (peer TEXT NOT NULL, message TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(peer,message))",
+            "CREATE TABLE preview_outbox (peer TEXT NOT NULL, operation TEXT NOT NULL, wire BLOB NOT NULL, PRIMARY KEY(peer,operation))",
+            "CREATE TABLE preview_confirmed (peer TEXT NOT NULL, operation TEXT NOT NULL, PRIMARY KEY(peer,operation))",
+            "CREATE TABLE preview_submissions (id TEXT PRIMARY KEY NOT NULL, packet TEXT NOT NULL, wire BLOB NOT NULL)",
+            "CREATE TABLE preview_relay_custody (id TEXT PRIMARY KEY NOT NULL, queued_at INTEGER NOT NULL)",
+            "CREATE TABLE preview_peer_route (peer TEXT PRIMARY KEY NOT NULL, hints TEXT NOT NULL)",
+        ).forEach(sql::execSQL)
+        val store = SupportSqliteStores.create(sql, object : TransactionRunner {
+            override fun <T> runInTransaction(body: Callable<T>): T = db.runInTransaction(body)
+        })
+        val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val e2ee = E2ee.initialize(store, JcaAesGcmKeyProtector(key), ApplicationContext.of("app.pumping.activity.test"))
+        val repo = Repository(db)
+        val constructor = SecurePreview::class.java.getDeclaredConstructor(
+            PumpDatabase::class.java, E2ee::class.java, Function1::class.java, Repository::class.java, Boolean::class.javaPrimitiveType,
+        ).apply { isAccessible = true }
+        val noMetrics: (ObservationEvent) -> Unit = {}
+        return constructor.newInstance(db, e2ee, noMetrics, repo, true) to repo
+    }
+
+    @Before fun pair() = runBlocking {
+        val (first, firstRepo) = replica()
+        val (second, secondRepo) = replica()
+        a = first; b = second; aRepo = firstRepo
+        firstRepo.sync.adoptDataset(DATASET)
+        secondRepo.sync.adoptDataset(DATASET)
+        val response = requireNotNull(b.approvePhysicallyScanned(b.inspect(a.invitation())).response)
+        relationship = a.approvePhysicallyScanned(a.inspect(response)).relationship
+    }
+
+    @After fun close() { databases.forEach { it.close() } }
+
+    private fun later() = ShadowSystemClock.advanceBy(Duration.ofSeconds(5))
+
+    private suspend fun record() {
+        start += 3_600_000L
+        aRepo.saveSession(Session(newId(), start, start + 1_200_000, 1200, 100_000))
+    }
+
+    /** Delivers to [b] in process and remembers the most concurrent activity either replica showed. */
+    private inner class Loop : OpaqueRoute {
+        var peak = 0
+        override val kind = RouteKind.IP
+        override suspend fun exchange(message: ByteArray): ByteArray {
+            peak = maxOf(peak, a.activeTransfers.value, b.activeTransfers.value)
+            return b.receive(message)
+        }
+    }
+
+    @Test fun deliveringAndApplyingRecordsIsActivity() = runBlocking {
+        record()
+        val loop = Loop()
+        later()
+        val (sentBefore, appliedBefore) = a.transferAt.value to b.transferAt.value
+        a.send(relationship, a.pending(relationship).single(), loop)
+        assertEquals(1, loop.peak)
+        assertTrue("sender completed a transfer", a.transferAt.value > sentBefore)
+        assertTrue("receiver applied a new record", b.transferAt.value > appliedBefore)
+        assertEquals(0, a.activeTransfers.value + b.activeTransfers.value)
+    }
+
+    @Test fun duplicateDeliveryAndNoChangeReconciliationAreNotActivity() = runBlocking {
+        record()
+        val group = a.pending(relationship).single()
+        a.send(relationship, group, Loop())
+        later()
+        val marks = a.transferAt.value to b.transferAt.value
+
+        // A repeated delivery of a record the peer already holds is acknowledged as a duplicate.
+        val repeat = Loop()
+        a.send(relationship, group, repeat)
+        assertEquals(marks, a.transferAt.value to b.transferAt.value)
+
+        // No-change reconciliation advances freshness without any activity.
+        val idle = Loop()
+        val freshnessBefore = a.lastReconciliation.value
+        later()
+        assertEquals(FreshnessCheck.VERIFIED, a.reconcileDirect(relationship, idle))
+        assertEquals(0, idle.peak)
+        assertEquals(marks, a.transferAt.value to b.transferAt.value)
+        val freshness = requireNotNull(a.lastReconciliation.value)
+        assertTrue("freshness advanced", freshnessBefore == null || freshness > freshnessBefore)
+    }
+
+    @Test fun lateRelayReceiptIsNotActivity() = runBlocking {
+        record()
+        val group = a.pending(relationship).single()
+        val receipts = mutableListOf<ByteArray>()
+        later()
+        val appliedBefore = b.transferAt.value
+        // The peer collects the record from its mailbox while this device is away, and queues its receipt.
+        assertTrue(b.relayReceive(relationship, a.prepare(relationship, group)) { receipts += it })
+        assertTrue(b.transferAt.value > appliedBefore)
+
+        later()
+        val sentBefore = a.transferAt.value
+        // This device later collects the receipt: peer acceptance, but no record moves here.
+        assertTrue(a.relayReceive(relationship, receipts.single()) { error("A receipt must not produce a reply") })
+        assertTrue(a.pending(relationship).isEmpty())
+        assertEquals(sentBefore, a.transferAt.value)
+        assertEquals(0, a.activeTransfers.value)
+    }
+
+    private companion object { const val DATASET = "6f1f4b8e-2a8c-4c7e-9a43-0d6f4a1b2c3d" }
+}
