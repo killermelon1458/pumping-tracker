@@ -215,9 +215,16 @@ fun Confirm(title: String, text: String, cancel: () -> Unit, accept: () -> Unit)
 /** Present an exact internal quantity draft without feeding its rounded display back into the editor. */
 @Composable
 internal fun QuantityField(label: String, exactDraft: String, onChange: (String) -> Unit) {
-    val visible = Volume.editorDisplay(exactDraft)
+    var focused by remember { mutableStateOf(false) }
+    var typed by remember { mutableStateOf<String?>(null) }
+    val visible = if (focused && typed == exactDraft) exactDraft else Volume.editorDisplay(exactDraft)
     Field(label, visible, { edited ->
-        if (edited != visible && edited.count { it == '.' || it == ',' } <= 1 &&
-            edited.substringAfterLast('.', edited.substringAfterLast(',', "")).length <= 2) onChange(edited)
-    }, numeric = true)
+        if (edited != visible && edited.count { it == '.' || it == ',' } <= 1) {
+            typed = edited
+            onChange(edited)
+        }
+    }, numeric = true, modifier = Modifier.onFocusChanged {
+        focused = it.isFocused
+        if (!focused) typed = null
+    })
 }

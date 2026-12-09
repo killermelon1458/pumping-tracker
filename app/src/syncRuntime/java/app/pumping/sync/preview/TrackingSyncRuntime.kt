@@ -36,6 +36,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -68,6 +69,8 @@ internal data class LocalPairing(
     val review: TrackingMergePreview? = null,
     val mutualAt: Long? = null,
     val peerCoverageAt: Long? = null,
+    val pending: Int = 0,
+    val custody: Int = 0,
 )
 
 /** Separate manual checks. Relay server reachability never implies that the paired device answered. */
@@ -102,6 +105,8 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         requireNotNull(previewRelay(app, observe, "track" + syncHash(origin).take(11)))
     private var relay = relayFor(_options.value.relayOrigin)
     private val passLock = Mutex()
+    private val configurationLock = Mutex()
+    private val backgroundPass = java.util.concurrent.atomic.AtomicReference<Job?>(null)
     /** Serializes opening and replacing [secure], independently of [passLock], so local reads never wait for transport. */
     private val openLock = Mutex()
     private val wake = Channel<Unit>(Channel.CONFLATED)
@@ -173,6 +178,7 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
             if (approved) SyncPairing.PAIRED else SyncPairing.LINKING, replica.peerDeviceName(peer),
             if (approved) null else replica.mergePreview(peer),
             replica.lastReconciliation.value.takeIf { approved }, replica.lastPeerCoverage.value.takeIf { approved },
+            if (approved) replica.pendingCount(peer) else 0, if (approved) replica.relayCustodyCount(peer) else 0,
         )
     }
 
@@ -185,6 +191,7 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
             if (!applied) current else current.copy(
                 enabled = options.enabled, paused = options.paused, pairing = local.pairing,
                 mutualAt = local.mutualAt, peerCoverageAt = local.peerCoverageAt, offline = offline(),
+                pending = local.pending, custody = local.custody,
                 actionable = _relayNotice.value.takeIf { !options.ip },
             )
         }
@@ -203,7 +210,7 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         }
     }
 
-    suspend fun configure(value: TrackingSyncOptions) {
+    suspend fun configure(value: TrackingSyncOptions) = configurationLock.withLock {
         withContext(Dispatchers.IO) {
             check(optionsFile.edit().putBoolean("enabled", value.enabled).putBoolean("paused", value.paused)
                 .putBoolean("ip", value.ip).putBoolean("remote", value.remote)
@@ -215,6 +222,7 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         publishOptions(value)
         scheduler.cancel(RECOVERY_JOB)
         scheduler.cancel(IMMEDIATE_JOB)
+        backgroundPass.get()?.cancelAndJoin()
         foreground?.cancelAndJoin()
         foreground = null
         passLock.withLock {
@@ -332,16 +340,20 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
 
     suspend fun retryRelay() {
         require(_options.value.running && networkEligible())
-        passLock.withLock { relay.enable(_options.value.relayOrigin, retryUnconfirmed = true) }
+        passLock.withLock {
+            if (!_options.value.running || !networkEligible()) return
+            relay.enable(_options.value.relayOrigin, retryUnconfirmed = true)
+        }
         _relayNotice.value = null
         request()
     }
 
     private suspend fun directRoute(replica: SecurePreview, peer: RelationshipId, socket: OpaqueSocketTransport, discover: Boolean): OpaqueRoute? =
-        if (_options.value.ip) lan.connect(replica, peer, replica.peerRoute(peer), null, socket, allowDiscovery = discover) {}
+        if (_options.value.running && _options.value.ip) lan.connect(replica, peer, replica.peerRoute(peer), null, socket, allowDiscovery = discover) {}
         else null
 
     private suspend fun foregroundPasses(replica: SecurePreview) = coroutineScope {
+        val listenerWork = SupervisorJob(currentCoroutineContext()[Job])
         val socket = OpaqueSocketTransport(observe = observe)
         val coordinator = PreviewCoordinator(observe)
         val connectionCallback = object : ConnectivityManager.NetworkCallback() {
@@ -352,7 +364,7 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         if (_options.value.ip) launch {
             val listener = withContext(Dispatchers.IO) {
                 socket.listen(null, TRACKING_PORT) { packet ->
-                    runBlocking {
+                    runBlocking(listenerWork) {
                         check(_options.value.running && _options.value.ip)
                         replica.receive(packet, relay.takeIf { networkEligible() })
                     }
@@ -366,7 +378,19 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
                 // The bound listener can still be reached through QR route hints.
             }
         }
-        launch { replica.committedChanges.collect { request(); scheduleImmediate() } }
+        launch {
+            replica.committedChanges.collect {
+                request()
+                scheduleImmediate()
+                val peer = withContext(Dispatchers.IO) { replica.activeRelationshipOrNull() }
+                if (peer != null && replica.isAuthorized(peer)) {
+                    val pending = replica.pendingCount(peer)
+                    TrackingSyncStatusStore.update { current ->
+                        if (current.paired) current.copy(pending = pending) else current
+                    }
+                }
+            }
+        }
         launch { replica.directInboundProgress.collect { request() } }
         launch {
             combine(replica.lastReconciliation, replica.lastPeerCoverage) { mutual, coverage -> mutual to coverage }
@@ -423,6 +447,7 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
                 if (withTimeoutOrNull(wait) { wake.receive() } != null) cooldown = ACTIVE_INTERVAL
             }
         } finally {
+            listenerWork.cancel()
             socket.close()
             connections.unregisterNetworkCallback(connectionCallback)
         }
@@ -602,8 +627,11 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
             report(ConnectionCheck.RELAY_SERVER, "The relay server did not respond. Check the address and this device's connection.")
             return
         }
-        val registered = settings.running && settings.remote && relay.configuredOrigin() == origin && try {
-            withTimeoutOrNull(8_000L) { relay.confirmRelay() } == true
+        val registered = try {
+            passLock.withLock {
+                _options.value.running && networkEligible() && relay.configuredOrigin() == origin &&
+                    withTimeoutOrNull(8_000L) { relay.confirmRelay() } == true
+            }
         } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { false }
         report(ConnectionCheck.RELAY_SERVER,
             if (registered) "Relay server is reachable and accepted this device's registration. This does not test the paired device."
@@ -617,6 +645,7 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         report(kind, if (remote) "Asking the paired device through the relay…" else "Looking for the paired device on this network…")
         if (!remote) {
             val confirmed = passLock.withLock {
+                if (!_options.value.running || !_options.value.ip) return@withLock false
                 val replica = instance()
                 val peer = withContext(Dispatchers.IO) { replica.activeRelationshipOrNull() } ?: return@withLock false
                 OpaqueSocketTransport(observe = observe).use {
@@ -645,7 +674,9 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         }
         val confirmed = withTimeoutOrNull(35_000L) {
             while (replica.relayTestResult.value != challenge && _options.value.running && _options.value.remote) {
-                passLock.withLock { if (networkEligible() && relay.enabled()) relay.cycle(replica, submitPending = false) }
+                passLock.withLock {
+                    if (_options.value.running && networkEligible() && relay.enabled()) relay.cycle(replica, submitPending = false)
+                }
                 delay(1_000)
             }
             replica.relayTestResult.value == challenge
@@ -677,8 +708,20 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         }
     }
 
-    suspend fun background(): Boolean = passLock.withLock {
-        if (!_options.value.running || foreground?.isActive == true) return@withLock false
+    suspend fun background(): Boolean = coroutineScope {
+        passLock.withLock {
+            val job = currentCoroutineContext()[Job]!!
+            backgroundPass.set(job)
+            try {
+                runBackgroundPass()
+            } finally {
+                backgroundPass.compareAndSet(job, null)
+            }
+        }
+    }
+
+    private suspend fun runBackgroundPass(): Boolean {
+        if (!_options.value.running || foreground?.isActive == true) return false
         val started = syncClock()
         // A job-started process must not leave the pairing unknown for the next app open.
         check(refreshPairing()) { "Synchronization storage is unavailable" }
@@ -698,7 +741,7 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
             result.pending > result.custody || result.needsDirectFollowup
         }
         observe.timing(Observation.SECURE_BACKGROUND_SYNC, started, if (retry) ResultCode.PENDING else ResultCode.SUCCESS)
-        retry
+        return retry
     }
 
     companion object {

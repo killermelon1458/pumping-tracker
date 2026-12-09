@@ -13,6 +13,9 @@ import app.pumping.observability.ObservationEvent
 import app.pumping.sync.installSyncTriggers
 import app.pumping.sync.preview.FreshnessCheck
 import app.pumping.sync.preview.SecurePreview
+import app.pumping.sync.preview.TrackingCheckpointTransfer
+import app.pumping.sync.preview.TrackingFreshnessLedger
+import app.pumping.sync.preview.TrackingMergeReview
 import app.pumping.sync.transport.OpaqueRoute
 import app.pumping.sync.transport.RouteKind
 import java.time.Duration
@@ -21,6 +24,7 @@ import javax.crypto.KeyGenerator
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -51,7 +55,7 @@ class SyncActivityIndicatorTest {
     private lateinit var relationship: RelationshipId
     private var start = 1_000_000L
 
-    private fun replica(): Pair<SecurePreview, Repository> {
+    private fun replica(lab: Boolean = true): Pair<SecurePreview, Repository> {
         val db = Room.inMemoryDatabaseBuilder(context, PumpDatabase::class.java).allowMainThreadQueries()
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onCreate(db: SupportSQLiteDatabase) = installSyncTriggers(db)
@@ -66,6 +70,13 @@ class SyncActivityIndicatorTest {
             "CREATE TABLE preview_relay_custody (id TEXT PRIMARY KEY NOT NULL, queued_at INTEGER NOT NULL)",
             "CREATE TABLE preview_peer_route (peer TEXT PRIMARY KEY NOT NULL, hints TEXT NOT NULL)",
         ).forEach(sql::execSQL)
+        if (!lab) {
+            TrackingMergeReview.installTables(sql)
+            TrackingCheckpointTransfer.installTables(sql)
+            TrackingFreshnessLedger.installTables(sql)
+            sql.execSQL("CREATE TABLE tracking_device_name (id INTEGER PRIMARY KEY, name TEXT, revision INTEGER)")
+            sql.execSQL("CREATE TABLE tracking_peer_name (peer TEXT PRIMARY KEY, name TEXT, revision INTEGER)")
+        }
         val store = SupportSqliteStores.create(sql, object : TransactionRunner {
             override fun <T> runInTransaction(body: Callable<T>): T = db.runInTransaction(body)
         })
@@ -76,7 +87,39 @@ class SyncActivityIndicatorTest {
             PumpDatabase::class.java, E2ee::class.java, Function1::class.java, Repository::class.java, Boolean::class.javaPrimitiveType,
         ).apply { isAccessible = true }
         val noMetrics: (ObservationEvent) -> Unit = {}
-        return constructor.newInstance(db, e2ee, noMetrics, repo, true) to repo
+        return constructor.newInstance(db, e2ee, noMetrics, repo, lab) to repo
+    }
+
+    @Test fun oneWayIpMergeRecoversWhenFinalApprovalIsInterrupted() = runBlocking {
+        val (client, _) = replica(lab = false)
+        val (listener, _) = replica(lab = false)
+        val response = requireNotNull(listener.approvePhysicallyScanned(listener.inspect(client.invitation())).response)
+        val peer = client.approvePhysicallyScanned(client.inspect(response)).relationship
+        var failFinalApproval = false
+        val direct = object : OpaqueRoute {
+            override val kind = RouteKind.IP
+            override suspend fun exchange(message: ByteArray): ByteArray {
+                if (failFinalApproval && client.isAuthorized(peer) && !listener.isAuthorized(peer)) {
+                    failFinalApproval = false
+                    throw java.io.IOException("Interrupted before delivering final local approval")
+                }
+                return listener.receive(message)
+            }
+        }
+        client.reconcileDirect(peer, direct)
+        client.approveMerge(peer, requireNotNull(client.mergePreview(peer)).stamp)
+        listener.approveMerge(peer, requireNotNull(listener.mergePreview(peer)).stamp)
+        failFinalApproval = true
+        try {
+            client.reconcileDirect(peer, direct)
+            error("Expected the final approval exchange to be interrupted")
+        } catch (_: java.io.IOException) { }
+        assertTrue(client.isAuthorized(peer))
+        assertFalse(listener.isAuthorized(peer))
+        client.reconcileDirect(peer, direct)
+        assertTrue(listener.isAuthorized(peer))
+        client.reconcileDirect(peer, direct)
+        assertTrue(client.lastReconciliation.value != null && listener.lastReconciliation.value != null)
     }
 
     @Before fun pair() = runBlocking {

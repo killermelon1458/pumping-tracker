@@ -2,6 +2,10 @@ package app.pumping
 
 import androidx.test.core.app.ActivityScenario
 import android.view.WindowManager
+import android.app.job.JobScheduler
+import android.net.TrafficStats
+import android.os.Process
+import androidx.lifecycle.Lifecycle
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pumping.data.Allocation
 import app.pumping.data.Feeding
@@ -46,6 +50,33 @@ class TrackingInterfaceDeviceTest {
         val mode = requireNotNull(arguments.getString("trackingMode"))
         require(mode in setOf("ip", "relay", "both"))
         val runtime = withContext(Dispatchers.Main) { TrackingSyncRuntime.get(app) }
+
+        fun uidTraffic() = TrafficStats.getUidTxBytes(Process.myUid()) to TrafficStats.getUidRxBytes(Process.myUid())
+        suspend fun confirmQuiet(phase: String) {
+            assertFalse(runtime.options.value.enabled)
+            val start = uidTraffic()
+            assertTrue("The platform must support app UID counters", start.first >= 0 && start.second >= 0)
+            runtime.requestNow()
+            assertFalse(runtime.background())
+            delay(25_000)
+            val jobs = app.getSystemService(JobScheduler::class.java).allPendingJobs.map { it.id }
+            assertTrue(jobs.none { it == 14027 || it == 14028 })
+            assertEquals("App UID traffic changed in $phase", start, uidTraffic())
+            output(phase, "tx=${start.first} rx=${start.second} trackingJobs=0")
+        }
+
+        if (action == "relay-off-restart") {
+            assertFalse(runtime.options.value.enabled)
+            assertTrue(app.repository.sync.localState().linked)
+            assertTrue(runtime.hasRelayRoute())
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                confirmQuiet("disabled-reopened")
+                scenario.moveToState(Lifecycle.State.CREATED)
+                confirmQuiet("disabled-background")
+            }
+            assertEquals(input("disabled-dataset"), app.repository.sync.localState().dataset)
+            return@runBlocking
+        }
 
         suspend fun saveReplacementBackup(stamp: String, expectedId: String) {
             runtime.approveMerge(stamp, JoinChoice.REPLACE) { backup ->
@@ -130,6 +161,38 @@ class TrackingInterfaceDeviceTest {
                 withTimeout(15_000L) { runtime.fingerprint.filterNotNull().first() }
             }
             when (action) {
+                "relay-disable-privacy" -> withContext(Dispatchers.Main) {
+                    assertTrue(runtime.hasRelayRoute())
+                    val dataset = app.repository.sync.localState().dataset
+                    val at = 1_760_000_000_000L
+                    app.repository.saveSession(Session(id = "disabled-privacy-fixture", start = at,
+                        end = at + 60_000, activeSeconds = 60, volume = 55_000))
+                    withTimeout(80_000L) {
+                        while (TrackingSyncStatusStore.status.value.let { it.pending != 1 || it.custody != 1 }) delay(250)
+                    }
+                    assertTrue(app.getSystemService(JobScheduler::class.java).allPendingJobs.any { it.id == 14027 })
+                    runtime.disable()
+                    delay(2_000) // Let packets already in flight finish accounting before reading the quiet interval.
+                    assertTrue(app.repository.sync.localState().linked)
+                    assertTrue(runtime.hasRelayRoute())
+                    output("disabled-dataset", dataset)
+                    confirmQuiet("disabled-live")
+                }
+                "relay-reenable-privacy" -> withContext(Dispatchers.Main) {
+                    assertTrue(runtime.hasRelayRoute())
+                    assertEquals(input("disabled-dataset"), app.repository.sync.localState().dataset)
+                    withTimeout(100_000L) {
+                        while (TrackingSyncStatusStore.status.value.let { !it.paired || it.pending != 0 }) delay(250)
+                    }
+                    assertTrue(app.repository.dao.session("disabled-privacy-fixture") != null)
+                }
+                "relay-privacy-receive" -> withContext(Dispatchers.Main) {
+                    assertTrue(runtime.hasRelayRoute())
+                    withTimeout(100_000L) {
+                        while (app.repository.dao.session("disabled-privacy-fixture")?.volume != 55_000L) delay(250)
+                    }
+                    delay(12_000)
+                }
                 "late-enroll" -> withContext(Dispatchers.Main) {
                     assertTrue(runtime.options.value.ip && runtime.options.value.remote)
                     withTimeout(70_000L) { while (!runtime.hasRelayRoute()) delay(300) }

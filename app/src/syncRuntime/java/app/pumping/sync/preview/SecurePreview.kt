@@ -322,10 +322,8 @@ internal class SecurePreview private constructor(
     suspend fun loadTrackingStatus(peer: RelationshipId) = withContext(Dispatchers.IO) {
         if (lab || !dataAllowed(peer)) return@withContext
         val (mutual, covered) = freshness.load(peer.toHex(), repository.sync.localState().dataset)
-        if (mutual != null || covered != null) {
-            reconciliation.value = mutual
-            peerCoverage.value = covered
-        }
+        reconciliation.value = mutual
+        peerCoverage.value = covered
     }
 
     /**
@@ -573,21 +571,20 @@ internal class SecurePreview private constructor(
     suspend fun reconcileDirect(peer: RelationshipId, route: OpaqueRoute): FreshnessCheck = withContext(Dispatchers.IO) {
         val checkpoint = targetCheckpoint(peer)
         if (checkpoint != null) return@withContext transferringRecords {
+            val joining = !canSend(peer)
             val challenge = UUID.randomUUID().toString()
             val reply = exchangeControl(peer, route, JSONObject().put("type", "checkpoint-request-v1")
                 .put("challenge", challenge).put("request", checkpoint.json()))
             val body = decode(reply.payload())
             require(body.optString("type") == "checkpoint-part-v1" && body.optString("challenge") == challenge)
-            if (storeCheckpointPart(reply, checkpoint, body.optJSONObject("page"))) FreshnessCheck.RECEIVED
-            else FreshnessCheck.CHECKPOINT_REQUIRED
+            val installed = storeCheckpointPart(reply, checkpoint, body.optJSONObject("page"))
+            if (installed && joining && canSend(peer)) exchangeMergeReview(peer, route)
+            if (installed) FreshnessCheck.RECEIVED else FreshnessCheck.CHECKPOINT_REQUIRED
         }
         if (mergeReview != null && !canSend(peer)) {
-            val challenge = UUID.randomUUID().toString()
-            val request = attachDeviceName(mergeReview.offer(peer, "merge-review-v1", challenge))
-            val reply = exchangeControl(peer, route, request)
-            val body = decode(reply.payload())
-            require(body.optString("type") == "merge-review-result-v1" && body.optString("challenge") == challenge)
-            acceptMergeOffer(reply, body)
+            exchangeMergeReview(peer, route)
+            // The reachable peer may have activated before us and need our final approval over this same route.
+            if (canSend(peer)) exchangeMergeReview(peer, route)
             return@withContext FreshnessCheck.DIFFERENT
         }
         requireAuthorized(peer)
@@ -599,6 +596,11 @@ internal class SecurePreview private constructor(
         val reply = exchangeControl(peer, route, request)
         val body = decode(reply.payload())
         require(body.getString("challenge") == nonce)
+        if (!lab && body.optString("type") == "merge-review-result-v1") {
+            require(acceptMergeOffer(reply, body))
+            exchangeMergeReview(peer, route)
+            return@withContext FreshnessCheck.DIFFERENT
+        }
         val remote = readProgress(body.getJSONObject("progress"))
         require(remote.dataset == local.dataset)
         val result = when (body.getString("type")) {
@@ -620,7 +622,7 @@ internal class SecurePreview private constructor(
                 val accepted = acceptProgressMetadata(reply, body, local.dataset)
                 when {
                 remote.checkpoint != local.checkpoint -> FreshnessCheck.CHECKPOINT_REQUIRED
-                remote.complete && remote == local && repository.sync.progress() == local -> {
+                    accepted && remote.complete && remote == local && repository.sync.progress() == local -> {
                     if (lab) reconciliation.value = System.currentTimeMillis()
                     else recordTrackingStatus(peer, mutual = local)
                     authenticatedSuccess(PathKind.IP)
@@ -664,6 +666,15 @@ internal class SecurePreview private constructor(
         val opened = requireNotNull(e2ee.open(route.exchange(sent)).verifiedMessage)
         require(opened.relationshipId == peer)
         return opened
+    }
+
+    private suspend fun exchangeMergeReview(peer: RelationshipId, route: OpaqueRoute) {
+        val review = requireNotNull(mergeReview)
+        val challenge = UUID.randomUUID().toString()
+        val reply = exchangeControl(peer, route, attachDeviceName(review.offer(peer, "merge-review-v1", challenge)))
+        val body = decode(reply.payload())
+        require(body.optString("type") == "merge-review-result-v1" && body.optString("challenge") == challenge)
+        require(acceptMergeOffer(reply, body))
     }
 
     suspend fun enrollRelay(peer: RelationshipId, route: OpaqueRoute, relay: PreviewRelayPort): Boolean =
@@ -760,16 +771,17 @@ internal class SecurePreview private constructor(
         if (probe == null || verified.relationshipId != probe.peer || body.optString("challenge") != probe.id.toString() ||
             syncClock() - probe.started > 60_000) {
             // A late or superseded response is still the peer's authenticated sender state: coverage only, never mutual.
-            if (!lab) runCatching { acceptProgressMetadata(verified, body, repository.sync.localState().dataset) }
+            if (!lab) acceptProgressMetadata(verified, body, repository.sync.localState().dataset)
             return
         }
         val remote = readProgress(body.getJSONObject("progress"))
         val local = repository.sync.progress()
         if (!relayProbe.compareAndSet(probe, null)) return
-        if (acceptProgressMetadata(verified, body, local.dataset)) {
+        val accepted = acceptProgressMetadata(verified, body, local.dataset)
+        if (accepted) {
             offerCheckpointRecovery(verified.relationshipId, local, remote)
         }
-        val same = local.complete && remote == local && probe.progress == local
+        val same = accepted && local.complete && remote == local && probe.progress == local
         if (same) {
             val time = System.currentTimeMillis()
             lastRelayReconciliation = time
@@ -941,8 +953,17 @@ internal class SecurePreview private constructor(
                 .put("hint", response?.json() ?: JSONObject.NULL)
             e2ee.seal(opened.relationshipId, result.toString().encodeToByteArray()).envelopeBytes()
         } else if (body.optString("type") == "progress-v1") {
-            requireAuthorized(opened.relationshipId)
-            answerProgress(opened, body)
+            val peer = opened.relationshipId
+            val review = mergeReview
+            if (review != null && !canSend(peer) && peer == activeRelationshipOrNull()) {
+                val challenge = requireNotNull(controlChallenge(body))
+                require(acceptControl(opened) { true })
+                val offer = attachDeviceName(review.offer(peer, "merge-review-result-v1", challenge))
+                e2ee.seal(peer, offer.toString().encodeToByteArray()).envelopeBytes()
+            } else {
+                requireAuthorized(peer)
+                answerProgress(opened, body)
+            }
         } else if (body.optString("type") == "receipt") {
             val group = requireNotNull(room.syncDao().group(body.getString("id")))
             requireAuthorized(opened.relationshipId, group.dataset)

@@ -78,7 +78,15 @@ internal class PreviewCoordinator(private val observe: (ObservationEvent) -> Uni
                     ?: direct(peer)?.also { cached = peer to it }
                     ?: return@attempt ResultCode.UNAVAILABLE
                 for (group in initial) {
-                    replica.send(peer, group, route)
+                    try {
+                        replica.send(peer, group, route)
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (failure: Exception) {
+                        // A peer that missed our activation can only answer a control request.
+                        replica.reconcileDirect(peer, route)
+                        throw failure
+                    }
                     directReceipts++
                 }
                 // Always give the remote outbox a turn, including while we have our own backlog.

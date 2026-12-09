@@ -7,9 +7,7 @@ import subprocess
 import time
 import uuid
 
-from secure_preview_lan import PACKAGE
-
-RUNNER = PACKAGE + ".test/app.pumping.TrackingQualificationRunner"
+from secure_preview_lan import PACKAGE as DEFAULT_PACKAGE
 
 TEST = "app.pumping.TrackingInterfaceDeviceTest#exchange"
 
@@ -34,8 +32,13 @@ def main():
     parser.add_argument("--keep-pair", action="store_true", help="Keep the qualified pair for follow-up testing")
     parser.add_argument("--late-relay", action="store_true",
                         help="Use the existing qualified IP pair for late ARQS enrollment and offline delivery")
+    parser.add_argument("--relay-disable-privacy", action="store_true",
+                        help="Verify an existing relay-only synthetic pair stays quiet when disabled and survives restart")
+    parser.add_argument("--package", choices=(DEFAULT_PACKAGE, "dev.killermelon1458.pumping.gui"), default=DEFAULT_PACKAGE)
     parser.add_argument("--adb", default="/home/obtuse/Android/Sdk/platform-tools/adb")
     args = parser.parse_args()
+    package = args.package
+    runner = package + ".test/app.pumping.TrackingQualificationRunner"
     if args.interrupt_replacement and not args.replace:
         parser.error("--interrupt-replacement requires --replace")
     if args.edit_during_replacement and not args.interrupt_replacement:
@@ -53,13 +56,13 @@ def main():
                               check=True, timeout=timeout).stdout
 
     def read(serial, file):
-        return adb(serial, "exec-out", "run-as", PACKAGE, "cat", f"{folder}/{file}")
+        return adb(serial, "exec-out", "run-as", package, "cat", f"{folder}/{file}")
 
     def transfer(source, target):
-        adb(target, "shell", "run-as", PACKAGE, "mkdir", "-p", folder)
+        adb(target, "shell", "run-as", package, "mkdir", "-p", folder)
         for original, dest in (("card", "incoming"), ("fingerprint", "compared")):
             public_data = read(source, original)
-            adb(target, "shell", "-T", "run-as", PACKAGE, "sh", "-c", f"'cat > {folder}/{dest}'",
+            adb(target, "shell", "-T", "run-as", package, "sh", "-c", f"'cat > {folder}/{dest}'",
                 payload=public_data)
             if read(target, dest) != public_data:
                 raise RuntimeError("The pairing fixture did not transfer intact")
@@ -75,7 +78,7 @@ def main():
         command = ["am", "instrument", "-w", "-e", "class", TEST,
                    "-e", "trackingSlot", slot, "-e", "trackingAction", name,
                    "-e", "trackingMode", mode, "-e", "trackingInitial", str(initial[serial]),
-                   "-e", "trackingFinal", str(expected), *counts, *extra, RUNNER]
+                   "-e", "trackingFinal", str(expected), *counts, *extra, runner]
         output = adb(serial, "shell", shlex.join(command), timeout=335)
         if b"OK (1 test)" not in output:
             raise RuntimeError(f"{name} failed on {serial}:\n{output.decode(errors='replace')}")
@@ -99,6 +102,23 @@ def main():
             if failures:
                 raise RuntimeError("\n".join(failures))
 
+    if args.relay_disable_privacy:
+        sender, receiver = devices
+        adb(receiver, "shell", "am", "force-stop", package)
+        action(sender, "relay-disable-privacy", mode="relay")
+        adb(sender, "shell", "am", "force-stop", package)
+        action(sender, "relay-off-restart", mode="relay")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            incoming = pool.submit(action, receiver, "relay-privacy-receive", mode="relay")
+            affected = pool.submit(action, sender, "relay-reenable-privacy", mode="relay")
+            incoming.result()
+            affected.result()
+        for phase in ("disabled-live", "disabled-reopened", "disabled-background"):
+            print(f"{phase}: {read(sender, phase).decode()}", flush=True)
+        for serial in devices:
+            action(serial, "unpair", mode="relay")
+        return
+
     if args.late_relay:
         print(f"Late ARQS normal-interface fixture {slot}", flush=True)
         parallel("late-enroll", "both")
@@ -109,7 +129,7 @@ def main():
             sending.result()
         for serial in devices:
             action(serial, "relay-select", mode="relay")
-        adb(args.second, "shell", "am", "force-stop", PACKAGE)
+        adb(args.second, "shell", "am", "force-stop", package)
         action(args.first, "relay-deposit", mode="relay")
         with ThreadPoolExecutor(max_workers=2) as pool:
             drains = [pool.submit(action, serial, "relay-drain", mode="relay", expected=21) for serial in devices]
@@ -156,7 +176,7 @@ def main():
             action(args.second, "replace-approve")
             if args.interrupt_replacement:
                 action(args.second, "replace-interrupt-with-edit" if args.edit_during_replacement else "replace-interrupt")
-            adb(args.second, "shell", "am", "force-stop", PACKAGE)
+            adb(args.second, "shell", "am", "force-stop", package)
             receiving = pool.submit(action, args.second, "replace-resume")
             receiving.result()
             sharing.result()
