@@ -112,7 +112,7 @@ class UnifiedPreviewUiTest {
         val launchers = context.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN)
             .addCategory(Intent.CATEGORY_LAUNCHER).setPackage(context.packageName), 0)
         assertEquals(1, launchers.size)
-        assertEquals("Pumping Dev", launchers.single().loadLabel(context.packageManager).toString())
+        assertEquals(if (BuildConfig.BUILD_TRACK.isEmpty()) "Pumping Dev" else "Pumping GUI", launchers.single().loadLabel(context.packageManager).toString())
         compose.onNodeWithText("Export test report").performScrollTo().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Save file").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Share").assertIsDisplayed()

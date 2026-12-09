@@ -121,13 +121,13 @@ class SyncSettingsWorkflowTest {
         screen.scrollTo("Test local connection to paired device")
         compose.onNodeWithText("Test local connection to paired device").assertIsNotEnabled()
         compose.onNodeWithText("Available after pairing.").assertExists()
-        compose.onNodeWithText("Test paired device via relay").assertIsNotEnabled()
+        compose.onNodeWithText("Test paired device via relay").assertDoesNotExist() // relay is off
         compose.onNodeWithText("Test relay server").assertDoesNotExist()
         screen.shot("03-connections-unpaired")
 
         // Invalid manual pairing data is rejected without any change.
         screen.click("Enter pairing data manually")
-        compose.onNode(hasSetTextAction()).performTextInput("{\"p\":1,\"e\":\"not a pairing artifact\"}")
+        compose.onNode(hasSetTextAction() and hasText("Pairing data")).performTextInput("{\"p\":1,\"e\":\"not a pairing artifact\"}")
         screen.clickInDialog("Review")
         screen.await("isn't a valid Pumping pairing code", substring = true)
         screen.await("Pair with the other device")
@@ -137,7 +137,7 @@ class SyncSettingsWorkflowTest {
         screen.click("Show invitation QR")
         screen.await("Let the other device scan this code")
         compose.onNodeWithContentDescription("Pairing QR").assertIsDisplayed()
-        compose.onNodeWithText("Scan response").assertExists()
+        compose.onAllNodesWithText("Scan response").assertCountEquals(2) // QR screen and the pairing card behind it
         compose.onNodeWithText("Step 1 of 2 · Invitation").assertExists()
         assertEquals(OfferKind.INVITATION, screen.pairing.offeredKind)
         screen.shot("05-invitation-qr")
@@ -173,7 +173,7 @@ class SyncSettingsWorkflowTest {
         assertEquals(false, screen.runtime.options.value.enabled)
         assertNotEquals(SyncPairing.UNKNOWN, TrackingSyncStatusStore.status.value.pairing)
         screen.shot("09-setup-cancelled")
-        pressBack()
+        androidx.test.espresso.Espresso.pressBackUnconditionally() // system back leaves synchronization settings
         compose.waitUntil(10_000L) { compose.activityRule.scenario.state.isAtLeast(androidx.lifecycle.Lifecycle.State.DESTROYED) }
     }
 }
@@ -216,8 +216,9 @@ class SyncPairingWorkflowTest {
         screen.await("Merge records", timeout = 120_000L)
         screen.shot("review")
         screen.click("Merge records")
-        screen.await("Paired with", timeout = 180_000L, substring = true)
+        // The linking card also says "Paired with…"; wait for the mutual approval itself.
         compose.waitUntil(180_000L) { TrackingSyncStatusStore.status.value.pairing == SyncPairing.PAIRED }
+        screen.await("Sync now")
         screen.shot("operational")
         screen.scrollTo("Test local connection to paired device")
         compose.onNodeWithText("Test local connection to paired device").assertIsEnabled()
@@ -227,6 +228,9 @@ class SyncPairingWorkflowTest {
 
     @Test fun guidedQrPairing() {
         File(folder, "${role}-done").delete()
+        // Start each two-device run from a fresh synthetic identity; tracking records are not touched.
+        val runtime = screen.runtime // resolves on the main thread itself; never nest it inside a Main block
+        runBlocking { withContext(Dispatchers.Main) { runtime.resetIdentity() } }
         screen.configure(enabled = true, remote = false)
         screen.await("Pair with the other device", timeout = 30_000L)
         compose.waitUntil(30_000L) {
@@ -245,7 +249,7 @@ class SyncPairingWorkflowTest {
             screen.await("Approve response?")
             screen.shot("approve-response")
             screen.clickInDialog("I scanned it directly · Approve")
-            assertEquals(null, screen.pairing.offered)
+            compose.waitUntil(30_000L) { screen.pairing.offered == null }
             reviewAndMerge()
         } else {
             val invitation = receive("invitation")

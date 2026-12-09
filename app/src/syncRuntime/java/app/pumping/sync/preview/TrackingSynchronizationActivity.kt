@@ -97,8 +97,8 @@ class TrackingSynchronizationActivity : ComponentActivity() {
         val fingerprint by runtime.fingerprint.collectAsStateWithLifecycle()
         var busy by remember { mutableStateOf(false) }
         var notice by remember { mutableStateOf<String?>(null) }
-        var selectedIp by rememberSaveable { mutableStateOf(options.ip) }
-        var selectedRemote by rememberSaveable { mutableStateOf(options.remote) }
+        var selectedIp by rememberSaveable(options.ip) { mutableStateOf(options.ip) }
+        var selectedRemote by rememberSaveable(options.remote) { mutableStateOf(options.remote) }
         var advanced by rememberSaveable { mutableStateOf(false) }
         var server by rememberSaveable(options.relayOrigin) { mutableStateOf(options.relayOrigin) }
         val pairedName by runtime.pairedName.collectAsStateWithLifecycle()
@@ -313,7 +313,7 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                 Text("Finds the paired device automatically on the same Wi‑Fi or hotspot. Over a VPN such as Tailscale, Pumping uses the VPN address the other device shared when you paired; it does not discover new VPN addresses.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val ipTest = ipPeerTest(options, status)
-                CheckAction("Test local connection to paired device", ipTest.enabled && !busy, ipTest.reason, checks[ConnectionCheck.IP_PEER]) {
+                if (options.ip) CheckAction("Test local connection to paired device", ipTest.enabled && !busy, ipTest.reason, checks[ConnectionCheck.IP_PEER]) {
                     run { runtime.testConnection(remote = false) }
                 }
                 HorizontalDivider()
@@ -333,7 +333,7 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                     }
                 }
                 val relayTest = relayPeerTest(options, status)
-                CheckAction("Test paired device via relay", relayTest.enabled && !busy, relayTest.reason, checks[ConnectionCheck.RELAY_PEER]) {
+                if (options.remote) CheckAction("Test paired device via relay", relayTest.enabled && !busy, relayTest.reason, checks[ConnectionCheck.RELAY_PEER]) {
                     run { runtime.testConnection(remote = true) }
                 }
                 relayNotice?.let {
@@ -385,7 +385,7 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                     val failure = screen == SyncScreenState.UNAVAILABLE || screen == SyncScreenState.RESET_REQUIRED
                     if (options.enabled || identityReady || failure) {
                         SecondaryAction("Export synchronization report", !busy) { export.launch("pumping-synchronization-report.json") }
-                        ReasonText("Connection and diagnostic events only. Contains no tracking records.")
+                        ReasonText("Connection and diagnostic events for troubleshooting. Review the file before sharing it.")
                     }
                     if (identityReady || failure) {
                         DestructiveAction("Reset synchronization identity", !busy) { resetIdentity = true }

@@ -3,6 +3,7 @@ package app.pumping
 import android.os.Build
 import android.view.WindowManager
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
@@ -74,7 +75,7 @@ class TrackingInterfaceUiTest {
         }
         compose.onNodeWithContentDescription("Pairing QR").assertIsDisplayed()
         compose.onNodeWithText("Let the other device scan this code").assertIsDisplayed()
-        compose.onNodeWithText("Scan response").assertExists()
+        compose.onAllNodesWithText("Scan response").assertCountEquals(2) // QR screen and the pairing card behind it
         compose.onNodeWithText("Review shared history").assertDoesNotExist()
         pressBack() // closes the focused QR screen; the invitation stays available
         compose.waitUntil(10_000L) {

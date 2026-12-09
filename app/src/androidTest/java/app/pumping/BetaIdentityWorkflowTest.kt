@@ -36,7 +36,7 @@ class BetaIdentityWorkflowTest {
     @Test
     fun permanentIdUsesExistingNamespaceAndRegisteredComponents() {
         val app = app()
-        assertEquals("dev.killermelon1458.pumping.debug", app.packageName)
+        assertEquals(if (BuildConfig.BUILD_TRACK.isEmpty()) "dev.killermelon1458.pumping.debug" else "dev.killermelon1458.pumping.gui", app.packageName)
         assertEquals(app.packageName, BuildConfig.APPLICATION_ID)
         assertEquals("1.6.7-dev", BuildConfig.VERSION_NAME)
         assertEquals(34, BuildConfig.VERSION_CODE)
@@ -66,7 +66,7 @@ class BetaIdentityWorkflowTest {
     @Test
     fun profileDisplaysDevelopmentVersion() {
         compose.onNodeWithText("Profile").performClick()
-        val version = "Pumping ${BuildConfig.VERSION_NAME} · Offline, with no account or subscription"
+        val version = "Pumping ${BuildConfig.VERSION_NAME} · Local-first · Free · No ads"
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(version))
         compose.onNodeWithText(version).assertIsDisplayed()
     }
