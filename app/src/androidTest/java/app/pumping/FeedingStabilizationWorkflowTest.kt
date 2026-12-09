@@ -35,8 +35,8 @@ class FeedingStabilizationWorkflowTest {
             for(dark in listOf(true,false)) {
                 runBlocking{app().settings.bool("dark",dark)}
                 compose.waitUntil(10000){runBlocking{app().settings.settings.first().dark==dark}}
-                tab("Pump");compose.onNodeWithText("Last Pump").assertExists();snapshot("${if(dark)"dark" else "light"}-${if(populated)"populated" else "empty"}-pump")
-                tab("Feeding");compose.onNodeWithText("Last Feeding").assertExists()
+                tab("Pump");compose.onNodeWithText("Last pump", substring = false).assertExists();snapshot("${if(dark)"dark" else "light"}-${if(populated)"populated" else "empty"}-pump")
+                tab("Feeding");compose.onNodeWithText("Last feed", substring = false).assertExists()
                 val a=compose.onNodeWithTag("set-feeding-reminder").fetchSemanticsNode().boundsInRoot
                 val b=compose.onNodeWithTag("log-feeding").fetchSemanticsNode().boundsInRoot
                 assertEquals(a.top,b.top,1f);assertEquals(a.width,b.width,1f);assertEquals(a.height,b.height,1f)
