@@ -120,6 +120,8 @@ class SyncSettingsWorkflowTest {
         compose.onNodeWithTag("relay-server").performTextReplacement("https://relay.example.org")
         screen.click("Save address")
         compose.waitUntil(5_000L) { screen.runtime.options.value.relayOrigin == relayOrigin("https://relay.example.org") }
+        androidx.test.espresso.Espresso.closeSoftKeyboard()
+        screen.scrollTo("Test relay server")
         assertEquals(false, screen.runtime.options.value.enabled)
         assertEquals(null, screen.runtime.checks.value[ConnectionCheck.RELAY_SERVER])
         compose.onNodeWithText("Test relay server").assertIsEnabled()
@@ -257,7 +259,9 @@ class SyncPairingWorkflowTest {
         // Start each two-device run from a fresh synthetic identity; tracking records are not touched.
         val runtime = screen.runtime // resolves on the main thread itself; never nest it inside a Main block
         runBlocking { withContext(Dispatchers.Main) { runtime.resetIdentity() } }
-        screen.configure(enabled = true, remote = false)
+        // guiRemote=true pairs with remote synchronization on (hosted ARQS, disposable synthetic identities).
+        val remote = InstrumentationRegistry.getArguments().getString("guiRemote") == "true"
+        screen.configure(enabled = true, remote = remote)
         screen.await("Pair with the other device", timeout = 30_000L)
         compose.waitUntil(30_000L) {
             compose.onAllNodes(hasText("Show invitation QR") and isEnabled()).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()

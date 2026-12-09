@@ -27,10 +27,11 @@ class TrackingUpgradeDeviceTest {
     @Test fun exerciseOpenedStore() = runBlocking {
         val registry = InstrumentationRegistry.getInstrumentation()
         val app = registry.targetContext.applicationContext as PumpingApp
-        check(app.packageName.endsWith(".debug"))
         val args = InstrumentationRegistry.getArguments()
         val stage = args.getString("upgradeStage")
+        // Upgrade fixture only, run explicitly by stage. It is bound to the .debug identity whenever it runs.
         assumeTrue(stage in listOf("before", "after"))
+        check(app.packageName.endsWith(".debug"))
         val witness = java.io.File(app.noBackupFilesDir, "v14-upgrade-witness")
         if (stage == "before") {
             @Suppress("DEPRECATION")
