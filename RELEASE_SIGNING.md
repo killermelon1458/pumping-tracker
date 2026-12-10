@@ -6,38 +6,38 @@ Every production update must preserve records, preferences, Room migrations and 
 
 ## 1. Retain the existing permanent release key
 
-Use the same permanent keystore/certificate that signed the published beta. **Do not generate or rotate a key for this convention change.** The project never generates release keys. Keep the existing keystore, alias, both passwords and secure recovery copies outside this repository, including outside ignored `test-builds/`. Never upload them to GitHub, issue attachments or build logs. Losing or changing the certificate prevents normal in-place updates.
+Use the same permanent certificate that signed every published release (1.4.0-beta.1 through 1.6.15). **Do not generate or rotate a key.** The project never generates release keys; only the owner manages them.
 
-Record the certificate SHA-256 independently:
+Since 2026-12-10 the key lives in the host's central release keystore, imported unchanged from the original `pumping-release.jks`:
 
-```bash
-keytool -list -v -keystore /absolute/external/path/pumping-release.jks -alias pumping-release
-```
+| | |
+| --- | --- |
+| Keystore | `/home/obtuse/.config/obtuse/signing/voidpoint-release.p12` (PKCS12) |
+| Alias | `pumping` |
+| Certificate SHA-256 | `017ec08d4f6be27763340de84449be449f3dcd3b1082d4c52498935fc3ae77a4` |
 
-Supply the password interactively, not as a command-line argument. The certificate fingerprint is public metadata; the keystore and passwords are private.
+PKCS12 uses one owner-managed password for the store and the key. It is never stored on the host, in this repository, in build logs or in chat. Signing policy, the signing inventory and backup requirements: `~/.local/state/android-signing/README.md` and `INVENTORY.md`. Losing or changing the certificate prevents normal in-place updates.
 
 ## 2. Configure the build environment
 
-Set these four environment variables in a private shell/session:
+`app/build.gradle.kts` reads four environment variables. No signing properties file is read from the project.
 
 | Variable | Value |
 | --- | --- |
-| `PUMPING_KEYSTORE_FILE` | Absolute path to the readable external keystore |
-| `PUMPING_KEY_ALIAS` | Alias of its permanent private-key entry |
-| `PUMPING_KEYSTORE_PASSWORD` | Keystore password |
-| `PUMPING_KEY_PASSWORD` | Private-key password |
+| `PUMPING_KEYSTORE_FILE` | `/home/obtuse/.config/obtuse/signing/voidpoint-release.p12` |
+| `PUMPING_KEY_ALIAS` | `pumping` |
+| `PUMPING_KEYSTORE_PASSWORD` | Central keystore password |
+| `PUMPING_KEY_PASSWORD` | The same password (PKCS12) |
 
-No signing properties file is read from the project. Environment-only configuration avoids adding a secret-bearing file to source control. For Bash, the passwords can be read without shell-history arguments or terminal echo:
+Do not set them by hand. Run the signing command through `tools/with-release-signing.sh`. It calls the host's `android-signing-run`, which:
+- prompts once, with hidden input, for the password;
+- verifies that alias `pumping` carries the certificate above;
+- exports the four variables for that one command only.
 
 ```bash
-export PUMPING_KEYSTORE_FILE=/absolute/external/path/pumping-release.jks
-export PUMPING_KEY_ALIAS=pumping-release
-read -rsp 'Keystore password: ' PUMPING_KEYSTORE_PASSWORD
-printf '\n'
-export PUMPING_KEYSTORE_PASSWORD
-read -rsp 'Key password: ' PUMPING_KEY_PASSWORD
-printf '\n'
-export PUMPING_KEY_PASSWORD
+tools/with-release-signing.sh ./gradlew --no-daemon --no-configuration-cache :app:assembleRelease
+# or wrap a release-specific owner helper, which uses preset PUMPING_* values:
+tools/with-release-signing.sh test-builds/<release>-qualification/OWNER_SIGN_<release>.sh
 ```
 
 Do not use shell tracing, Gradle debug logging or shared configuration caches while signing. The validation task refuses missing credentials, unreadable/in-repository keystores, unavailable private-key entries, expired certificates and known Android debug keys. It never falls back to debug signing. Ordinary debug compilation, lint and unit tests work without these variables.
@@ -90,11 +90,7 @@ After automatic Gradle staging, independently verify the permanent fingerprint w
 
 The helper derives the stable or beta identity from the configured variant. The 1.5.5 example uses code24 above development code23. Before staging any release, ensure the source is committed and the new identifier is unused across active, archived and public artifacts. Preserve the actual build receipt (signing fingerprint, APK SHA-256 and source commit). When verifying an existing official APK from a later documentation checkout, keep the original receipt and record the verification separately. Use the preserved signed bytes for qualification and publication. Record actual results under `test-builds/`. See the [immutable artifact policy](docs/VERSIONING.md#immutable-official-artifacts).
 
-Unset passwords after the build:
-
-```bash
-unset PUMPING_KEYSTORE_PASSWORD PUMPING_KEY_PASSWORD
-```
+The signing variables exist only in the wrapped command's environment and vanish when it exits.
 
 ## 6. Install-test the signed release
 
@@ -119,7 +115,7 @@ Android references: [release signing](https://developer.android.com/studio/publi
 
 This historical section records the approved 1.5.5 qualification workflow. Use the current versioning policy for subsequent builds. The owner approved1.5.5-dev/code23 and authorized local preparation of stable **1.5.5/code24**, without changing the production ID/key. `pumpingReleaseChannel=stable` omits `-beta`; beta remains supported. No publication/tag/push is authorized. Source is frozen except release metadata/tooling/docs and narrowly justified qualification fixes.
 
-Use the same four external environment variables and permanent key described above. Never paste signing secrets into chat. If they are absent, complete unsigned compilation, host/Compose/tooling/lint checks and dev-channel synthetic upgrades, then mark signed artifacts and production upgrades **BLOCKED**. Do not bypass `validateReleaseCredentials`. No temporary key or debug-signed production APK is acceptable.
+Use the permanent key and `tools/with-release-signing.sh` described above. Never paste signing secrets into chat. If they are absent, complete unsigned compilation, host/Compose/tooling/lint checks and dev-channel synthetic upgrades, then mark signed artifacts and production upgrades **BLOCKED**. Do not bypass `validateReleaseCredentials`. No temporary key or debug-signed production APK is acceptable.
 
 After the final reviewed source commit, the owner can run:
 
@@ -154,4 +150,4 @@ Neither warning calls for rebuilding these verified signed bytes or changing app
 
 ## 1.6.15 local synchronization candidate
 
-Use the permanent certificate verified against the retained published 1.5.5 APK. Supply the same four owner-local signing environment values and both pinned local dependency repositories as specified in [the authoritative synchronization integration contract](docs/sync/STAGE_C_E2EE_INTEGRATION.md). Select `-PpumpingReleaseChannel=stable` and leave engineering analytics disabled. The production application ID is unchanged. See [1.6.15 qualification](docs/releases/1.6.15-qualification.md) for the exact signed-artifact and upgrade requirements. Signing and local staging are independent of security approval and confer no publication authorization.
+Use the permanent certificate verified against the retained published 1.5.5 APK. Run the signing command through `tools/with-release-signing.sh`, and use both pinned local dependency repositories as specified in [the authoritative synchronization integration contract](docs/sync/STAGE_C_E2EE_INTEGRATION.md). Select `-PpumpingReleaseChannel=stable` and leave engineering analytics disabled. The production application ID is unchanged. See [1.6.15 qualification](docs/releases/1.6.15-qualification.md) for the exact signed-artifact and upgrade requirements. Signing and local staging are independent of security approval and confer no publication authorization.
