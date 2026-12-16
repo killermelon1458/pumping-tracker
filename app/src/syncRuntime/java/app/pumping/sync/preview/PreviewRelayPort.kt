@@ -6,7 +6,17 @@ import kotlinx.coroutines.flow.Flow
 internal const val DEFAULT_ARQS_RELAY = "https://arqs.voidpoint.us"
 internal class UnconfirmedRelayRegistration : IllegalStateException()
 
+internal enum class RelayDeletion { NONE, PENDING, CONFIRMED, DELETED }
+
 internal interface PreviewRelayPort {
+    fun deletion(): RelayDeletion = RelayDeletion.NONE
+    fun hasRegistration(): Boolean = false
+    suspend fun beginDeletion(origin: String) = Unit
+    suspend fun confirmDeletion(origin: String): Boolean = false
+    suspend fun finishDeletion(discardAttempts: suspend (java.util.UUID) -> Unit) = Unit
+    suspend fun allowRegistrationAfterDeletion() = Unit
+    suspend fun custodyCount(replica: SecurePreview, peer: RelationshipId): Int = 0
+
     val routeChanges: Flow<Unit>
     suspend fun enable(server: String, retryUnconfirmed: Boolean = false)
     suspend fun configuredOrigin(): String?

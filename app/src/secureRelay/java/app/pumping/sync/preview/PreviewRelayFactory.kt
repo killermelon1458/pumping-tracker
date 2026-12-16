@@ -50,17 +50,58 @@ internal class OperationalPreviewRelay(
     private fun peerKey(peer: RelationshipId) = "peer:${peer.toHex()}"
     private fun repairKey(peer: RelationshipId) = "repair:${peer.toHex()}"
     override fun hasRoute(peer: RelationshipId): Boolean =
-        preferences.contains(peerKey(peer)) && !preferences.getBoolean(repairKey(peer), false)
+        deletion.status == RelayDeletion.NONE && preferences.contains(peerKey(peer)) && !preferences.getBoolean(repairKey(peer), false)
     private fun metric(operation: Observation, result: ResultCode) =
         observe(ObservationEvent(operation, result, PathKind.ARQS))
 
-    override fun enabled(): Boolean = preferences.getBoolean("enabled", false)
+    private val deletion = RelayDeletionState(preferences)
+
+    override fun deletion() = deletion.status
+    override fun hasRegistration() = vault.baseFile.exists() ||
+        File(vault.baseFile.path + ".bak").exists()
+    override fun enabled(): Boolean =
+        deletion.status == RelayDeletion.NONE && preferences.getBoolean("enabled", false)
+
+    override suspend fun beginDeletion(origin: String) = withContext(Dispatchers.IO) {
+        val (server, identity) = requireNotNull(load())
+        require(server == relayOrigin(origin))
+        deletion.begin(server, identity.nodeId, identity.defaultEndpointId)
+    }
+
+    override suspend fun confirmDeletion(origin: String): Boolean = withContext(Dispatchers.IO) {
+        val (server, identity) = requireNotNull(load())
+        require(server == relayOrigin(origin))
+        deletion.confirm(server, identity.nodeId, identity.defaultEndpointId) {
+            client(server, identity.apiKey).use { it.deleteIdentity() }
+        }
+    }
+
+    override suspend fun finishDeletion(discardAttempts: suspend (UUID) -> Unit) = withContext(Dispatchers.IO) {
+        deletion.finish {
+            discardAttempts(it)
+            vault.delete()
+            check(!hasRegistration()) { "Could not remove the deleted registration" }
+        }
+    }
+
+    override suspend fun allowRegistrationAfterDeletion() = withContext(Dispatchers.IO) {
+        deletion.allowRegistration()
+    }
+
+    override suspend fun custodyCount(replica: SecurePreview, peer: RelationshipId): Int =
+        withContext(Dispatchers.IO) {
+            if (!enabled() || !hasRoute(peer)) return@withContext 0
+            val remote = preferences.getString(peerKey(peer), null) ?: return@withContext 0
+            val local = load()?.second?.defaultEndpointId ?: return@withContext 0
+            replica.relayCustodyCount(peer, "$local:$remote:")
+        }
 
     override suspend fun configuredOrigin(): String? = withContext(Dispatchers.IO) {
         preferences.getString("configuredOrigin", null) ?: load()?.first
     }
 
     override suspend fun enable(server: String, retryUnconfirmed: Boolean) = withContext(Dispatchers.IO) {
+        check(deletion.status == RelayDeletion.NONE)
         val origin = relayOrigin(server)
         val existing = load()
         if (existing == null) {

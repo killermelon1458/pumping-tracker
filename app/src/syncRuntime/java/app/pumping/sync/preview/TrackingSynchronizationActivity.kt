@@ -100,6 +100,11 @@ class TrackingSynchronizationActivity : ComponentActivity() {
         val status by TrackingSyncStatusStore.status.collectAsStateWithLifecycle()
         val preview by runtime.preview.collectAsStateWithLifecycle()
         val relayNotice by runtime.relayNotice.collectAsStateWithLifecycle()
+        val deletion by runtime.relayDeletion.collectAsStateWithLifecycle()
+        val canDeleteRelay by runtime.canDeleteRelay.collectAsStateWithLifecycle()
+        val deletionUnresolved = deletion == RelayDeletion.PENDING || deletion == RelayDeletion.CONFIRMED
+        val remoteAvailable = deletion == RelayDeletion.NONE
+        var deleteRelayOrigin by rememberSaveable { mutableStateOf<String?>(null) }
         val checks by runtime.checks.collectAsStateWithLifecycle()
         val fingerprint by runtime.fingerprint.collectAsStateWithLifecycle()
         var busy by remember { mutableStateOf(false) }
@@ -258,7 +263,7 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                         Text("Devices connect directly over local Wi‑Fi or another IP network, including VPNs such as Tailscale. An optional remote relay holds encrypted updates while the other device is away.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                         SettingToggle("Local network (IP)", "Same Wi‑Fi, hotspot or VPN", selectedIp, !busy) { selectedIp = it }
-                        SettingToggle("Remote synchronization", "Sync when the devices are apart", selectedRemote, !busy) { selectedRemote = it }
+                        SettingToggle("Remote synchronization", "Sync when the devices are apart", selectedRemote, !busy && remoteAvailable) { selectedRemote = it }
                         if (selectedRemote) ReasonText("Uses the relay server set in Advanced: ${options.relayOrigin}")
                         PrimaryAction("Enable synchronization and pair", !busy && (selectedIp || selectedRemote)) {
                             run {
@@ -343,7 +348,7 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                     run { runtime.testConnection(remote = false) }
                 }
                 HorizontalDivider()
-                SettingToggle("Remote synchronization", "Sync when the devices are apart", options.remote, !busy) { value ->
+                SettingToggle("Remote synchronization", "Sync when the devices are apart", options.remote, !busy && remoteAvailable) { value ->
                     if (value || options.ip) run { runtime.configure(options.copy(remote = value)) }
                     else notice = "Keep at least one connection on, or turn synchronization off below."
                 }
@@ -367,7 +372,7 @@ class TrackingSynchronizationActivity : ComponentActivity() {
             if (determined && (options.enabled || status.paired)) CardBlock(Modifier.testTag("sync-manage")) {
                 CardTitle("Manage")
                 if (options.enabled) {
-                    if (options.paused) SecondaryAction("Resume synchronization", !busy) { run { runtime.configure(options.copy(paused = false)) } }
+                    if (options.paused) SecondaryAction("Resume synchronization", !busy && (options.ip || options.remote)) { run { runtime.configure(options.copy(paused = false)) } }
                     else SecondaryAction("Pause synchronization", !busy) { run { runtime.configure(options.copy(paused = true)) } }
                     ReasonText("Pause stops syncing on this device until you resume. Nothing is removed.")
                     if (status.pairing != SyncPairing.ABSENT) {
@@ -395,10 +400,10 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                         label = { Text("Server address") }, isError = !typed.enabled,
                         supportingText = { Text(typed.reason ?: "Default: $DEFAULT_ARQS_RELAY") })
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SecondaryAction("Save address", !busy && typed.enabled && relayOrigin(server) != options.relayOrigin) {
+                        SecondaryAction("Save address", !busy && !deletionUnresolved && typed.enabled && relayOrigin(server) != options.relayOrigin) {
                             run { runtime.configure(options.copy(relayOrigin = relayOrigin(server))); notice = "Relay server saved." }
                         }
-                        if (options.relayOrigin != DEFAULT_ARQS_RELAY || server != DEFAULT_ARQS_RELAY) TextButton(enabled = !busy, onClick = {
+                        if (options.relayOrigin != DEFAULT_ARQS_RELAY || server != DEFAULT_ARQS_RELAY) TextButton(enabled = !busy && !deletionUnresolved, onClick = {
                             server = DEFAULT_ARQS_RELAY
                             run { runtime.configure(options.copy(relayOrigin = DEFAULT_ARQS_RELAY)); notice = "Default relay server restored." }
                         }) { Text("Restore default") }
@@ -412,6 +417,29 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                     }
                     ReasonText("Checks only that the server answers. It does not register this device or test the paired device.")
                     HorizontalDivider()
+                    when (deletion) {
+                        RelayDeletion.NONE -> if (canDeleteRelay) {
+                            DestructiveAction("Delete relay data", !busy) { deleteRelayOrigin = options.relayOrigin }
+                        }
+                        RelayDeletion.PENDING -> {
+                            ReasonText("Deletion at ${options.relayOrigin} could not be confirmed. Remote sync is off and this device has kept its registration credential. Retry when the server is reachable. If it still cannot be confirmed, contact the relay operator privately. Keep your credentials and tracking records private.")
+                            SecondaryAction("Retry relay deletion", !busy) {
+                                run { runtime.deleteRelayData(options.relayOrigin) }
+                            }
+                        }
+                        RelayDeletion.CONFIRMED -> {
+                            ReasonText("Relay deletion is confirmed. This device still needs to finish cleaning up its local relay setup.")
+                            SecondaryAction("Finish relay cleanup", !busy) {
+                                run { runtime.deleteRelayData(options.relayOrigin) }
+                            }
+                        }
+                        RelayDeletion.DELETED -> {
+                            ReasonText("This device's live relay data was deleted at ${options.relayOrigin}. Remote sync is off.")
+                            SecondaryAction("Set up remote synchronization again", !busy) {
+                                run { runtime.reactivateRelay(options.relayOrigin) }
+                            }
+                        }
+                    }
                     if (options.enabled && determined) {
                         if (options.ip) {
                             Text("This device's IP addresses", fontWeight = FontWeight.SemiBold)
@@ -445,6 +473,18 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                 },
                 onClose = { pairing.qrOpen = false },
                 onCancelPairing = ::cancelPairing)
+        }
+        deleteRelayOrigin?.let { origin ->
+            AlertDialog(
+                onDismissRequest = { deleteRelayOrigin = null },
+                title = { Text("Delete relay data?") },
+                text = { Text("This permanently deletes this device's registration and associated live data at $origin and turns off remote sync. Your tracking records, caregiver pairing and local network preference stay on this device. Copies already on other devices or in backups, infrastructure logs and registrations on other servers are outside this deletion.") },
+                confirmButton = { TextButton(onClick = {
+                    deleteRelayOrigin = null
+                    run { runtime.deleteRelayData(origin) }
+                }) { Text("Delete relay data") } },
+                dismissButton = { TextButton(onClick = { deleteRelayOrigin = null }) { Text("Cancel") } },
+            )
         }
         if (disable) AlertDialog(onDismissRequest = { disable = false },
             title = { Text("Turn synchronization off?") },

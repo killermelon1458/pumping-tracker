@@ -75,11 +75,9 @@ internal class SecureRelay(
         val (packet, wire) = preview.relaySubmission(key, bytes, peer, operation) ?: return
         // A failed or ambiguous HTTP request leaves the exact packet ID and ciphertext for retry.
         // Only uploading a record operation counts as synchronization activity; control and receipt packets do not.
-        val queued = if (operation != null) preview.transferringRecords { carrier.send(local, remote, packet, wire) }
-            else carrier.send(local, remote, packet, wire)
+        val queued = carrier.send(local, remote, packet, wire)
         require(queued.packetId == packet && queued.result in setOf("accepted", "duplicate"))
         afterCustody()
         preview.submitted(key, packet, if (operation != null) System.currentTimeMillis() else null)
-        if (operation != null && queued.result == "accepted") preview.recordsMoved()
     }
 }

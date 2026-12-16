@@ -7,10 +7,16 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import app.pumping.data.PumpDatabase
 import app.pumping.data.Repository
+import app.pumping.data.Settings
 import app.pumping.data.Session
 import app.pumping.data.newId
 import app.pumping.observability.ObservationEvent
 import app.pumping.sync.installSyncTriggers
+import app.pumping.sync.SyncPairing
+import app.pumping.sync.TrackingSyncStatus
+import app.pumping.sync.preview.observeRecordActivity
+import app.pumping.sync.preview.syncClock
+import app.pumping.ui.compactSyncLabel
 import app.pumping.sync.preview.FreshnessCheck
 import app.pumping.sync.preview.RelayDisposition
 import app.pumping.sync.preview.SecurePreview
@@ -22,7 +28,13 @@ import app.pumping.sync.transport.RouteKind
 import java.time.Duration
 import java.util.concurrent.Callable
 import javax.crypto.KeyGenerator
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -218,6 +230,50 @@ class SyncActivityIndicatorTest {
         assertEquals(marks, a.transferAt.value to b.transferAt.value)
         val freshness = requireNotNull(a.lastReconciliation.value)
         assertTrue("freshness advanced", freshnessBefore == null || freshness > freshnessBefore)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun actualRecordProgressDrivesPillAndIdlePassesCannotExtendIt() = runTest {
+        val transitions = mutableListOf<String?>()
+        val collector = backgroundScope.launch {
+            observeRecordActivity(a.transferAt, ::syncClock) { active ->
+                transitions += compactSyncLabel(
+                    TrackingSyncStatus(pairing = SyncPairing.PAIRED, mutualAt = a.lastReconciliation.value, transferring = active),
+                    System.currentTimeMillis(), Settings(),
+                )
+            }
+        }
+        runCurrent()
+        val loop = Loop()
+        repeat(3) {
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(20))
+            assertEquals(FreshnessCheck.VERIFIED, a.reconcileDirect(relationship, loop))
+            runCurrent()
+        }
+        assertFalse(transitions.contains("Syncing"))
+        record()
+        a.send(relationship, a.pending(relationship).single(), loop)
+        runCurrent()
+        assertEquals("Syncing", transitions.last())
+
+        advanceTimeBy(900)
+        ShadowSystemClock.advanceBy(Duration.ofMillis(900))
+        record()
+        a.send(relationship, a.pending(relationship).single(), loop)
+        runCurrent()
+        advanceTimeBy(700)
+        assertEquals("Syncing", transitions.last())
+        advanceTimeBy(701)
+        runCurrent()
+        assertFalse(transitions.last() == "Syncing")
+
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(20))
+        record()
+        a.send(relationship, a.pending(relationship).single(), loop)
+        runCurrent()
+        assertEquals("Syncing", transitions.last())
+        collector.cancelAndJoin()
+        assertFalse(transitions.last() == "Syncing")
     }
 
     @Test fun lateRelayReceiptIsNotActivity() = runBlocking {

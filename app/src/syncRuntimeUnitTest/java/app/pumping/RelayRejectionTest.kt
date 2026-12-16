@@ -231,6 +231,38 @@ class RelayRejectionTest {
         }
     }
 
+    @Test fun custodyIsNotActivityAndLanStillDeliversQueuedWork() = runBlocking {
+        record()
+        val group = a.preview.pending(peer).single()
+        val local = UUID.randomUUID()
+        val remote = UUID.randomUUID()
+        val mailbox = Mailbox(local, remote)
+        val relay = SecureRelay(a.preview, mailbox, local, remote, peer)
+        val before = a.preview.transferAt.value
+
+        repeat(4) { relay.cycle(submitPending = true, pollInbox = true, checkProgress = false) }
+        val oldWire = mailbox.sent.single()
+        assertEquals(before, a.preview.transferAt.value)
+        assertEquals(1, a.preview.relayCustodyCount(peer, "$local:$remote:"))
+        assertEquals(0, a.preview.relayCustodyCount(peer, "$remote:$local:"))
+        assertEquals(group, a.preview.pending(peer).single())
+
+        val direct = object : OpaqueRoute {
+            override val kind = RouteKind.IP
+            override suspend fun exchange(message: ByteArray) = b.preview.receive(message)
+        }
+        a.preview.send(peer, group, direct)
+        assertTrue(a.preview.pending(peer).isEmpty())
+        assertEquals(0, a.preview.relayCustodyCount(peer))
+        assertTrue(a.preview.transferAt.value > before)
+        val appliedAt = b.preview.transferAt.value
+        assertEquals(RelayDisposition.CONSUMED, b.preview.relayReceive(peer, oldWire) { receipt ->
+            a.preview.relayReceive(peer, receipt) { error("No reply to receipt") }
+        })
+        assertEquals(appliedAt, b.preview.transferAt.value)
+        assertEquals(1, b.preview.sessionCount())
+    }
+
     @Test fun permanentRejectionsCannotHoldTheBoundedInboxWhileRecoverableFailuresRetry() = runBlocking {
         record(); record()
         val (group, refused) = a.preview.pending(peer).also { assertEquals(2, it.size) }

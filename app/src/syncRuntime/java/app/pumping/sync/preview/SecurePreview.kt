@@ -92,18 +92,23 @@ internal class SecurePreview private constructor(
     private suspend fun storeCheckpointPart(verified: VerifiedMessage, request: CheckpointRequest, page: JSONObject?): Boolean {
         val peer = verified.relationshipId
         if (peer != activeRelationshipOrNull() || targetCheckpoint(peer) != request) return false
+        var added = false
         val stored = try { acceptControl(verified) {
             if (mergeReview?.fenced(peer) != false) return@acceptControl false
             if (page == null || validatedControl { transfer().put(peer.toHex(), request, page) } == null) {
                 transfer().reject(peer.toHex(), request)
                 return@acceptControl false
             }
+            added = true
             true
         } } catch (rejected: PermanentlyRejectedMessage) {
             observe(ObservationEvent(Observation.CHECKPOINT, ResultCode.INVALID))
             throw rejected
         }
-        if (stored) recoverTransferredCheckpoint(peer)
+        if (stored) {
+            if (added) recordsMoved()
+            recoverTransferredCheckpoint(peer)
+        }
         else observe(ObservationEvent(Observation.CHECKPOINT, ResultCode.INVALID))
         inboundProgress.tryEmit(Unit)
         return stored
@@ -296,6 +301,7 @@ internal class SecurePreview private constructor(
     /** When this device last completed a record transfer: a delivery it sent or a new operation it applied. */
     val transferAt = lastTransfer.asStateFlow()
     internal fun recordsMoved() { lastTransfer.value = syncClock() }
+    internal fun clearRecordActivity() { lastTransfer.value = 0L }
 
     suspend fun setLocalDeviceName(name: String) = withContext(Dispatchers.IO) {
         if (lab) return@withContext
@@ -539,6 +545,11 @@ internal class SecurePreview private constructor(
         }
         val confirmed = accepted.outcome == ReceiveOutcome.ACCEPTED && !previouslyConfirmed
         if (confirmed) {
+            // A recent peer application receipt can substantiate an outgoing relay delivery.
+            // Old mailbox receipts and transport custody alone never animate the pill.
+            if (path == PathKind.ARQS && queuedAt?.let { System.currentTimeMillis() - it in 0..25_000L } == true) {
+                recordsMoved()
+            }
             (if (path == PathKind.ARQS) relayReceipts else ipReceipts).incrementAndGet()
             authenticatedSuccess(path)
         }
@@ -1102,8 +1113,8 @@ internal class SecurePreview private constructor(
         }
     }
 
-    suspend fun relayCustodyCount(peer: RelationshipId): Int = withContext(Dispatchers.IO) {
-        val prefix = "operation:${peer.toHex()}:"
+    suspend fun relayCustodyCount(peer: RelationshipId, route: String = ""): Int = withContext(Dispatchers.IO) {
+        val prefix = "operation:${peer.toHex()}:$route"
         sql().query("SELECT count(*) FROM preview_relay_custody WHERE substr(id,1,length(?))=?",
             arrayOf(prefix, prefix)).use { cursor ->
             check(cursor.moveToFirst())
@@ -1153,6 +1164,19 @@ internal class SecurePreview private constructor(
     override fun close() { if (lab) room.close() }
 
     companion object {
+        suspend fun discardRelayAttempts(app: PumpingApp, local: UUID) = withContext(Dispatchers.IO) {
+            val db = app.db.openHelper.writableDatabase
+            app.db.runInTransaction {
+                if (tableExists(db, "preview_submissions")) {
+                    db.execSQL("DELETE FROM preview_submissions WHERE id LIKE ? OR id LIKE ?",
+                        arrayOf("operation:%:$local:%", "receipt:$local:%"))
+                }
+                if (tableExists(db, "preview_relay_custody")) {
+                    db.execSQL("DELETE FROM preview_relay_custody WHERE id LIKE ?", arrayOf("operation:%:$local:%"))
+                }
+            }
+        }
+
         private const val PENDING_GROUPS = """FROM sync_groups g WHERE g.dataset=? AND (g.origin=? OR g.origin LIKE (? || '/import/%')) AND g.sequence>0
             AND NOT EXISTS (SELECT 1 FROM preview_confirmed c WHERE c.peer=? AND c.operation=g.id)"""
         private const val PAYLOAD_LIMIT = 128 * 1024

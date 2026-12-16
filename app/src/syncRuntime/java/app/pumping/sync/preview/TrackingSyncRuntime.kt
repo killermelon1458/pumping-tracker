@@ -105,6 +105,10 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
     private fun relayFor(origin: String) =
         requireNotNull(previewRelay(app, observe, "track" + syncHash(origin).take(11)))
     private var relay = relayFor(_options.value.relayOrigin)
+    private val _relayDeletion = MutableStateFlow(relay.deletion())
+    val relayDeletion = _relayDeletion.asStateFlow()
+    private val _canDeleteRelay = MutableStateFlow(relay.hasRegistration())
+    val canDeleteRelay = _canDeleteRelay.asStateFlow()
     private val passLock = Mutex()
     private val configurationLock = Mutex()
     private val backgroundPass = java.util.concurrent.atomic.AtomicReference<Job?>(null)
@@ -125,7 +129,15 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
             check(optionsFile.edit().putString("discovery", it).commit())
         }
 
-    init { publishOptions(_options.value) }
+    init {
+        if (relay.deletion() != RelayDeletion.NONE) _options.value = _options.value.withoutRelay()
+        publishOptions(_options.value)
+        if (relay.deletion() == RelayDeletion.CONFIRMED) scope.launch {
+            try { passLock.withLock { finishRelayDeletion() } }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { /* Keep the durable confirmation and let the user retry local cleanup. */ }
+        }
+    }
 
     private fun readOptions() = TrackingSyncOptions(
         optionsFile.getBoolean("enabled", false), optionsFile.getBoolean("paused", false),
@@ -136,7 +148,8 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
 
     private fun publishOptions(value: TrackingSyncOptions) {
         val current = TrackingSyncStatusStore.status.value
-        TrackingSyncStatusStore.publish(current.copy(enabled = value.enabled, paused = value.paused))
+        TrackingSyncStatusStore.publish(current.copy(enabled = value.enabled, paused = value.paused,
+            custody = if (value.running && value.remote) current.custody else 0))
     }
 
     private suspend fun instance(): SecurePreview = openLock.withLock {
@@ -179,7 +192,8 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
             if (approved) SyncPairing.PAIRED else SyncPairing.LINKING, replica.peerDeviceName(peer),
             if (approved) null else replica.mergePreview(peer),
             replica.lastReconciliation.value.takeIf { approved }, replica.lastPeerCoverage.value.takeIf { approved },
-            if (approved) replica.pendingCount(peer) else 0, if (approved) replica.relayCustodyCount(peer) else 0,
+            if (approved) replica.pendingCount(peer) else 0,
+            if (approved && _options.value.running && networkEligible()) relay.custodyCount(replica, peer) else 0,
         )
     }
 
@@ -211,32 +225,109 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         }
     }
 
+    private fun TrackingSyncOptions.withoutRelay() = copy(remote = false, paused = paused || !ip)
+
     suspend fun configure(value: TrackingSyncOptions) = configurationLock.withLock {
-        // Once the preference write starts, finish applying it even if the settings Activity closes.
-        withContext(NonCancellable) {
-            withContext(Dispatchers.IO) {
-                check(optionsFile.edit().putBoolean("enabled", value.enabled).putBoolean("paused", value.paused)
-                    .putBoolean("ip", value.ip).putBoolean("remote", value.remote)
-                    .putBoolean("cellular", value.cellular).putString("relay", value.relayOrigin)
-                    .putString("deviceName", value.deviceName).commit())
-            }
-            applyOptions(value)
+        val deletion = relay.deletion()
+        if (deletion == RelayDeletion.PENDING || deletion == RelayDeletion.CONFIRMED) {
+            require(value.relayOrigin == _options.value.relayOrigin)
         }
+        val targetDeletion = if (value.relayOrigin == _options.value.relayOrigin) deletion
+            else relayFor(value.relayOrigin).deletion()
+        val desired = if (targetDeletion == RelayDeletion.NONE) value else value.withoutRelay()
+        // Complete the committed change even if the settings Activity closes.
+        withContext(NonCancellable) { saveOptions(desired) }
     }
 
-    private suspend fun applyOptions(value: TrackingSyncOptions) {
-        _options.value = value
-        _checks.value = emptyMap()
-        publishOptions(value)
+    private suspend fun saveOptions(value: TrackingSyncOptions) {
+        withContext(Dispatchers.IO) {
+            check(optionsFile.edit().putBoolean("enabled", value.enabled).putBoolean("paused", value.paused)
+                .putBoolean("ip", value.ip).putBoolean("remote", value.remote)
+                .putBoolean("cellular", value.cellular).putString("relay", value.relayOrigin)
+                .putString("deviceName", value.deviceName).commit())
+        }
+        applyOptions(value)
+    }
+
+    private suspend fun stopPasses() {
         scheduler.cancel(RECOVERY_JOB)
         scheduler.cancel(IMMEDIATE_JOB)
         backgroundPass.get()?.cancelAndJoin()
         foreground?.cancelAndJoin()
         foreground = null
+        secure?.clearRecordActivity()
+        TrackingSyncStatusStore.update { it.copy(transferring = false) }
+    }
+
+    suspend fun deleteRelayData(origin: String) = configurationLock.withLock {
+        require(origin == _options.value.relayOrigin)
+        withContext(NonCancellable) {
+            if (relay.deletion() == RelayDeletion.NONE) {
+                val previous = _options.value
+                _options.value = previous.withoutRelay()
+                try {
+                    stopPasses()
+                    passLock.withLock { relay.beginDeletion(origin) }
+                } catch (failure: Exception) {
+                    _options.value = if (relay.deletion() == RelayDeletion.NONE) previous else previous.withoutRelay()
+                    publishOptions(_options.value)
+                    scheduleRecovery()
+                    if (foregroundOwners.isNotEmpty()) start()
+                    throw failure
+                } finally {
+                    publishRelayDeletion()
+                }
+            }
+            saveOptions(_options.value.withoutRelay())
+            if (relay.deletion() == RelayDeletion.CONFIRMED) passLock.withLock { finishRelayDeletion() }
+        }
+        val target = relay
+        if (target.deletion() != RelayDeletion.PENDING) return@withLock
+        try {
+            // LAN passes have resumed. This one explicit request uses the fenced registration only.
+            withTimeoutOrNull(12_000L) { target.confirmDeletion(origin) }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            // Ambiguous or rejected requests leave the credential and fence in place.
+        } finally {
+            withContext(NonCancellable) {
+                publishRelayDeletion()
+                if (target.deletion() == RelayDeletion.CONFIRMED) passLock.withLock { finishRelayDeletion() }
+            }
+        }
+    }
+
+    private suspend fun finishRelayDeletion() {
+        relay.finishDeletion { SecurePreview.discardRelayAttempts(app, it) }
+        publishRelayDeletion()
+    }
+
+    private fun publishRelayDeletion() {
+        _relayDeletion.value = relay.deletion()
+        _canDeleteRelay.value = relay.hasRegistration()
+    }
+
+    suspend fun reactivateRelay(origin: String) = configurationLock.withLock {
+        require(origin == _options.value.relayOrigin)
+        withContext(NonCancellable) {
+            passLock.withLock { relay.allowRegistrationAfterDeletion() }
+            // Explicit consent to a new registration. Leave the global pause/enable preference alone.
+            saveOptions(_options.value.copy(remote = true))
+        }
+    }
+
+    private suspend fun applyOptions(value: TrackingSyncOptions) {
+        val sameOrigin = _options.value.relayOrigin == value.relayOrigin
+        _options.value = value
+        _checks.value = emptyMap()
+        publishOptions(value)
+        stopPasses()
         passLock.withLock {
             if (!value.remote || !value.enabled || relay.configuredOrigin()?.let { it != value.relayOrigin } == true)
                 relay.disable()
-            relay = relayFor(value.relayOrigin)
+            if (!sameOrigin) relay = relayFor(value.relayOrigin)
+            publishRelayDeletion()
         }
         scheduleRecovery()
         if (foregroundOwners.isNotEmpty()) start()
@@ -271,6 +362,8 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
                 if (foregroundOwners.isEmpty()) {
                     foreground?.cancelAndJoin()
                     foreground = null
+                    secure?.clearRecordActivity()
+                    TrackingSyncStatusStore.update { it.copy(transferring = false) }
                     scheduleRecovery()
                 }
             }
@@ -311,7 +404,7 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
 
     private fun networkEligible(): Boolean {
         val settings = _options.value
-        if (!settings.remote) return false
+        if (!settings.remote || relay.deletion() != RelayDeletion.NONE) return false
         if (settings.cellular) return true
         val network = connections.activeNetwork ?: return false
         return connections.getNetworkCapabilities(network)
@@ -329,6 +422,7 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         return try {
             relay.enable(_options.value.relayOrigin)
             _relayNotice.value = null
+            publishRelayDeletion()
             relay
         } catch (cancel: CancellationException) {
             throw cancel
@@ -351,6 +445,7 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         passLock.withLock {
             if (!_options.value.running || !networkEligible()) return
             relay.enable(_options.value.relayOrigin, retryUnconfirmed = true)
+            publishRelayDeletion()
         }
         _relayNotice.value = null
         request()
@@ -410,16 +505,9 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
                 }
         }
         launch {
-            combine(replica.activeTransfers, replica.transferAt) { active, at -> active to at }
-                .collectLatest { (active, at) ->
-                    val remaining = (1_400L - (syncClock() - at)).coerceIn(0L, 1_400L)
-                    val current = TrackingSyncStatusStore.status.value
-                    TrackingSyncStatusStore.publish(current.copy(transferring = active > 0 || at > 0L && remaining > 0L))
-                    if (active == 0 && remaining > 0L) {
-                        delay(remaining)
-                        TrackingSyncStatusStore.publish(TrackingSyncStatusStore.status.value.copy(transferring = false))
-                    }
-                }
+            observeRecordActivity(replica.transferAt, ::syncClock) { active ->
+                TrackingSyncStatusStore.update { it.copy(transferring = active && _options.value.running) }
+            }
         }
         launch { relay.routeChanges.collect { request() } }
         var cooldown = ACTIVE_INTERVAL
@@ -470,7 +558,7 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
         TrackingSyncStatusStore.publish(TrackingSyncStatus(
             enabled = current.enabled, paused = current.paused, offline = offline(),
             pairing = when { peer == null -> SyncPairing.ABSENT; approved -> SyncPairing.PAIRED; else -> SyncPairing.LINKING },
-            transferring = replica.activeTransfers.value > 0 || replica.transferAt.value > 0L && syncClock() - replica.transferAt.value < 1_400L,
+            transferring = current.running && recordActivityRemaining(replica.transferAt.value, syncClock()) > 0,
             pending = result?.pending ?: 0, custody = result?.custody ?: 0,
             mutualAt = replica.lastReconciliation.value.takeIf { approved },
             peerCoverageAt = replica.lastPeerCoverage.value.takeIf { approved },

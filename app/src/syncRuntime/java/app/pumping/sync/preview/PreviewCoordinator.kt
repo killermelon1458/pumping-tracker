@@ -137,7 +137,7 @@ internal class PreviewCoordinator(private val observe: (ObservationEvent) -> Uni
             }.also { result ->
                 if (directResult != null) observe(ObservationEvent(Observation.ROUTE_FALLBACK, when {
                     result != ResultCode.SUCCESS -> result
-                    replica.relayCustodyCount(peer) > 0 -> ResultCode.QUEUED
+                    relay.custodyCount(replica, peer) > 0 -> ResultCode.QUEUED
                     else -> ResultCode.PENDING
                 }, PathKind.ARQS, fromPath = PathKind.IP))
             }
@@ -146,7 +146,7 @@ internal class PreviewCoordinator(private val observe: (ObservationEvent) -> Uni
         val relayResult = if (submission == null || submission == ResultCode.SUCCESS) polled ?: submission else submission
         if (relayResult != null) relayFailed = relayResult != ResultCode.SUCCESS
         val verifiedViaRelay = replica.lastRelayReconciliation != beforeRelayFreshness
-        Outcome(true, directResult, relayResult, replica.pendingCount(peer), replica.relayCustodyCount(peer),
+        Outcome(true, directResult, relayResult, replica.pendingCount(peer), relay?.custodyCount(replica, peer) ?: 0,
             replica.receiptCount(PathKind.IP) - beforeDirect, replica.receiptCount(PathKind.ARQS) - beforeRelay,
             freshness.takeIf { directResult == ResultCode.SUCCESS }
                 ?: FreshnessCheck.VERIFIED.takeIf { verifiedViaRelay },
