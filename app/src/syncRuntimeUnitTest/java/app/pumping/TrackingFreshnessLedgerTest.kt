@@ -12,6 +12,7 @@ import app.pumping.sync.preview.TrackingFreshnessLedger
 import app.pumping.ui.compactSyncLabel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -62,7 +63,7 @@ class TrackingFreshnessLedgerTest {
         ledger.recordMutual(peer, dataset) // 7:35: still equal, nothing transferred
         assertEquals(base + minutes(5), shown())
         val status = TrackingSyncStatus(enabled = true, pairing = SyncPairing.PAIRED, mutualAt = shown())
-        assertEquals("Synced", compactSyncLabel(status, now + 10_000L, Settings()))
+        assertTrue(compactSyncLabel(status, now + 10_000L, Settings())!!.startsWith("Last synced"))
     }
 
     @Test fun persistedFreshnessSurvivesRestartWithoutNetwork() {

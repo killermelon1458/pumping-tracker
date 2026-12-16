@@ -1,6 +1,13 @@
 package app.pumping
 
-import app.pumping.sync.preview.ForegroundRelayActivation
+import app.pumping.sync.preview.RelayInboxSlice
+import app.pumping.sync.preview.drainMutedRelay
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import app.pumping.sync.preview.IntentSignal
 import app.pumping.sync.preview.IntentState
 import app.pumping.sync.preview.SyncTransport
@@ -24,18 +31,33 @@ class TransportIntentTest {
         assertEquals(enabled, enabled.withLocal(1))
     }
 
-    @Test fun oneActivationTokenSurvivesOverlappingActivityStartsButIsNotRenewed() {
-        val activity = ForegroundRelayActivation()
-        assertFalse(activity.consume())
-        activity.enter()
-        activity.enter()
-        assertTrue(activity.consume())
-        activity.enter()
-        assertFalse(activity.consume())
-        activity.leave()
-        assertFalse(activity.consume())
-        activity.enter()
-        assertTrue(activity.consume())
-        assertFalse(activity.consume())
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun foregroundDrainContinuesUntilEmptyThenWaitsAndRetriesFailuresWithBackoff() = runTest {
+        val checks = mutableListOf<Long>()
+        val worker = launch {
+            drainMutedRelay {
+                checks += testScheduler.currentTime
+                when (checks.size) {
+                    in 1..12 -> RelayInboxSlice.PROGRESSED
+                    13 -> RelayInboxSlice.EMPTY
+                    14, 15 -> RelayInboxSlice.RETRY
+                    else -> RelayInboxSlice.EMPTY
+                }
+            }
+        }
+        advanceTimeBy(1_500L)
+        runCurrent()
+        assertEquals((0L..1_500L step 125L).toList(), checks)
+        advanceTimeBy(119_999L)
+        assertEquals(13, checks.size)
+        advanceTimeBy(1L)
+        runCurrent()
+        assertEquals(121_500L, checks.last())
+        advanceTimeBy(6_000L)
+        runCurrent()
+        assertEquals(listOf(121_500L, 123_500L, 127_500L), checks.takeLast(3))
+        worker.cancelAndJoin()
+        advanceTimeBy(150_000L)
+        assertEquals(16, checks.size)
     }
 }

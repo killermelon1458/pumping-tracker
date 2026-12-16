@@ -32,8 +32,8 @@ internal class SecureRelay(
 
     suspend fun cycle(
         submitPending: Boolean, pollInbox: Boolean, checkProgress: Boolean,
-        activation: Boolean = false, explicitRepair: Boolean = false,
-    ): Int = serial.withLock {
+        mutedDrain: Boolean = false, explicitRepair: Boolean = false,
+    ): RelayInboxSlice = serial.withLock {
         val start = System.nanoTime()
         var result = ResultCode.SUCCESS
         try {
@@ -43,27 +43,42 @@ internal class SecureRelay(
                 }
             }
             val muted = !preview.peerAllows(peer, SyncTransport.RELAY)
-            val inbox = if (pollInbox && (!muted || activation || explicitRepair)) carrier.poll() else emptyList()
+            if (mutedDrain && (!muted || !routeCurrent())) return@withLock RelayInboxSlice.STOPPED
+            val inbox = if (pollInbox && (!muted || mutedDrain || explicitRepair)) carrier.poll() else emptyList()
+            var removed = 0
             for (delivery in inbox) {
                 try {
-                    if (activation && !routeCurrent()) break
-                    if (handleRepair(delivery)) continue
+                    if (mutedDrain && !routeCurrent()) return@withLock RelayInboxSlice.STOPPED
+                    if (handleRepair(delivery)) {
+                        removed++
+                        continue
+                    }
                     if (remote == null) {
                         carrier.acknowledge(delivery.deliveryId, AckStatus.REJECTED)
+                        removed++
                         continue
                     }
                     if (!routeCurrent()) continue
-                    val wire = carrier.envelopeFromPinnedPeer(delivery, local, remote) ?: continue
-                    val defer = activation || !ordinaryAllowed()
+                    val wire = carrier.envelopeFromPinnedPeer(delivery, local, remote)
+                    if (wire == null) {
+                        // The carrier acknowledges a permanently unusable frame before returning null.
+                        removed++
+                        continue
+                    }
+                    val defer = mutedDrain || !ordinaryAllowed()
                     val disposition = preview.relayReceive(peer, wire, deferred = defer,
                         controlReply = { submit("intent-ack:$local:$remote:$generation${delivery.deliveryId}", it) }) {
                         if (defer || !ordinaryAllowed()) preview.deferApplicationReceipt(peer, delivery.deliveryId, it)
                         else submit("receipt:$local:$remote:$generation${delivery.deliveryId}", it)
                     }
                     // Queue acknowledgment only; an application receipt was submitted above when one is due.
+                    if (mutedDrain && !routeCurrent()) return@withLock RelayInboxSlice.STOPPED
                     when (disposition) {
-                        RelayDisposition.CONSUMED -> carrier.acknowledge(delivery.deliveryId, AckStatus.RECEIVED)
-                        RelayDisposition.REJECTED -> carrier.acknowledge(delivery.deliveryId, AckStatus.REJECTED)
+                        RelayDisposition.CONSUMED, RelayDisposition.REJECTED -> {
+                            carrier.acknowledge(delivery.deliveryId,
+                                if (disposition == RelayDisposition.CONSUMED) AckStatus.RECEIVED else AckStatus.REJECTED)
+                            removed++
+                        }
                         RelayDisposition.RETRY -> result = ResultCode.PENDING
                     }
                 } catch (cancel: CancellationException) {
@@ -73,7 +88,13 @@ internal class SecureRelay(
                     result = ResultCode.PENDING
                 }
             }
-            if (activation || !ordinaryAllowed()) return@withLock inbox.size
+            val slice = when {
+                mutedDrain && (!routeCurrent() || preview.peerAllows(peer, SyncTransport.RELAY)) -> RelayInboxSlice.STOPPED
+                inbox.isEmpty() -> RelayInboxSlice.EMPTY
+                removed > 0 -> RelayInboxSlice.PROGRESSED
+                else -> RelayInboxSlice.RETRY
+            }
+            if (mutedDrain || !ordinaryAllowed()) return@withLock slice
             for ((id, wire) in preview.deferredApplicationReceipts(peer)) {
                 if (!ordinaryAllowed()) break
                 deposit(id, wire)
@@ -93,7 +114,7 @@ internal class SecureRelay(
                     require(queued.packetId == challenge && queued.result in setOf("accepted", "duplicate"))
                 }
             }
-            inbox.size
+            slice
         } catch (cancel: CancellationException) {
             result = ResultCode.CANCELLED
             throw cancel

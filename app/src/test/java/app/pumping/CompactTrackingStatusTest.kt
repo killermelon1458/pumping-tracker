@@ -25,7 +25,8 @@ class CompactTrackingStatusTest {
             val status = TrackingSyncStatus(enabled = true, pairing = SyncPairing.PAIRED)
             val settings = Settings(clock24 = true)
             fun label(at: Long) = compactSyncLabel(status.copy(mutualAt = at), now, settings)
-            assertEquals("Synced", label(now - 1_000))
+            assertEquals("Last synced 08:59", label(now - 1_000))
+            assertEquals("Last synced 09:00", label(now + 700))
             assertEquals("Last synced 08:00", label(date(2026, 12, 7, 8)))
             assertEquals("Last synced yesterday", label(date(2026, 12, 6, 8)))
             assertEquals("Last synced Dec 3", label(date(2026, 12, 3, 8)))
@@ -50,9 +51,11 @@ class CompactTrackingStatusTest {
         assertEquals("Sync needs reset", label(SyncPairing.RESET_REQUIRED))
         assertEquals("Review history", label(SyncPairing.LINKING))
         assertEquals("Syncing", label(SyncPairing.LINKING) { it.copy(transferring = true) })
-        assertEquals("Waiting for sync", label(SyncPairing.PAIRED))
+        assertEquals("Not yet synced", label(SyncPairing.PAIRED))
         // Relay custody and pending work never count as synced; the verified point keeps its causal meaning.
-        assertEquals("Synced", label(SyncPairing.PAIRED) { it.copy(peerCoverageAt = now - 5_000) })
+        assertTrue(label(SyncPairing.PAIRED) { it.copy(peerCoverageAt = now - 5_000) }!!.startsWith("Last synced"))
+        assertEquals("Sync paused", label(SyncPairing.PAIRED) { it.copy(paused = true, transferring = true) })
+        assertEquals("Sync off", label(SyncPairing.PAIRED) { it.copy(enabled = false, mutualAt = now - 500) })
         assertTrue(label(SyncPairing.PAIRED) { it.copy(peerCoverageAt = now - 5_000, custody = 1, pending = 1) }!!.startsWith("Last synced"))
         assertTrue(label(SyncPairing.PAIRED) { it.copy(mutualAt = now - 5_000, actionable = "Relay unavailable") }!!.startsWith("Last synced"))
         // Offline is reported in settings; the pill keeps the last verified time instead of guessing.

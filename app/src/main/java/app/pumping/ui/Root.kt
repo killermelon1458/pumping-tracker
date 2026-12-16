@@ -126,7 +126,7 @@ fun PumpingRoot(vm: PumpViewModel) {
         ) { padding ->
             Box(Modifier.padding(padding)) {
                 Column {
-                    val showSync = BuildConfig.TRACKING_SYNC && syncStatus.enabled && !syncStatus.paused
+                    val showSync = BuildConfig.TRACKING_SYNC && (syncStatus.enabled || syncStatus.paired)
                     val controls: (@Composable () -> Unit)? =
                         if (showSync || conflicts.isNotEmpty()) {
                             { CompactSyncControls(syncStatus, showSync, conflicts.size, now, s,

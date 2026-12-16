@@ -55,7 +55,7 @@ internal class OperationalPreviewRelay(
     override val routeChanges = changes.asSharedFlow()
     private val enrollment = Mutex()
     private val cycleLock = Mutex()
-    private val activationInFlight = java.util.concurrent.atomic.AtomicBoolean()
+    private val mutedSliceInFlight = java.util.concurrent.atomic.AtomicBoolean()
     private val repair = RelayRepairStore(preferences)
     private var nextProofSend = 0L
     private var nextCleanup = 0L
@@ -404,30 +404,37 @@ internal class OperationalPreviewRelay(
         saveRoute(replica, peer, local, remote, binding.link, provisional = true)
     }
 
-    override suspend fun activationPoll(replica: SecurePreview) {
-        if (!activationInFlight.compareAndSet(false, true)) return
-        try { runCycle(replica, false, true, false, activation = true) }
-        finally { activationInFlight.set(false) }
+    override fun mutedRouteGeneration(peer: RelationshipId): String? =
+        generation(peer).takeIf { enabled() && hasRoute(peer) }
+
+    override suspend fun mutedInboxSlice(replica: SecurePreview, peer: RelationshipId, generation: String): RelayInboxSlice {
+        if (!mutedSliceInFlight.compareAndSet(false, true)) return RelayInboxSlice.RETRY
+        return try { runCycle(replica, false, true, false, muted = peer to generation).inbox }
+        finally { mutedSliceInFlight.set(false) }
     }
 
     override suspend fun cycle(replica: SecurePreview, submitPending: Boolean, pollInbox: Boolean, checkProgress: Boolean): Boolean =
-        if (activationInFlight.get()) true else runCycle(replica, submitPending, pollInbox, checkProgress)
+        if (mutedSliceInFlight.get()) true else runCycle(replica, submitPending, pollInbox, checkProgress).routeAvailable
+
+    private data class CycleResult(val routeAvailable: Boolean, val inbox: RelayInboxSlice = RelayInboxSlice.STOPPED)
 
     private suspend fun runCycle(
         replica: SecurePreview, submitPending: Boolean, pollInbox: Boolean, checkProgress: Boolean,
-        activation: Boolean = false,
-    ): Boolean = withContext(Dispatchers.IO) {
+        muted: Pair<RelationshipId, String>? = null,
+    ): CycleResult = withContext(Dispatchers.IO) {
             cycleLock.withLock {
-                if (!enabled()) return@withLock false
-                val peer = replica.activeRelationshipOrNull() ?: return@withLock false
+                if (!enabled()) return@withLock CycleResult(false)
+                val peer = replica.activeRelationshipOrNull() ?: return@withLock CycleResult(false)
+                val currentGeneration = generation(peer)
+                val remote = pinned(peer).takeIf { hasRoute(peer) }
+                if (muted != null && (remote == null || muted != (peer to currentGeneration) ||
+                            replica.peerAllows(peer, SyncTransport.RELAY))) return@withLock CycleResult(remote != null)
                 val (server, identity) = requireNotNull(load())
                 val local = identity.defaultEndpointId
-                val remote = pinned(peer).takeIf { hasRoute(peer) }
-                val currentGeneration = generation(peer)
-                if (activation && (remote == null || replica.peerAllows(peer, SyncTransport.RELAY))) return@withLock false
+                var inbox = RelayInboxSlice.STOPPED
                 try {
                     ArqsCarrier(server, identity.apiKey, observe = observe).use { carrier ->
-                        enrollment.withLock {
+                        if (muted == null) enrollment.withLock {
                             // A proven session interrupted just before local promotion is recoverable
                             // even if the code expired while this process was stopped.
                             finishRepairIfReady(replica, peer, local)
@@ -456,12 +463,8 @@ internal class OperationalPreviewRelay(
                             handleRepair = { delivery ->
                                 enrollment.withLock { receiveRepairProof(replica, peer, carrier, delivery, server, identity) }
                             })
-                        if (activation) {
-                            for (fetch in 1..RELAY_ACTIVATION_FETCHES) {
-                                if (!enabled() || replica.peerAllows(peer, SyncTransport.RELAY) ||
-                                    session.cycle(false, true, false, activation = true) == 0) break
-                            }
-                        } else session.cycle(submitPending, pollInbox, checkProgress, explicitRepair = repair.attempt != null)
+                        inbox = session.cycle(submitPending, pollInbox, checkProgress,
+                            mutedDrain = muted != null, explicitRepair = muted == null && repair.attempt != null)
                         enrollment.withLock { finishRepairIfReady(replica, peer, local) }
                     }
                 } catch (failure: Exception) {
@@ -469,7 +472,7 @@ internal class OperationalPreviewRelay(
                     if (!failure.arqsRouteMissing() || remote == null) throw failure
                     markRouteUnavailable(peer, remote, currentGeneration)
                 }
-                hasRoute(peer)
+                CycleResult(hasRoute(peer), inbox)
             }
         }
 
@@ -579,7 +582,14 @@ internal class OperationalPreviewRelay(
     override suspend fun removeTestIdentity() = withContext(Dispatchers.IO) {
         require(slot.startsWith("arqs") || BuildConfig.DEBUG && slot.startsWith("track"))
         val (server, identity) = load() ?: return@withContext
-        client(server, identity.apiKey).use { it.deleteIdentity() }
+        client(server, identity.apiKey).use {
+            val receipt = it.deleteIdentity(clearClientIdentity = false)
+            check(receipt.deleted && receipt.nodeId == identity.nodeId) { "Test identity deletion was not confirmed" }
+            val denial = try { it.listEndpoints(); null }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (failure: Exception) { failure }
+            check(denial?.arqsRegistrationDenied() == true) { "Could not verify test identity credential denial" }
+        }
         vault.delete()
         check(preferences.edit().clear().commit())
     }
@@ -601,7 +611,6 @@ internal class OperationalPreviewRelay(
 
     private companion object {
         const val REPAIR_LIFETIME = 10 * 60_000L
-        const val RELAY_ACTIVATION_FETCHES = 3
     }
 
     private fun client(server: String, key: String?) =

@@ -4,7 +4,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PriorityHigh
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -36,11 +35,13 @@ internal fun compactSyncLabel(status: TrackingSyncStatus, now: Long, settings: S
         SyncPairing.ABSENT -> return "Pair device"
         SyncPairing.LINKING, SyncPairing.PAIRED -> Unit
     }
+    if (!status.enabled) return "Sync off"
+    if (status.paused) return "Sync paused"
     if (status.transferring) return "Syncing"
     if (status.awaitingApproval) return "Review history"
-    val time = status.lastSynced?.takeIf { it <= now } ?: return "Waiting for sync"
-    if (now - time < 60_000 && status.pending == 0 && status.custody == 0 && status.actionable == null) return "Synced"
-    val today = dayOf(now)
+    val time = status.lastSynced ?: return "Not yet synced"
+    // The runtime has validated the timestamp against its clock. Compose's one-second tick can lag that event.
+    val today = dayOf(maxOf(now, time))
     val day = dayOf(time)
     return "Last synced " + when {
         day == today -> clock(time, settings)
@@ -64,9 +65,6 @@ internal fun CompactSyncControls(
                     Row(Modifier.padding(horizontal = 9.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (label == "Syncing") {
                             CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
-                            Spacer(Modifier.width(4.dp))
-                        } else if (label == "Synced") {
-                            Icon(Icons.Filled.Check, null, Modifier.size(13.dp))
                             Spacer(Modifier.width(4.dp))
                         }
                         Text(label, style = MaterialTheme.typography.labelSmall)

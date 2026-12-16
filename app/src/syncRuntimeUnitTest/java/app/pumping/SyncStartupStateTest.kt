@@ -140,7 +140,7 @@ class SyncStartupStateTest {
             TrackingSyncRuntime.localPairingOverride = { LocalPairing(SyncPairing.PAIRED) }
             runtime.start()
             await { status().pairing == SyncPairing.PAIRED }
-            assertEquals("Waiting for sync", label())
+            assertEquals("Not yet synced", label())
         } finally {
             runtime.setForeground("test", false)
             passLock.unlock()

@@ -60,7 +60,8 @@ internal data class TrackingSyncOptions(
     val relayOrigin: String,
     val deviceName: String,
 ) {
-    val running get() = enabled && !paused && (ip || remote)
+    val suspended get() = paused || !(ip || remote)
+    val running get() = enabled && !suspended
 }
 
 internal data class LocalPairing(
@@ -135,8 +136,7 @@ internal class TrackingSyncRuntime internal constructor(
     private val foregroundOwners = mutableSetOf<String>()
     private var foreground: Job? = null
     private var stop: Job? = null
-    private val relayActivation = ForegroundRelayActivation()
-    private var activationPoll: Job? = null
+    private data class MutedRelayRoute(val port: PreviewRelayPort, val peer: RelationshipId, val generation: String)
     private var secure: SecurePreview? = null
     private val socketService = optionsFile.getString("discovery", null)
         ?: ("pumping-preview-" + UUID.randomUUID().toString().replace("-", "").take(16)).also {
@@ -162,7 +162,7 @@ internal class TrackingSyncRuntime internal constructor(
 
     private fun publishOptions(value: TrackingSyncOptions) {
         val current = TrackingSyncStatusStore.status.value
-        TrackingSyncStatusStore.publish(current.copy(enabled = value.enabled, paused = value.paused,
+        TrackingSyncStatusStore.publish(current.copy(enabled = value.enabled, paused = value.suspended,
             custody = if (value.running && value.remote) current.custody else 0))
     }
 
@@ -224,7 +224,7 @@ internal class TrackingSyncRuntime internal constructor(
         TrackingSyncStatusStore.update { current ->
             applied = current.pairing in UNDETERMINED
             if (!applied) current else current.copy(
-                enabled = options.enabled, paused = options.paused, pairing = local.pairing,
+                enabled = options.enabled, paused = options.suspended, pairing = local.pairing,
                 mutualAt = local.mutualAt, peerCoverageAt = local.peerCoverageAt, offline = offline(),
                 pending = local.pending, custody = local.custody,
                 actionable = _relayNotice.value.takeIf { !options.ip },
@@ -239,7 +239,7 @@ internal class TrackingSyncRuntime internal constructor(
     private fun publishFailure(fenced: Boolean) {
         val options = _options.value
         TrackingSyncStatusStore.update { current ->
-            current.copy(enabled = options.enabled, paused = options.paused, transferring = false,
+            current.copy(enabled = options.enabled, paused = options.suspended, transferring = false,
                 pairing = if (fenced) SyncPairing.RESET_REQUIRED else SyncPairing.UNAVAILABLE,
                 actionable = if (fenced) RESET_FAILURE else START_FAILURE)
         }
@@ -275,8 +275,6 @@ internal class TrackingSyncRuntime internal constructor(
         scheduler.cancel(RECOVERY_JOB)
         scheduler.cancel(IMMEDIATE_JOB)
         backgroundPass.get()?.cancelAndJoin()
-        activationPoll?.cancelAndJoin()
-        activationPoll = null
         foreground?.cancelAndJoin()
         foreground = null
         secure?.clearRecordActivity()
@@ -500,7 +498,6 @@ internal class TrackingSyncRuntime internal constructor(
     fun setForeground(owner: String, value: Boolean) {
         if (value) {
             foregroundOwners += owner
-            relayActivation.enter()
             stop?.cancel()
             start()
         } else {
@@ -509,9 +506,6 @@ internal class TrackingSyncRuntime internal constructor(
             stop = scope.launch {
                 delay(900)
                 if (foregroundOwners.isEmpty()) {
-                    relayActivation.leave()
-                    activationPoll?.cancelAndJoin()
-                    activationPoll = null
                     foreground?.cancelAndJoin()
                     foreground = null
                     secure?.clearRecordActivity()
@@ -621,6 +615,20 @@ internal class TrackingSyncRuntime internal constructor(
         val listenerWork = SupervisorJob(currentCoroutineContext()[Job])
         val socket = OpaqueSocketTransport(observe = observe)
         val coordinator = PreviewCoordinator(observe)
+        // Eligibility is keyed by the retained route. Wakes and network changes do not restart the idle timer.
+        val mutedRoute = MutableStateFlow<MutedRelayRoute?>(null)
+        val mutedWorker = launch {
+            mutedRoute.collectLatest { route ->
+                if (route != null) {
+                    drainMutedRelay {
+                        if (!_options.value.running || !_options.value.remote) RelayInboxSlice.STOPPED
+                        else if (!networkEligible()) RelayInboxSlice.RETRY
+                        else route.port.mutedInboxSlice(replica, route.peer, route.generation)
+                    }
+                    request() // A verified resume can now use ordinary coordination.
+                }
+            }
+        }
         val connectionCallback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) = requestNow()
             override fun onLost(network: Network) = requestNow()
@@ -679,6 +687,7 @@ internal class TrackingSyncRuntime internal constructor(
                 val productive = passLock.withLock {
                     val peer = withContext(Dispatchers.IO) { replica.activeRelationshipOrNull() }
                     if (peer == null) {
+                        mutedRoute.value = null
                         if (syncClock() >= nextRelaySetup) {
                             nextRelaySetup = syncClock() + IDLE_INTERVAL
                             prepareRelay()
@@ -697,19 +706,9 @@ internal class TrackingSyncRuntime internal constructor(
                     if (retryIp.getAndSet(false)) coordinator.retryDirect()
                     val outcome = coordinator.advance(replica, direct, carrier, pollDue = true, checkDirect = true)
                     update(replica, peer, outcome)
-                    if (carrier != null && _options.value.running && carrier.hasRoute(peer) && networkEligible() &&
-                        !replica.peerAllows(peer, SyncTransport.RELAY) && foregroundOwners.isNotEmpty() &&
-                        relayActivation.consume()) {
-                        activationPoll = scope.launch {
-                            try {
-                                if (_options.value.running && networkEligible())
-                                    withTimeoutOrNull(8_000L) { carrier.activationPoll(replica) }
-                            }
-                            catch (cancel: CancellationException) { throw cancel }
-                            catch (_: Exception) { /* A future real activation may retry. */ }
-                            finally { request() }
-                        }
-                    }
+                    mutedRoute.value = if (_options.value.remote && !replica.peerAllows(peer, SyncTransport.RELAY)) {
+                        relay.mutedRouteGeneration(peer)?.let { MutedRelayRoute(relay, peer, it) }
+                    } else null
                     outcome.directProgress || outcome.receivedViaRelay > 0 || outcome.relayReceipts > 0 ||
                         outcome.custody > previousCustody && outcome.pending > outcome.custody
                 }
@@ -718,6 +717,7 @@ internal class TrackingSyncRuntime internal constructor(
                 if (withTimeoutOrNull(wait) { wake.receive() } != null) cooldown = ACTIVE_INTERVAL
             }
         } finally {
+            mutedWorker.cancel()
             listenerWork.cancel()
             socket.close()
             connections.unregisterNetworkCallback(connectionCallback)
@@ -739,7 +739,7 @@ internal class TrackingSyncRuntime internal constructor(
         _pairedName.value = peer?.let { replica.peerDeviceName(it) }
         _preview.value = peer?.takeUnless { approved }?.let { replica.mergePreview(it) }
         TrackingSyncStatusStore.publish(TrackingSyncStatus(
-            enabled = current.enabled, paused = current.paused, offline = offline(),
+            enabled = current.enabled, paused = current.suspended, offline = offline(),
             pairing = when { peer == null -> SyncPairing.ABSENT; approved -> SyncPairing.PAIRED; else -> SyncPairing.LINKING },
             transferring = current.running && recordActivityRemaining(replica.transferAt.value, syncClock()) > 0,
             pending = result?.pending ?: 0, custody = result?.custody ?: 0,

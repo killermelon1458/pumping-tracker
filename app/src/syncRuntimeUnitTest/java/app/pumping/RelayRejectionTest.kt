@@ -445,8 +445,8 @@ class RelayRejectionTest {
         a.preview.probe(peer, direct)
         assertTrue(a.preview.peerAllows(peer, app.pumping.sync.preview.SyncTransport.RELAY))
         val before = b.preview.sessionCount()
-        repeat(8) { record() }
-        repeat(4) { sender.cycle(a.preview, submitPending = true, pollInbox = false, checkProgress = false) }
+        repeat(12) { record() }
+        repeat(6) { sender.cycle(a.preview, submitPending = true, pollInbox = false, checkProgress = false) }
         mask = 1
         sender.disable()
         assertFalse(sender.cycle(a.preview))
@@ -458,13 +458,18 @@ class RelayRejectionTest {
         mask = 3
         sender.enable(origin)
         sender.cycle(a.preview, submitPending = false, pollInbox = false, checkProgress = false)
-        receiver.activationPoll(b.preview)
-        assertFalse(b.preview.peerAllows(peer, app.pumping.sync.preview.SyncTransport.RELAY))
-        assertEquals(before + 6, b.preview.sessionCount())
-        assertEquals(8, a.preview.pending(peer).size)
-        receiver.activationPoll(b.preview)
+        val receiverGeneration = requireNotNull(receiver.mutedRouteGeneration(peer))
+        val slices = mutableListOf<app.pumping.sync.preview.RelayInboxSlice>()
+        app.pumping.sync.preview.drainMutedRelay {
+            receiver.mutedInboxSlice(b.preview, peer, receiverGeneration).also {
+                slices += it
+                check(slices.size <= 8)
+            }
+        }
         assertTrue(b.preview.peerAllows(peer, app.pumping.sync.preview.SyncTransport.RELAY))
-        assertEquals(before + 8, b.preview.sessionCount())
+        assertEquals(before + 12, b.preview.sessionCount())
+        assertEquals(12, a.preview.pending(peer).size)
+        assertEquals(6, slices.count { it == app.pumping.sync.preview.RelayInboxSlice.PROGRESSED })
         repeat(9) { receiver.cycle(b.preview); sender.cycle(a.preview) }
         assertTrue(a.preview.pending(peer).isEmpty())
         assertTrue(b.preview.deferredApplicationReceipts(peer).isEmpty())
@@ -481,12 +486,12 @@ class RelayRejectionTest {
         mask = 3
         sender.enable(origin)
         sender.cycle(a.preview, submitPending = false, pollInbox = false, checkProgress = false)
-        receiver.activationPoll(b.preview)
+        receiver.mutedInboxSlice(b.preview, peer, receiverGeneration)
         assertFalse(b.preview.peerAllows(peer, app.pumping.sync.preview.SyncTransport.RELAY))
         otherMask = 3
         receiver.enable(origin)
-        receiver.activationPoll(b.preview)
-        sender.activationPoll(a.preview)
+        receiver.mutedInboxSlice(b.preview, peer, receiverGeneration)
+        sender.mutedInboxSlice(a.preview, peer, requireNotNull(sender.mutedRouteGeneration(peer)))
         assertTrue(a.preview.peerAllows(peer, app.pumping.sync.preview.SyncTransport.RELAY))
         assertTrue(b.preview.peerAllows(peer, app.pumping.sync.preview.SyncTransport.RELAY))
     }
@@ -515,12 +520,12 @@ class RelayRejectionTest {
         assertEquals(0, b.preview.sessionCount())
 
         mailbox.failAck = true
-        relay.cycle(submitPending = false, pollInbox = true, checkProgress = false, activation = true)
+        relay.cycle(submitPending = false, pollInbox = true, checkProgress = false, mutedDrain = true)
         assertEquals(1, mailbox.queue.size)
         assertEquals(1, b.preview.sessionCount())
         val receipt = b.preview.deferredApplicationReceipts(peer).single().first
         mailbox.failAck = false
-        relay.cycle(submitPending = false, pollInbox = true, checkProgress = false, activation = true)
+        relay.cycle(submitPending = false, pollInbox = true, checkProgress = false, mutedDrain = true)
         assertTrue(mailbox.queue.isEmpty())
         assertEquals(1, b.preview.sessionCount())
         assertEquals(receipt, b.preview.deferredApplicationReceipts(peer).single().first)

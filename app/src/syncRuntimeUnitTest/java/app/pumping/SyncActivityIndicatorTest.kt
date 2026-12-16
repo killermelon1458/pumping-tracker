@@ -238,7 +238,7 @@ class SyncActivityIndicatorTest {
         val collector = backgroundScope.launch {
             observeRecordActivity(a.transferAt, ::syncClock) { active ->
                 transitions += compactSyncLabel(
-                    TrackingSyncStatus(pairing = SyncPairing.PAIRED, mutualAt = a.lastReconciliation.value, transferring = active),
+                    TrackingSyncStatus(enabled = true, pairing = SyncPairing.PAIRED, mutualAt = a.lastReconciliation.value, transferring = active),
                     System.currentTimeMillis(), Settings(),
                 )
             }

@@ -71,7 +71,7 @@ internal class TransportIntentStore(private val db: SupportSQLiteDatabase) {
         }
 
     fun write(peer: String, dataset: String, state: IntentState) {
-        db.execSQL("INSERT OR REPLACE INTO transport_intent VALUES (?,?,?,?,?,?,?,?)", arrayOf(peer, dataset,
+        db.execSQL("INSERT OR REPLACE INTO transport_intent VALUES (?,?,?,?,?,?,?,?)", arrayOf<Any>(peer, dataset,
             state.revision, state.enabled, state.peerRevision, state.peerSupported, state.peerEnabled, state.acknowledged))
     }
 
@@ -103,24 +103,5 @@ internal class TransportIntentStore(private val db: SupportSQLiteDatabase) {
     fun clearDeferred(peer: String, dataset: String, packet: UUID) {
         db.execSQL("DELETE FROM transport_deferred_receipt WHERE peer=? AND dataset=? AND packet=?",
             arrayOf(peer, dataset, packet.toString()))
-    }
-}
-
-/** Owned by the main-thread activity lifecycle; listener/job wakes do not call enter. */
-internal class ForegroundRelayActivation {
-    private var active = false
-    private var available = false
-
-    fun enter() {
-        if (!active) available = true
-        active = true
-    }
-
-    fun leave() { active = false; available = false }
-
-    fun consume(): Boolean {
-        if (!active || !available) return false
-        available = false
-        return true
     }
 }
