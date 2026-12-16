@@ -1,0 +1,65 @@
+name: Bug report
+description: Report incorrect, broken or unexpected behavior.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a problem. Do not paste credentials, tokens, private keys, personal records (including feeding, pumping and other health data) or unredacted logs. Share only the sanitized excerpts needed to understand the problem.
+  - type: input
+    id: version
+    attributes:
+      label: Affected version or commit
+      description: Output of the project's version command, a release tag or a commit. Write "unknown" if you cannot tell.
+      placeholder: "e.g. 1.4.2, v1.4.2, a1b2c3d, or unknown"
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Relevant platform details only, such as operating system, runtime, device, browser or tool versions. Include agent CLI versions only when an agent was involved.
+      placeholder: "e.g. Linux x86_64, Python 3.12"
+    validations:
+      required: false
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: What happened instead, including any error message.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce or context
+      description: Steps that reproduce the problem, or the circumstances in which it occurred if it cannot be reproduced reliably.
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: false
+  - type: input
+    id: occurred
+    attributes:
+      label: Approximate date and time
+      description: When the problem occurred, with time zone, if timing is relevant.
+      placeholder: "e.g. 2026-01-15 14:30 UTC"
+    validations:
+      required: false
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Additional evidence
+      description: Sanitized log excerpts, screenshots or other supporting material.
+    validations:
+      required: false

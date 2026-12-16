@@ -1,0 +1,21 @@
+name: General issue
+description: Anything that is not a bug report or feature request, such as a question, task or documentation note.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include credentials, tokens, private records or unredacted logs.
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: A concise description of the issue.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Optional background, links to related issues or commits, or other relevant information.
+    validations:
+      required: false
