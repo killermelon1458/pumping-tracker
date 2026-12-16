@@ -34,6 +34,7 @@ class RelayMigrationTest {
         var healthCalls = 0
         var deletionCalls = 0
         var ordinary = 0
+        var disableCalls = 0
         override val routeChanges = emptyFlow<Unit>()
         override fun registration() = when (phase) {
             RelayDeletion.PENDING -> RelayRegistration.DELETION_PENDING
@@ -67,7 +68,7 @@ class RelayMigrationTest {
         }
         override fun enabled() = false
         override suspend fun enable(server: String, retryUnconfirmed: Boolean) { ordinary++ }
-        override suspend fun disable() = Unit
+        override suspend fun disable() { disableCalls++ }
         override fun hasRoute(peer: RelationshipId) = false
         override suspend fun invite(): RelayHint? = null
         override suspend fun approve(peer: RelationshipId, hint: RelayHint?, responding: Boolean): RelayHint? = null
@@ -135,6 +136,7 @@ class RelayMigrationTest {
         assertEquals(target.origin, runtime.options.value.relayOrigin)
         assertTrue(target.registered)
         assertEquals(0, target.deletionCalls)
+        assertTrue(target.disableCalls > 0)
         assertEquals(0, target.ordinary)
     }
 }

@@ -370,7 +370,12 @@ internal class TrackingSyncRuntime internal constructor(
             val remote = before.remote && destination.deletion() == RelayDeletion.NONE
             val selected = before.copy(relayOrigin = origin, remote = remote,
                 paused = before.paused || !remote && !before.ip)
-            withContext(NonCancellable) { saveOptions(selected) }
+            withContext(NonCancellable) {
+                // Legacy inactive slots can still have their carrier enabled bit set. A deliberate
+                // migration must revalidate the destination registration before its first use.
+                destination.disable()
+                saveOptions(selected)
+            }
             refreshRelayInventory()
             RelayServerChange.CHANGED
         } finally {
