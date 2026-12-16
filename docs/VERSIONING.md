@@ -102,6 +102,7 @@ Version| Version code
 1.6.19-dev| 46 (integrated GUI track and primary synchronization corrections; 1.6.16-gui to 1.6.18-gui, codes 43 to 45, are the independent GUI line)
 1.6.20-dev| 47 (GIR-01 relay rejection handling on the integrated 1.6.19 baseline)
 1.6.21-dev| 48 (authenticated relay deletion and record-driven synchronization indicator)
+1.6.22-dev| 49 (independent relay server migration and trusted reconnection)
 
 Development and beta builds of the same revision may share a version code because their Android application IDs differ.
 

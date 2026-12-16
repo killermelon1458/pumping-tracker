@@ -22,7 +22,6 @@ import app.pumping.observability.ResultCode
 import app.pumping.sync.SyncPairing
 import app.pumping.sync.TrackingSyncStatus
 import app.pumping.sync.TrackingSyncStatusStore
-import app.pumping.sync.syncHash
 import app.pumping.sync.transport.AndroidIpDiscovery
 import app.pumping.sync.transport.OpaqueRoute
 import app.pumping.sync.transport.OpaqueSocketTransport
@@ -83,7 +82,13 @@ private const val START_FAILURE = "Synchronization could not start. Retry, or re
 private const val RESET_FAILURE = "Reset the synchronization identity before pairing again."
 
 /** Android scheduling and UI ownership for the existing secure coordinator. */
-internal class TrackingSyncRuntime private constructor(private val app: PumpingApp) {
+internal class TrackingSyncRuntime internal constructor(
+    private val app: PumpingApp,
+    private val relayProvider: (String) -> PreviewRelayPort,
+) {
+    private constructor(app: PumpingApp) : this(app, { origin ->
+        requireNotNull(previewRelay(app, app.observability::connection, trackingRelaySlot(origin)))
+    })
     private val optionsFile = app.getSharedPreferences("tracking-sync-v1", Context.MODE_PRIVATE)
     private val _options = MutableStateFlow(readOptions())
     val options = _options.asStateFlow()
@@ -102,13 +107,18 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val observe = app.observability::connection
-    private fun relayFor(origin: String) =
-        requireNotNull(previewRelay(app, observe, "track" + syncHash(origin).take(11)))
+    private fun relayFor(origin: String) = relayProvider(origin)
     private var relay = relayFor(_options.value.relayOrigin)
     private val _relayDeletion = MutableStateFlow(relay.deletion())
     val relayDeletion = _relayDeletion.asStateFlow()
     private val _canDeleteRelay = MutableStateFlow(relay.hasRegistration())
     val canDeleteRelay = _canDeleteRelay.asStateFlow()
+    private val _relayRegistration = MutableStateFlow(relay.registration())
+    val relayRegistration = _relayRegistration.asStateFlow()
+    private val _relayRepair = MutableStateFlow(RelayRepairStatus.IDLE)
+    val relayRepair = _relayRepair.asStateFlow()
+    private val _relayInventory = MutableStateFlow<List<RelayRegistrationSummary>>(emptyList())
+    val relayInventory = _relayInventory.asStateFlow()
     private val passLock = Mutex()
     private val configurationLock = Mutex()
     private val backgroundPass = java.util.concurrent.atomic.AtomicReference<Job?>(null)
@@ -229,8 +239,10 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
 
     suspend fun configure(value: TrackingSyncOptions) = configurationLock.withLock {
         val deletion = relay.deletion()
-        if (deletion == RelayDeletion.PENDING || deletion == RelayDeletion.CONFIRMED) {
-            require(value.relayOrigin == _options.value.relayOrigin)
+        if (value.relayOrigin != _options.value.relayOrigin) {
+            // Explicit migration handles credential validation and old-server deletion.
+            require(!(_options.value.running && _options.value.remote) &&
+                relay.registration() in setOf(RelayRegistration.NEVER, RelayRegistration.DELETED))
         }
         val targetDeletion = if (value.relayOrigin == _options.value.relayOrigin) deletion
             else relayFor(value.relayOrigin).deletion()
@@ -260,6 +272,10 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
     }
 
     suspend fun deleteRelayData(origin: String) = configurationLock.withLock {
+        deleteSelectedRelay(origin)
+    }
+
+    private suspend fun deleteSelectedRelay(origin: String) {
         require(origin == _options.value.relayOrigin)
         withContext(NonCancellable) {
             if (relay.deletion() == RelayDeletion.NONE) {
@@ -282,7 +298,17 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
             if (relay.deletion() == RelayDeletion.CONFIRMED) passLock.withLock { finishRelayDeletion() }
         }
         val target = relay
-        if (target.deletion() != RelayDeletion.PENDING) return@withLock
+        if (target.deletion() != RelayDeletion.PENDING) return
+        try { attemptRelayDeletion(target, origin) }
+        finally {
+            withContext(NonCancellable) {
+                publishRelayDeletion()
+                passLock.withLock { finishRelayDeletion() }
+            }
+        }
+    }
+
+    private suspend fun attemptRelayDeletion(target: PreviewRelayPort, origin: String) {
         try {
             // LAN passes have resumed. This one explicit request uses the fenced registration only.
             withTimeoutOrNull(12_000L) { target.confirmDeletion(origin) }
@@ -290,22 +316,121 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
             throw cancel
         } catch (_: Exception) {
             // Ambiguous or rejected requests leave the credential and fence in place.
-        } finally {
-            withContext(NonCancellable) {
-                publishRelayDeletion()
-                if (target.deletion() == RelayDeletion.CONFIRMED) passLock.withLock { finishRelayDeletion() }
-            }
         }
     }
 
     private suspend fun finishRelayDeletion() {
-        relay.finishDeletion { SecurePreview.discardRelayAttempts(app, it) }
+        if (relay.deletion() == RelayDeletion.CONFIRMED) {
+            relay.finishDeletion { SecurePreview.discardRelayAttempts(app, it) }
+        }
         publishRelayDeletion()
     }
 
     private fun publishRelayDeletion() {
         _relayDeletion.value = relay.deletion()
         _canDeleteRelay.value = relay.hasRegistration()
+        _relayRegistration.value = relay.registration()
+    }
+
+    suspend fun refreshRelayInventory() {
+        _relayInventory.value = scanRelayInventory(app, observe)
+    }
+
+    suspend fun changeRelayServer(expectedOrigin: String, raw: String): RelayServerChange = configurationLock.withLock {
+        val before = _options.value
+        require(before.relayOrigin == expectedOrigin)
+        val origin = relayOrigin(raw)
+        if (origin == expectedOrigin) return@withLock RelayServerChange.CHANGED
+        val destination = relayFor(origin)
+        if (destination.deletion() in setOf(RelayDeletion.PENDING, RelayDeletion.CONFIRMED)) {
+            return@withLock RelayServerChange.DESTINATION_CLEANUP_REQUIRED
+        }
+        if (relay.registration() !in setOf(RelayRegistration.NEVER, RelayRegistration.DELETED) ||
+            before.running && before.remote) {
+            // Explicit unauthenticated preflight before destroying any old registration.
+            val reachable = try { withTimeoutOrNull(6_000L) { destination.checkServer(origin) } == true }
+                catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { false }
+            if (!reachable) return@withLock RelayServerChange.DESTINATION_UNREACHABLE
+        }
+
+        // A registration may have completed during preflight. Drain ordinary work before classifying the old slot.
+        try {
+            val oldRegistration = withContext(NonCancellable) {
+                _options.value = before.withoutRelay()
+                stopPasses()
+                passLock.withLock { relay.registration() }
+            }
+            if (oldRegistration !in setOf(RelayRegistration.NEVER, RelayRegistration.DELETED)) {
+                if (!relay.hasRegistration() && relay.deletion() != RelayDeletion.CONFIRMED) {
+                    return@withLock RelayServerChange.OLD_REGISTRATION_UNAVAILABLE
+                }
+                deleteSelectedRelay(expectedOrigin)
+                if (relay.deletion() != RelayDeletion.DELETED) return@withLock RelayServerChange.CLEANUP_REQUIRED
+            }
+            val remote = before.remote && destination.deletion() == RelayDeletion.NONE
+            val selected = before.copy(relayOrigin = origin, remote = remote,
+                paused = before.paused || !remote && !before.ip)
+            withContext(NonCancellable) { saveOptions(selected) }
+            refreshRelayInventory()
+            RelayServerChange.CHANGED
+        } finally {
+            if (_options.value.relayOrigin == expectedOrigin && relay.deletion() == RelayDeletion.NONE) {
+                // No deletion fence was committed. Preserve the old preferences, including on cancellation.
+                withContext(NonCancellable) { saveOptions(before) }
+            }
+        }
+    }
+
+    suspend fun cleanInactiveRelay(origin: String) = configurationLock.withLock {
+        require(origin == relayOrigin(origin) && origin != _options.value.relayOrigin)
+        val target = relayFor(origin)
+        require(target.configuredOrigin() == origin)
+        withContext(NonCancellable) {
+            if (target.deletion() == RelayDeletion.NONE) target.beginDeletion(origin)
+        }
+        try {
+            if (target.deletion() == RelayDeletion.PENDING) attemptRelayDeletion(target, origin)
+        } finally {
+            withContext(NonCancellable) {
+                if (target.deletion() == RelayDeletion.CONFIRMED) {
+                    target.finishDeletion { SecurePreview.discardRelayAttempts(app, it) }
+                }
+                refreshRelayInventory()
+            }
+        }
+    }
+
+    suspend fun offerRelayRepair(): RelayRepairCode = passLock.withLock {
+        val replica = instance()
+        val peer = requireNotNull(withContext(Dispatchers.IO) { replica.activeRelationshipOrNull() })
+        val carrier = requireNotNull(prepareRelay())
+        val offer = withTimeoutOrNull(8_000L) { carrier.issueRepair(replica, peer) }
+        _relayRepair.value = carrier.repairStatus(peer)
+        requestNow()
+        requireNotNull(offer)
+    }
+
+    suspend fun submitRelayRepair(raw: String, qr: Boolean) = passLock.withLock {
+        val code = if (qr) RelayRepairCode.decode(raw, _options.value.relayOrigin).code else RelayRepairCode.manual(raw)
+        val replica = instance()
+        val peer = requireNotNull(withContext(Dispatchers.IO) { replica.activeRelationshipOrNull() })
+        val carrier = requireNotNull(prepareRelay())
+        check(withTimeoutOrNull(12_000L) { carrier.redeemRepair(replica, peer, code); true } == true)
+        _relayRepair.value = carrier.repairStatus(peer)
+        requestNow()
+    }
+
+    suspend fun cancelRelayRepair() = passLock.withLock {
+        relay.cancelRepair()
+        _relayRepair.value = relay.repairStatus(null)
+        request()
+    }
+
+    suspend fun retryRelayRepairCleanup() = passLock.withLock {
+        val carrier = requireNotNull(prepareRelay())
+        withTimeoutOrNull(8_000L) { carrier.retryRouteCleanup(force = true) }
+        _relayRepair.value = carrier.repairStatus(null)
+        request()
     }
 
     suspend fun reactivateRelay(origin: String) = configurationLock.withLock {
@@ -319,14 +444,19 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
 
     private suspend fun applyOptions(value: TrackingSyncOptions) {
         val sameOrigin = _options.value.relayOrigin == value.relayOrigin
-        _options.value = value
+        _options.value = if (sameOrigin) value else value.copy(remote = false)
         _checks.value = emptyMap()
-        publishOptions(value)
+        publishOptions(_options.value)
         stopPasses()
         passLock.withLock {
             if (!value.remote || !value.enabled || relay.configuredOrigin()?.let { it != value.relayOrigin } == true)
                 relay.disable()
-            if (!sameOrigin) relay = relayFor(value.relayOrigin)
+            if (!sameOrigin) {
+                relay = relayFor(value.relayOrigin)
+                _relayRepair.value = RelayRepairStatus.IDLE
+            }
+            _options.value = value
+            publishOptions(value)
             publishRelayDeletion()
         }
         scheduleRecovery()
@@ -347,7 +477,6 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
     }
 
     /** The relay this installation is registered with, if any. Local storage only; never contacts the relay. */
-    suspend fun registeredRelayOrigin(): String? = passLock.withLock { runCatching { relay.configuredOrigin() }.getOrNull() }
 
     fun setForeground(owner: String, value: Boolean) {
         if (value) {
@@ -413,6 +542,11 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
 
     private suspend fun prepareRelay(): PreviewRelayPort? {
         if (!_options.value.running || !networkEligible()) return null
+        if (relay.registration() in setOf(RelayRegistration.DENIED, RelayRegistration.UNREADABLE)) {
+            _relayNotice.value = "The current relay registration is unavailable. Review it in Advanced."
+            publishRelayDeletion()
+            return null
+        }
         if (relay.enabled() && relay.configuredOrigin() == _options.value.relayOrigin) {
             try { withTimeoutOrNull(2_000L) { relay.retryRouteCleanup() } }
             catch (cancel: CancellationException) { throw cancel }
@@ -430,6 +564,7 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
             _relayNotice.value = "The relay did not confirm setup. Check the connection before retrying registration."
             null
         } catch (_: Exception) {
+            publishRelayDeletion()
             _relayNotice.value = "Remote sync is unavailable. Check the relay address or connection."
             null
         }
@@ -551,6 +686,8 @@ internal class TrackingSyncRuntime private constructor(private val app: PumpingA
 
     private suspend fun update(replica: SecurePreview, peer: RelationshipId?, result: PreviewCoordinator.Outcome?) {
         val current = _options.value
+        _relayRepair.value = relay.repairStatus(peer)
+        publishRelayDeletion()
         val approved = peer?.let { replica.isAuthorized(it) } == true
         if (peer != null && approved) replica.loadTrackingStatus(peer)
         _pairedName.value = peer?.let { replica.peerDeviceName(it) }

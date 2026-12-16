@@ -12,7 +12,12 @@ import app.pumping.data.newId
 import app.pumping.observability.ObservationEvent
 import app.pumping.sync.installSyncTriggers
 import app.pumping.sync.preview.CheckpointRequest
+import app.pumping.sync.preview.OperationalPreviewRelay
+import app.pumping.sync.preview.RelayDeletion
 import app.pumping.sync.preview.RelayDisposition
+import app.pumping.sync.preview.RelayRepairCode
+import app.pumping.sync.preview.RelayRepairStatus
+import app.pumping.sync.preview.relayOrigin
 import app.pumping.sync.preview.SecurePreview
 import app.pumping.sync.preview.SecureRelay
 import app.pumping.sync.preview.TrackingCheckpointTransfer
@@ -31,6 +36,8 @@ import kotlinx.serialization.json.JsonObject
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assume.assumeTrue
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -105,17 +112,23 @@ class RelayRejectionTest {
     /** Pair and approve Merge on both replicas so records and progress are authorized in both directions. */
     @Before fun pair() = runBlocking {
         a = replica(); b = replica()
-        val response = requireNotNull(b.preview.approvePhysicallyScanned(b.preview.inspect(a.preview.invitation())).response)
-        peer = a.preview.approvePhysicallyScanned(a.preview.inspect(response)).relationship
+        peer = trust(a, b)
+    }
+
+    private suspend fun trust(first: Replica, second: Replica): RelationshipId {
+        val response = requireNotNull(second.preview.approvePhysicallyScanned(
+            second.preview.inspect(first.preview.invitation())).response)
+        val relationship = first.preview.approvePhysicallyScanned(first.preview.inspect(response)).relationship
         val direct = object : OpaqueRoute {
             override val kind = RouteKind.IP
-            override suspend fun exchange(message: ByteArray) = b.preview.receive(message)
+            override suspend fun exchange(message: ByteArray) = second.preview.receive(message)
         }
-        a.preview.reconcileDirect(peer, direct)
-        a.preview.approveMerge(peer, requireNotNull(a.preview.mergePreview(peer)).stamp)
-        b.preview.approveMerge(peer, requireNotNull(b.preview.mergePreview(peer)).stamp)
-        a.preview.reconcileDirect(peer, direct)
-        assertTrue(a.preview.isAuthorized(peer) && b.preview.isAuthorized(peer))
+        first.preview.reconcileDirect(relationship, direct)
+        first.preview.approveMerge(relationship, requireNotNull(first.preview.mergePreview(relationship)).stamp)
+        second.preview.approveMerge(relationship, requireNotNull(second.preview.mergePreview(relationship)).stamp)
+        first.preview.reconcileDirect(relationship, direct)
+        assertTrue(first.preview.isAuthorized(relationship) && second.preview.isAuthorized(relationship))
+        return relationship
     }
 
     @After fun close() { databases.forEach { it.close() } }
@@ -261,6 +274,139 @@ class RelayRejectionTest {
         })
         assertEquals(appliedAt, b.preview.transferAt.value)
         assertEquals(1, b.preview.sessionCount())
+    }
+
+    /**
+     * Optional two-origin lab with the deployed-compatible server implementation and a test CA.
+     * The origins are required to be loopback; a normal unit run never contacts a server.
+     */
+    @Test fun disposableHttpsRelaysRepairAnExistingCaregiverWithOnlyAQRCodeOrLinkCode() = runBlocking {
+        val primary = System.getenv("PUMPING_RELAY_LAB_A")
+        val other = System.getenv("PUMPING_RELAY_LAB_B")
+        val trust = System.getenv("PUMPING_RELAY_LAB_TRUST")
+        assumeTrue(primary != null && other != null && trust != null)
+        val origin = relayOrigin(requireNotNull(primary))
+        val alternate = relayOrigin(requireNotNull(other))
+        require(origin != alternate && listOf(origin, alternate).all {
+            java.net.URI(it).host in setOf("localhost", "127.0.0.1")
+        })
+        val trustProperty = "javax.net.ssl.trustStore"
+        val passwordProperty = "javax.net.ssl.trustStorePassword"
+        val previousTrust = System.getProperty(trustProperty)
+        val previousPassword = System.getProperty(passwordProperty)
+        System.setProperty(trustProperty, requireNotNull(trust))
+        System.setProperty(passwordProperty, "changeit")
+        val protector = JcaAesGcmKeyProtector(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())
+        fun port(slot: String) = OperationalPreviewRelay(context, {}, slot, protector)
+        var sender = port("arqslaba")
+        var receiver = port("arqslabb")
+        val wrongOrigin = port("arqslabc")
+        val outsider = port("arqslabd")
+        val senderFingerprint = a.preview.fingerprint()
+        val receiverFingerprint = b.preview.fingerprint()
+        try {
+            sender.enable(origin)
+            receiver.enable(origin)
+            wrongOrigin.enable(alternate)
+            val direct = object : OpaqueRoute {
+                override val kind = RouteKind.IP
+                override suspend fun exchange(message: ByteArray) = b.preview.receive(message, receiver)
+            }
+            assertTrue(a.preview.enrollRelay(peer, direct, sender))
+            assertTrue(receiver.hasRoute(peer))
+
+            val stranger = replica()
+            val strangerPair = trust(stranger, replica())
+            outsider.enable(origin)
+            val misdirected = receiver.issueRepair(b.preview, peer)
+            outsider.redeemRepair(stranger.preview, strangerPair, misdirected.code)
+            outsider.cycle(stranger.preview, submitPending = true)
+            receiver.cycle(b.preview, submitPending = false, checkProgress = false)
+            assertTrue(receiver.hasRoute(peer)) // the verified existing route survives
+            assertFalse(outsider.hasRoute(strangerPair))
+            assertEquals(0, b.preview.sessionCount())
+            outsider.cancelRepair()
+            outsider.retryRouteCleanup(force = true)
+            receiver.cancelRepair()
+
+            record()
+            sender.cycle(a.preview, submitPending = true, pollInbox = false)
+            assertEquals(1, sender.custodyCount(a.preview, peer))
+            assertEquals(0, b.preview.sessionCount())
+
+            sender.beginDeletion(origin)
+            assertFalse(sender.cycle(a.preview))
+            assertTrue(sender.confirmDeletion(origin))
+            sender.finishDeletion { local ->
+                SecurePreview.discardRelayAttempts(context as PumpingApp, local)
+            }
+            assertEquals(RelayDeletion.DELETED, sender.deletion())
+            assertEquals(1, a.preview.pending(peer).size)
+            // An ordinary outgoing probe from B discovers the endpoint deleted by A.
+            assertFalse(receiver.sendConnectionTest(b.preview, peer, UUID.randomUUID()))
+            assertEquals(RelayRepairStatus.ROUTE_UNAVAILABLE, receiver.repairStatus(peer))
+            assertTrue(receiver.hasRegistration())
+
+            sender.allowRegistrationAfterDeletion()
+            sender.enable(origin)
+            val offer = receiver.issueRepair(b.preview, peer)
+            assertTrue(runCatching { wrongOrigin.redeemRepair(a.preview, peer, offer.code) }.isFailure)
+            assertFalse(wrongOrigin.hasRoute(peer))
+            assertTrue(runCatching { RelayRepairCode.decode(offer.qr(), alternate) }.isFailure)
+            sender.redeemRepair(a.preview, peer, RelayRepairCode.decode(offer.qr(), origin).code)
+            val senderActivity = a.preview.transferAt.value
+            val receiverActivity = b.preview.transferAt.value
+            val senderFreshness = a.preview.lastPeerCoverage.value to a.preview.lastReconciliation.value
+            val receiverFreshness = b.preview.lastPeerCoverage.value to b.preview.lastReconciliation.value
+            assertFalse(sender.hasRoute(peer))
+            assertFalse(receiver.hasRoute(peer))
+            assertEquals(0, b.preview.sessionCount())
+            sender.cycle(a.preview, submitPending = true) // proof only
+
+            // Reopen both ports with the same protected registration and pending attempt data.
+            sender = port("arqslaba")
+            receiver = port("arqslabb")
+            repeat(6) {
+                receiver.cycle(b.preview, submitPending = false, checkProgress = false)
+                sender.cycle(a.preview, submitPending = false, checkProgress = false)
+            }
+            assertTrue(sender.hasRoute(peer))
+            assertTrue(receiver.hasRoute(peer))
+            assertEquals(0, b.preview.sessionCount()) // no tracking transfer from the proof itself
+            assertEquals(senderActivity, a.preview.transferAt.value)
+            assertEquals(receiverActivity, b.preview.transferAt.value)
+            assertEquals(senderFreshness, a.preview.lastPeerCoverage.value to a.preview.lastReconciliation.value)
+            assertEquals(receiverFreshness, b.preview.lastPeerCoverage.value to b.preview.lastReconciliation.value)
+            assertEquals(senderFingerprint, a.preview.fingerprint())
+            assertEquals(receiverFingerprint, b.preview.fingerprint())
+            assertEquals(peer, a.preview.activeRelationshipOrNull())
+            assertEquals(peer, b.preview.activeRelationshipOrNull())
+
+            sender.cycle(a.preview)
+            receiver.cycle(b.preview)
+            sender.cycle(a.preview)
+            assertEquals(1, b.preview.sessionCount())
+            assertTrue(a.preview.pending(peer).isEmpty())
+
+            // Delete B this time. Repair solely with the human-transferable code, no scanner or direct exchange.
+            receiver.beginDeletion(origin)
+            assertTrue(receiver.confirmDeletion(origin))
+            receiver.finishDeletion {}
+            assertFalse(sender.sendConnectionTest(a.preview, peer, UUID.randomUUID()))
+            assertFalse(sender.hasRoute(peer))
+            receiver.allowRegistrationAfterDeletion()
+            receiver.enable(origin)
+            val manual = sender.issueRepair(a.preview, peer)
+            receiver.redeemRepair(b.preview, peer, manual.code.lowercase())
+            repeat(6) { receiver.cycle(b.preview); sender.cycle(a.preview) }
+            assertTrue(sender.hasRoute(peer) && receiver.hasRoute(peer))
+            assertEquals(1, b.preview.sessionCount())
+        } finally {
+            // All three credentials were created on isolated test servers in this run.
+            listOf(sender, receiver, wrongOrigin, outsider).forEach { port -> runCatching { port.removeTestIdentity() } }
+            if (previousTrust == null) System.clearProperty(trustProperty) else System.setProperty(trustProperty, previousTrust)
+            if (previousPassword == null) System.clearProperty(passwordProperty) else System.setProperty(passwordProperty, previousPassword)
+        }
     }
 
     @Test fun permanentRejectionsCannotHoldTheBoundedInboxWhileRecoverableFailuresRetry() = runBlocking {

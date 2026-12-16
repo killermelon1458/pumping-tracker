@@ -45,8 +45,9 @@ internal class RelayDeletionState(private val preferences: SharedPreferences) {
     suspend fun finish(discard: suspend (UUID) -> Unit) {
         check(status == RelayDeletion.CONFIRMED)
         discard(UUID.fromString(requireNotNull(preferences.getString("deletionEndpoint", null))))
-        // One slot owns only this registration. Keep the durable fence when clearing its route state.
-        check(preferences.edit().clear().putString("deletion", "deleted").commit())
+        val origin = requireNotNull(preferences.getString("deletionOrigin", null))
+        // One slot owns only this registration. Retain the fence and the non-secret origin for the inventory.
+        check(preferences.edit().clear().putString("deletion", "deleted").putString("catalogOrigin", origin).commit())
     }
 
     fun allowRegistration() {

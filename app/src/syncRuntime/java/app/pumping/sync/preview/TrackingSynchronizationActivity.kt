@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -22,6 +23,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -37,7 +39,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.delay
 import app.pumping.BuildConfig
@@ -102,6 +103,14 @@ class TrackingSynchronizationActivity : ComponentActivity() {
         val relayNotice by runtime.relayNotice.collectAsStateWithLifecycle()
         val deletion by runtime.relayDeletion.collectAsStateWithLifecycle()
         val canDeleteRelay by runtime.canDeleteRelay.collectAsStateWithLifecycle()
+        val registration by runtime.relayRegistration.collectAsStateWithLifecycle()
+        val repairStatus by runtime.relayRepair.collectAsStateWithLifecycle()
+        val relayInventory by runtime.relayInventory.collectAsStateWithLifecycle()
+        var migrationTarget by rememberSaveable { mutableStateOf<String?>(null) }
+        var inactiveDeleteOrigin by rememberSaveable { mutableStateOf<String?>(null) }
+        var reconnect by rememberSaveable { mutableStateOf(false) }
+        var repairCode by remember { mutableStateOf("") }
+        var repairOffer by remember { mutableStateOf<RelayRepairCode?>(null) }
         val deletionUnresolved = deletion == RelayDeletion.PENDING || deletion == RelayDeletion.CONFIRMED
         val remoteAvailable = deletion == RelayDeletion.NONE
         var deleteRelayOrigin by rememberSaveable { mutableStateOf<String?>(null) }
@@ -116,7 +125,9 @@ class TrackingSynchronizationActivity : ComponentActivity() {
         val pairedName by runtime.pairedName.collectAsStateWithLifecycle()
         // Not keyed on the saved value: autosave trims, and resetting the field mid-typing would drop a trailing space.
         var deviceName by rememberSaveable { mutableStateOf(options.deviceName) }
-        val registeredOrigin by produceState<String?>(null, options) { value = runtime.registeredRelayOrigin() }
+        LaunchedEffect(advanced, options.relayOrigin, registration) {
+            if (advanced) runtime.refreshRelayInventory()
+        }
         var unpair by rememberSaveable { mutableStateOf(false) }
         var resetIdentity by rememberSaveable { mutableStateOf(false) }
         var disable by rememberSaveable { mutableStateOf(false) }
@@ -196,6 +207,37 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                 notice = "Synchronization report saved."
             }
         }
+        fun redeemRepair(text: String, qr: Boolean) = run {
+            try {
+                runtime.submitRelayRepair(text, qr)
+                repairCode = ""
+                reconnect = false
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                notice = "Could not use this relay code. Check that both devices selected the same server, or ask the other device to create a fresh code."
+                reconnect = false
+            }
+        }
+        val repairScanner = rememberLauncherForActivityResult(ScanContract()) { result ->
+            result.contents?.let { redeemRepair(it, true) }
+        }
+        fun changeServer(destination: String) = run {
+            notice = when (runtime.changeRelayServer(options.relayOrigin, destination)) {
+                RelayServerChange.CHANGED -> "Relay server saved."
+                RelayServerChange.DESTINATION_UNREACHABLE -> "The new relay did not answer. The current server is still selected."
+                RelayServerChange.CLEANUP_REQUIRED -> "Old relay deletion is unconfirmed. Retry deletion before changing servers."
+                RelayServerChange.OLD_REGISTRATION_UNAVAILABLE -> "The old registration could not be recovered. The current server is still selected. Contact its operator privately."
+                RelayServerChange.DESTINATION_CLEANUP_REQUIRED -> "Finish the outstanding deletion for the destination in Relay registrations first."
+            }
+        }
+        fun chooseServer(destination: String) {
+            if (destination == options.relayOrigin) return
+            if (registration in setOf(RelayRegistration.NEVER, RelayRegistration.DELETED) &&
+                !(options.running && options.remote)) changeServer(destination)
+            else migrationTarget = destination
+        }
+
         val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
             setReview(result.contents?.let { PairingReview(it, false) })
             if (result.contents == null) notice = if (pairing.offered != null && pairing.offeredKind == OfferKind.INVITATION)
@@ -364,9 +406,32 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                 if (options.remote) CheckAction("Test remote connection to paired device", relayTest.enabled && !busy, relayTest.reason, checks[ConnectionCheck.RELAY_PEER]) {
                     run { runtime.testConnection(remote = true) }
                 }
+                if (options.remote && status.paired && !status.awaitingApproval) {
+                    when (repairStatus) {
+                        RelayRepairStatus.WAITING -> ReasonText("Waiting for the paired caregiver to verify this relay connection.")
+                        RelayRepairStatus.EXPIRED -> ReasonText("Relay reconnection expired. Ask the other device for a fresh code.")
+                        RelayRepairStatus.CLEANUP_PENDING -> ReasonText("A failed relay link is awaiting cleanup. Retry when the server is reachable.")
+                        RelayRepairStatus.ROUTE_UNAVAILABLE -> ReasonText("The previous relay route is unavailable. Reconnect to the existing caregiver.")
+                        RelayRepairStatus.RECONNECTED, RelayRepairStatus.IDLE -> Unit
+                    }
+                    if (repairStatus == RelayRepairStatus.WAITING) {
+                        if (repairOffer != null) SecondaryAction("Show link code again", !busy) { reconnect = true }
+                        SecondaryAction("Cancel relay reconnection", !busy) {
+                            run { runtime.cancelRelayRepair(); repairOffer = null; reconnect = false }
+                        }
+                    } else if (repairStatus == RelayRepairStatus.CLEANUP_PENDING) {
+                        SecondaryAction("Retry link cleanup", !busy && options.running) {
+                            run { runtime.retryRelayRepairCleanup() }
+                        }
+                    } else {
+                        SecondaryAction("Reconnect remote synchronization", !busy && options.running &&
+                            registration !in setOf(RelayRegistration.DENIED, RelayRegistration.UNREADABLE)) { reconnect = true }
+                    }
+                }
                 relayNotice?.let {
                     NoticeText(it)
-                    SecondaryAction("Retry remote setup", options.running && options.remote && !busy) { run { runtime.retryRelay() } }
+                    SecondaryAction("Retry remote setup", options.running && options.remote && !busy &&
+                        registration !in setOf(RelayRegistration.DENIED, RelayRegistration.UNREADABLE)) { run { runtime.retryRelay() } }
                 }
             }
             if (determined && (options.enabled || status.paired)) CardBlock(Modifier.testTag("sync-manage")) {
@@ -391,7 +456,7 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                     Icon(if (advanced) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, if (advanced) "Hide advanced" else "Show advanced")
                 }
                 if (advanced) {
-                    // Available before synchronization is enabled. Editing or saving never contacts the server.
+                    // Before registration, saving an address while sync is off stays local.
                     Text("ARQS relay server", fontWeight = FontWeight.SemiBold)
                     Text("Remote synchronization exchanges end‑to‑end encrypted updates through this ARQS server. You can use the default server or one you host.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -401,16 +466,12 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                         supportingText = { Text(typed.reason ?: "Default: $DEFAULT_ARQS_RELAY") })
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         SecondaryAction("Save address", !busy && !deletionUnresolved && typed.enabled && relayOrigin(server) != options.relayOrigin) {
-                            run { runtime.configure(options.copy(relayOrigin = relayOrigin(server))); notice = "Relay server saved." }
+                            chooseServer(relayOrigin(server))
                         }
                         if (options.relayOrigin != DEFAULT_ARQS_RELAY || server != DEFAULT_ARQS_RELAY) TextButton(enabled = !busy && !deletionUnresolved, onClick = {
                             server = DEFAULT_ARQS_RELAY
-                            run { runtime.configure(options.copy(relayOrigin = DEFAULT_ARQS_RELAY)); notice = "Default relay server restored." }
+                            chooseServer(DEFAULT_ARQS_RELAY)
                         }) { Text("Restore default") }
-                    }
-                    val target = if (typed.enabled) relayOrigin(server) else null
-                    registeredOrigin?.takeIf { target != null && it != target }?.let {
-                        ReasonText("This device's relay setup uses $it. Remote synchronization with a different server needs Reset synchronization identity first.")
                     }
                     CheckAction("Test relay server", typed.enabled && !busy, null, checks[ConnectionCheck.RELAY_SERVER]) {
                         run { runtime.testRelayServer(relayOrigin(server)) }
@@ -437,6 +498,34 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                             ReasonText("This device's live relay data was deleted at ${options.relayOrigin}. Remote sync is off.")
                             SecondaryAction("Set up remote synchronization again", !busy) {
                                 run { runtime.reactivateRelay(options.relayOrigin) }
+                            }
+                        }
+                    }
+                    if (relayInventory.any { it.origin != options.relayOrigin }) {
+                        HorizontalDivider()
+                        Text("Relay registrations", fontWeight = FontWeight.SemiBold)
+                        for (entry in relayInventory.filter { it.origin != options.relayOrigin }) {
+                            if (entry.origin == null) {
+                                ReasonText("An older registration could not be identified. Its stored files are kept.")
+                                continue
+                            }
+                            Text(entry.origin, style = MaterialTheme.typography.bodySmall)
+                            when (entry.state) {
+                                RelayRegistration.DELETION_PENDING, RelayRegistration.DELETION_CONFIRMED -> {
+                                    ReasonText(if (entry.state == RelayRegistration.DELETION_PENDING)
+                                        "Deletion is unconfirmed." else "Server deletion is confirmed. Local cleanup is pending.")
+                                    SecondaryAction("Retry cleanup", !busy) {
+                                        run { runtime.cleanInactiveRelay(entry.origin) }
+                                    }
+                                }
+                                RelayRegistration.ACTIVE, RelayRegistration.RETAINED, RelayRegistration.DENIED -> {
+                                    ReasonText("Stored registration. Ordinary sync uses the selected server.")
+                                    DestructiveAction("Delete stored relay data", !busy) { inactiveDeleteOrigin = entry.origin }
+                                }
+                                RelayRegistration.ENROLLING, RelayRegistration.UNREADABLE ->
+                                    ReasonText("This registration could not be verified. Its stored files are kept.")
+                                RelayRegistration.DELETED -> ReasonText("Deletion confirmed.")
+                                RelayRegistration.NEVER -> Unit
                             }
                         }
                     }
@@ -473,6 +562,66 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                 },
                 onClose = { pairing.qrOpen = false },
                 onCancelPairing = ::cancelPairing)
+        }
+        migrationTarget?.let { target ->
+            AlertDialog(
+                onDismissRequest = { migrationTarget = null },
+                title = { Text("Change relay server?") },
+                text = { Text("Pumping will check $target first, then delete this device's registration and live relay data at ${options.relayOrigin} if a registration exists. If deletion cannot be confirmed, the old server stays selected. Caregiver pairing, local network sync settings and tracking records stay on this device.") },
+                confirmButton = { TextButton(onClick = { migrationTarget = null; changeServer(target) }) { Text("Change server") } },
+                dismissButton = { TextButton(onClick = { migrationTarget = null }) { Text("Cancel") } },
+            )
+        }
+        inactiveDeleteOrigin?.let { origin ->
+            AlertDialog(
+                onDismissRequest = { inactiveDeleteOrigin = null },
+                title = { Text("Delete stored relay data?") },
+                text = { Text("Delete this device's registration and associated live data at $origin. The selected relay, caregiver pairing and tracking records stay as they are.") },
+                confirmButton = { TextButton(onClick = {
+                    inactiveDeleteOrigin = null
+                    run { runtime.cleanInactiveRelay(origin) }
+                }) { Text("Delete relay data") } },
+                dismissButton = { TextButton(onClick = { inactiveDeleteOrigin = null }) { Text("Cancel") } },
+            )
+        }
+        if (reconnect) {
+            val offer = repairOffer.takeIf { repairStatus == RelayRepairStatus.WAITING }
+            AlertDialog(
+                onDismissRequest = { reconnect = false },
+                title = { Text("Reconnect remote synchronization") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Both devices need remote sync on and the same relay server, ${options.relayOrigin}. Open Reconnect remote synchronization on both devices. One device creates the code and the other scans it or enters it.")
+                        if (offer != null) {
+                            SelectionContainer { Text(offer.code, style = MaterialTheme.typography.headlineSmall) }
+                            Image(remember(offer) { pairingQr(offer.qr()).asImageBitmap() },
+                                contentDescription = "Relay reconnection QR code",
+                                modifier = Modifier.size(175.dp).align(Alignment.CenterHorizontally))
+                            Text("Keep this code private and share it only with your paired caregiver. Waiting for verification.")
+                        } else if (repairStatus == RelayRepairStatus.WAITING) {
+                            Text("A reconnection is already in progress.")
+                        } else if (repairStatus != RelayRepairStatus.CLEANUP_PENDING) {
+                            OutlinedTextField(repairCode, { repairCode = it.take(64) }, singleLine = true,
+                                label = { Text("Link code") })
+                            SecondaryAction("Scan relay QR", !busy) {
+                                repairScanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                                    .setCaptureActivity(PairingScannerActivity::class.java)
+                                    .setPrompt("Scan the paired caregiver's relay QR.").setBeepEnabled(false))
+                            }
+                            SecondaryAction("Create link code", !busy) {
+                                run { repairOffer = runtime.offerRelayRepair() }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    if (offer == null && repairStatus !in setOf(RelayRepairStatus.WAITING, RelayRepairStatus.CLEANUP_PENDING)) {
+                        TextButton(enabled = !busy && runCatching { RelayRepairCode.manual(repairCode) }.isSuccess,
+                            onClick = { redeemRepair(repairCode, false) }) { Text("Use code") }
+                    } else TextButton(onClick = { reconnect = false }) { Text("Done") }
+                },
+                dismissButton = { TextButton(onClick = { reconnect = false }) { Text("Close") } },
+            )
         }
         deleteRelayOrigin?.let { origin ->
             AlertDialog(

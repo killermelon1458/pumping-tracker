@@ -15,7 +15,19 @@ import us.voidpoint.arqs.PacketSendResult
 import us.voidpoint.arqs.TransportPolicy
 
 internal fun Exception.arqsRouteMissing(): Boolean =
-    this is ARQSHTTPError && statusCode == 403 && detail == JsonPrimitive("no active directed route")
+    this is ARQSHTTPError && when (statusCode) {
+        403 -> detail in setOf("no active directed route", "destination endpoint not active", "destination node not active")
+            .map(::JsonPrimitive)
+        404 -> detail == JsonPrimitive("destination endpoint not found")
+        else -> false
+    }
+
+internal fun Exception.arqsRegistrationDenied(): Boolean =
+    this is ARQSHTTPError && when (statusCode) {
+        401 -> detail == JsonPrimitive("invalid api key")
+        403 -> detail in setOf("node revoked", "node disabled", "node blacklisted").map(::JsonPrimitive)
+        else -> false
+    }
 
 internal fun Exception.arqsMetricResult(): ResultCode = when (this) {
     is ARQSConnectionError -> ResultCode.DISCONNECTED
@@ -68,6 +80,12 @@ internal class ArqsCarrier(
                 packetId = attemptId)
         }
 
+    suspend fun sendRepair(from: UUID, to: UUID, packet: UUID, wire: ByteArray): PacketSendResult =
+        client.sendPacket(from, to, body = encode(wire, packetBodyBudget), headers = repairHeaders,
+            ttlSeconds = 600, packetId = packet)
+
+    fun isRepair(delivery: Delivery): Boolean = delivery.packet.headers["pumping-control"] == JsonPrimitive("relay-repair-v1")
+
     override suspend fun poll(): List<Delivery> = measure(Observation.RELAY_POLL, null,
         { if (it.isEmpty()) ResultCode.EMPTY else ResultCode.SUCCESS }) {
         client.pollInbox(wait = 0, limit = 2)
@@ -89,11 +107,11 @@ internal class ArqsCarrier(
         }
     }
 
-    fun envelope(delivery: Delivery): ByteArray {
+    fun envelope(delivery: Delivery, repair: Boolean = false): ByteArray {
         val packet = delivery.packet
         if (packet.version != 1 || packet.toEndpointId != delivery.destinationEndpointId ||
             packet.data.isNotEmpty() || packet.meta.isNotEmpty() ||
-            headers.any { (key, value) -> packet.headers[key] != value }) {
+            (if (repair) repairHeaders else headers).any { (key, value) -> packet.headers[key] != value }) {
             throw TransportException(TransportFailure.INVALID_FRAME)
         }
         return decode(packet.body, packetBodyBudget)
@@ -103,7 +121,7 @@ internal class ArqsCarrier(
         val packet = delivery.packet
         val usable = packet.fromEndpointId == remote && packet.toEndpointId == local &&
             delivery.destinationEndpointId == local
-        if (usable) {
+        if (usable && !isRepair(delivery)) {
             try { return envelope(delivery) }
             catch (_: TransportException) { /* Permanently invalid carrier frame. */ }
         }
@@ -132,6 +150,8 @@ internal class ArqsCarrier(
             "content_encoding" to JsonPrimitive("identity"),
             "encryption" to JsonPrimitive("hpke-ed25519.v1"),
         ))
+
+        private val repairHeaders = JsonObject(headers + ("pumping-control" to JsonPrimitive("relay-repair-v1")))
 
         fun encode(bytes: ByteArray, budget: Int): String {
             if (bytes.size !in 1..budget) throw TransportException(TransportFailure.INVALID_FRAME)

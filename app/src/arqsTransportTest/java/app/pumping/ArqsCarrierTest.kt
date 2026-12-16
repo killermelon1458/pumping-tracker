@@ -3,6 +3,8 @@ package app.pumping
 import app.pumping.sync.transport.ArqsCarrier
 import app.pumping.sync.transport.TransportException
 import app.pumping.sync.transport.arqsMetricResult
+import app.pumping.sync.transport.arqsRegistrationDenied
+import app.pumping.sync.transport.arqsRouteMissing
 import java.nio.file.Files
 import java.security.KeyStore
 import java.util.UUID
@@ -31,6 +33,13 @@ class ArqsCarrierTest {
             rejected(403, "test").arqsMetricResult())
         assertEquals(app.pumping.observability.ResultCode.UNAVAILABLE,
             rejected(403, "no active directed route").arqsMetricResult())
+        assertTrue(rejected(404, "destination endpoint not found").arqsRouteMissing())
+        assertTrue(rejected(403, "destination node not active").arqsRouteMissing())
+        assertFalse(rejected(404, "not found").arqsRouteMissing())
+        assertFalse(rejected(503, "temporarily unavailable").arqsRouteMissing())
+        assertTrue(rejected(403, "node revoked").arqsRegistrationDenied())
+        assertTrue(rejected(401, "invalid api key").arqsRegistrationDenied())
+        assertFalse(rejected(403, "no active directed route").arqsRegistrationDenied())
     }
 
     @Test fun mappingRejectsInvalidEncodingAndRequiresHttps() {

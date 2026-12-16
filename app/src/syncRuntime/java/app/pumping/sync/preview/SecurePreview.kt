@@ -713,9 +713,31 @@ internal class SecurePreview private constructor(
             require(body.getString("type") == "relay-route-result-v1" && body.getString("challenge") == nonce)
             val confirmed = body.optJSONObject("hint")?.let(RelayHint::decode) ?: return@withContext false
             require(confirmed.code == null)
-            relay.approve(peer, confirmed, responding = false)
+            relay.approveTrusted(this@SecurePreview, peer, confirmed, responding = false)
             relay.hasRoute(peer)
         }
+
+    suspend fun sealRelayRepair(peer: RelationshipId, proof: RelayRepairProof): ByteArray = withContext(Dispatchers.IO) {
+        check(peer == activeRelationshipOrNull() && isAuthorized(peer))
+        e2ee.seal(peer, proof.json().toString().encodeToByteArray()).envelopeBytes()
+    }
+
+    /** Only repair controls pass this path. Re-driving an exact accepted envelope is safe because the
+     * persisted attempt independently checks the next phase, binding and challenge before advancing. */
+    suspend fun readRelayRepair(
+        peer: RelationshipId, wire: ByteArray, expected: suspend (RelayRepairProof) -> Boolean,
+    ): RelayRepairProof? = withContext(Dispatchers.IO) {
+        if (peer != activeRelationshipOrNull() || !isAuthorized(peer)) return@withContext null
+        val opened = e2ee.open(wire).verifiedMessage ?: return@withContext null
+        if (opened.relationshipId != peer) return@withContext null
+        val bytes = opened.payload()
+        if (bytes.size > 1024) return@withContext null
+        val proof = runCatching { RelayRepairProof.decode(decode(bytes)) }.getOrNull() ?: return@withContext null
+        if (!expected(proof)) return@withContext null
+        try { e2ee.acceptVerified(opened) { _, _ -> }.isNew() }
+        catch (_: PermanentlyRejectedMessage) { return@withContext null }
+        proof
+    }
 
     private suspend fun acceptProgressMetadata(message: VerifiedMessage, body: JSONObject, dataset: String): Boolean {
         if (lab) return true
@@ -984,7 +1006,7 @@ internal class SecurePreview private constructor(
             // An interrupted attempt can use a fresh request and reuse the same active relay link.
             val accepted = e2ee.acceptVerified(opened) { _, _ -> }
             val response = if (accepted.outcome == ReceiveOutcome.ACCEPTED && relay?.enabled() == true) {
-                relay.approve(opened.relationshipId, hint, responding = true)
+                relay.approveTrusted(this@SecurePreview, opened.relationshipId, hint, responding = true)
             } else null
             val result = JSONObject().put("type", "relay-route-result-v1").put("challenge", challenge)
                 .put("hint", response?.json() ?: JSONObject.NULL)
@@ -1104,6 +1126,17 @@ internal class SecurePreview private constructor(
             }
         })
     }
+
+    suspend fun discardRelayRoute(peer: RelationshipId, local: UUID, remote: UUID, generation: String) =
+        withContext(Dispatchers.IO) {
+            val operation = "operation:${peer.toHex()}:$local:$remote:$generation"
+            val reply = "receipt:$local:$remote:$generation"
+            room.runInTransaction {
+                sql().execSQL("DELETE FROM preview_submissions WHERE id LIKE ? OR id LIKE ?",
+                    arrayOf("$operation%", "$reply%"))
+                sql().execSQL("DELETE FROM preview_relay_custody WHERE id LIKE ?", arrayOf("$operation%"))
+            }
+        }
 
     suspend fun relayRetryDue(key: String, now: Long): Boolean = withContext(Dispatchers.IO) {
         sql().query("SELECT queued_at FROM preview_relay_custody WHERE id=?", arrayOf(key)).use {
