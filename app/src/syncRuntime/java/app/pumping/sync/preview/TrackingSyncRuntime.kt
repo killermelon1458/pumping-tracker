@@ -117,6 +117,8 @@ internal class TrackingSyncRuntime internal constructor(
     val relayRegistration = _relayRegistration.asStateFlow()
     private val _relayRepair = MutableStateFlow(RelayRepairStatus.IDLE)
     val relayRepair = _relayRepair.asStateFlow()
+    private val _relayProof = MutableStateFlow<Long?>(null)
+    val relayProof = _relayProof.asStateFlow()
     private val _relayInventory = MutableStateFlow<List<RelayRegistrationSummary>>(emptyList())
     val relayInventory = _relayInventory.asStateFlow()
     private val passLock = Mutex()
@@ -133,6 +135,8 @@ internal class TrackingSyncRuntime internal constructor(
     private val foregroundOwners = mutableSetOf<String>()
     private var foreground: Job? = null
     private var stop: Job? = null
+    private val relayActivation = ForegroundRelayActivation()
+    private var activationPoll: Job? = null
     private var secure: SecurePreview? = null
     private val socketService = optionsFile.getString("discovery", null)
         ?: ("pumping-preview-" + UUID.randomUUID().toString().replace("-", "").take(16)).also {
@@ -164,6 +168,12 @@ internal class TrackingSyncRuntime internal constructor(
 
     private suspend fun instance(): SecurePreview = openLock.withLock {
         secure ?: SecurePreview.openTracking(app, observe).also {
+            it.localTransportIntent = {
+                val options = _options.value
+                if (!options.running) 0 else
+                    (if (options.ip) SyncTransport.IP.bit else 0) or
+                        (if (options.remote && relay.deletion() == RelayDeletion.NONE) SyncTransport.RELAY.bit else 0)
+            }
             it.setLocalDeviceName(_options.value.deviceName)
             secure = it
             _fingerprint.value = withContext(Dispatchers.IO) { it.fingerprint() }
@@ -265,9 +275,13 @@ internal class TrackingSyncRuntime internal constructor(
         scheduler.cancel(RECOVERY_JOB)
         scheduler.cancel(IMMEDIATE_JOB)
         backgroundPass.get()?.cancelAndJoin()
+        activationPoll?.cancelAndJoin()
+        activationPoll = null
         foreground?.cancelAndJoin()
         foreground = null
         secure?.clearRecordActivity()
+        secure?.clearRelayProof()
+        _relayProof.value = null
         TrackingSyncStatusStore.update { it.copy(transferring = false) }
     }
 
@@ -486,14 +500,18 @@ internal class TrackingSyncRuntime internal constructor(
     fun setForeground(owner: String, value: Boolean) {
         if (value) {
             foregroundOwners += owner
+            relayActivation.enter()
             stop?.cancel()
             start()
         } else {
             foregroundOwners -= owner
             stop?.cancel()
             stop = scope.launch {
-                delay(300)
+                delay(900)
                 if (foregroundOwners.isEmpty()) {
+                    relayActivation.leave()
+                    activationPoll?.cancelAndJoin()
+                    activationPoll = null
                     foreground?.cancelAndJoin()
                     foreground = null
                     secure?.clearRecordActivity()
@@ -553,7 +571,11 @@ internal class TrackingSyncRuntime internal constructor(
             return null
         }
         if (relay.enabled() && relay.configuredOrigin() == _options.value.relayOrigin) {
-            try { withTimeoutOrNull(2_000L) { relay.retryRouteCleanup() } }
+            val replica = secure
+            val peer = withContext(Dispatchers.IO) { replica?.activeRelationshipOrNull() }
+            try { if (replica == null || peer == null || replica.peerAllows(peer, SyncTransport.RELAY)) {
+                withTimeoutOrNull(2_000L) { relay.retryRouteCleanup() }
+            } }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { observe(ObservationEvent(Observation.RELAY_PEER_ROUTE, ResultCode.PENDING, PathKind.ARQS)) }
             return relay
@@ -675,6 +697,19 @@ internal class TrackingSyncRuntime internal constructor(
                     if (retryIp.getAndSet(false)) coordinator.retryDirect()
                     val outcome = coordinator.advance(replica, direct, carrier, pollDue = true, checkDirect = true)
                     update(replica, peer, outcome)
+                    if (carrier != null && _options.value.running && carrier.hasRoute(peer) && networkEligible() &&
+                        !replica.peerAllows(peer, SyncTransport.RELAY) && foregroundOwners.isNotEmpty() &&
+                        relayActivation.consume()) {
+                        activationPoll = scope.launch {
+                            try {
+                                if (_options.value.running && networkEligible())
+                                    withTimeoutOrNull(8_000L) { carrier.activationPoll(replica) }
+                            }
+                            catch (cancel: CancellationException) { throw cancel }
+                            catch (_: Exception) { /* A future real activation may retry. */ }
+                            finally { request() }
+                        }
+                    }
                     outcome.directProgress || outcome.receivedViaRelay > 0 || outcome.relayReceipts > 0 ||
                         outcome.custody > previousCustody && outcome.pending > outcome.custody
                 }
@@ -692,6 +727,12 @@ internal class TrackingSyncRuntime internal constructor(
     private suspend fun update(replica: SecurePreview, peer: RelationshipId?, result: PreviewCoordinator.Outcome?) {
         val current = _options.value
         _relayRepair.value = relay.repairStatus(peer)
+        if (_relayRepair.value == RelayRepairStatus.RECONNECTED && current.remote && relay.enabled()) {
+            _relayProof.value = replica.lastRelayProofAt
+        } else {
+            replica.clearRelayProof()
+            _relayProof.value = null
+        }
         publishRelayDeletion()
         val approved = peer?.let { replica.isAuthorized(it) } == true
         if (peer != null && approved) replica.loadTrackingStatus(peer)
@@ -920,6 +961,7 @@ internal class TrackingSyncRuntime internal constructor(
             replica.relayTestResult.value == challenge
         } == true
         if (_options.value.running && _options.value.remote) {
+            if (confirmed) _relayProof.value = replica.lastRelayProofAt
             report(kind, if (confirmed) "The paired device answered through the relay."
                 else "Relay reachable, but the paired device did not answer within 35 seconds. It may be offline or have sync paused.")
         }
@@ -976,7 +1018,10 @@ internal class TrackingSyncRuntime internal constructor(
                     result = coordinator.advance(replica, direct, carrier, pollDue = true, checkDirect = true)
                 }
             }
-            result.pending > result.custody || result.needsDirectFollowup
+            val peer = withContext(Dispatchers.IO) { replica.activeRelationshipOrNull() }
+            val canRetryRelay = carrier != null && peer != null && carrier.hasRoute(peer) &&
+                replica.peerAllows(peer, SyncTransport.RELAY)
+            (direct != null || canRetryRelay) && (result.pending > result.custody || result.needsDirectFollowup)
         }
         observe.timing(Observation.SECURE_BACKGROUND_SYNC, started, if (retry) ResultCode.PENDING else ResultCode.SUCCESS)
         return retry

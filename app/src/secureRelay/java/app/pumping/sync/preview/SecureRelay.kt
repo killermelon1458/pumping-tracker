@@ -30,12 +30,23 @@ internal class SecureRelay(
 ) {
     private val serial = Mutex()
 
-    suspend fun cycle(submitPending: Boolean, pollInbox: Boolean, checkProgress: Boolean) = serial.withLock {
+    suspend fun cycle(
+        submitPending: Boolean, pollInbox: Boolean, checkProgress: Boolean,
+        activation: Boolean = false, explicitRepair: Boolean = false,
+    ): Int = serial.withLock {
         val start = System.nanoTime()
         var result = ResultCode.SUCCESS
         try {
-            for (delivery in if (pollInbox) carrier.poll() else emptyList()) {
+            if (remote != null && routeCurrent()) {
+                preview.relayIntent(peer, "$local:$remote:$generation")?.let { (id, wire) ->
+                    deposit(id, wire)
+                }
+            }
+            val muted = !preview.peerAllows(peer, SyncTransport.RELAY)
+            val inbox = if (pollInbox && (!muted || activation || explicitRepair)) carrier.poll() else emptyList()
+            for (delivery in inbox) {
                 try {
+                    if (activation && !routeCurrent()) break
                     if (handleRepair(delivery)) continue
                     if (remote == null) {
                         carrier.acknowledge(delivery.deliveryId, AckStatus.REJECTED)
@@ -43,8 +54,11 @@ internal class SecureRelay(
                     }
                     if (!routeCurrent()) continue
                     val wire = carrier.envelopeFromPinnedPeer(delivery, local, remote) ?: continue
-                    val disposition = preview.relayReceive(peer, wire) {
-                        submit("receipt:$local:$remote:$generation${delivery.deliveryId}", it)
+                    val defer = activation || !ordinaryAllowed()
+                    val disposition = preview.relayReceive(peer, wire, deferred = defer,
+                        controlReply = { submit("intent-ack:$local:$remote:$generation${delivery.deliveryId}", it) }) {
+                        if (defer || !ordinaryAllowed()) preview.deferApplicationReceipt(peer, delivery.deliveryId, it)
+                        else submit("receipt:$local:$remote:$generation${delivery.deliveryId}", it)
                     }
                     // Queue acknowledgment only; an application receipt was submitted above when one is due.
                     when (disposition) {
@@ -59,21 +73,27 @@ internal class SecureRelay(
                     result = ResultCode.PENDING
                 }
             }
-            if (remote == null || !routeCurrent()) return@withLock
+            if (activation || !ordinaryAllowed()) return@withLock inbox.size
+            for ((id, wire) in preview.deferredApplicationReceipts(peer)) {
+                if (!ordinaryAllowed()) break
+                deposit(id, wire)
+                preview.clearDeferredApplicationReceipt(peer, id)
+            }
             var sent = 0
             for (operation in if (submitPending) preview.pending(peer) else emptyList()) {
-                if (!routeCurrent()) break
+                if (!ordinaryAllowed()) break
                 val key = "operation:${peer.toHex()}:$local:$remote:$generation${operation.id}"
                 if (!preview.relayRetryDue(key, System.currentTimeMillis())) continue
                 submit(key, preview.prepare(peer, operation), operation.id)
                 if (++sent == 2) break
             }
-            if (checkProgress && routeCurrent() && preview.pendingCount(peer) == 0) {
+            if (checkProgress && ordinaryAllowed() && preview.pendingCount(peer) == 0) {
                 preview.relayProgressRequest(peer)?.let { (challenge, wire) ->
-                    val queued = carrier.send(local, remote, challenge, wire)
+                    val queued = carrier.send(local, requireNotNull(remote), challenge, wire)
                     require(queued.packetId == challenge && queued.result in setOf("accepted", "duplicate"))
                 }
             }
+            inbox.size
         } catch (cancel: CancellationException) {
             result = ResultCode.CANCELLED
             throw cancel
@@ -84,6 +104,15 @@ internal class SecureRelay(
             observe(ObservationEvent(Observation.SECURE_RELAY_CYCLE, result, PathKind.ARQS,
                 durationMs = (System.nanoTime() - start) / 1_000_000))
         }
+    }
+
+    private suspend fun ordinaryAllowed(): Boolean =
+        remote != null && routeCurrent() && preview.peerAllows(peer, SyncTransport.RELAY)
+
+    private suspend fun deposit(id: UUID, wire: ByteArray) {
+        check(routeCurrent()) { "Relay route changed" }
+        val queued = carrier.send(local, requireNotNull(remote), id, wire)
+        require(queued.packetId == id && queued.result in setOf("accepted", "duplicate"))
     }
 
     private suspend fun submit(key: String, bytes: ByteArray, operation: String? = null) {

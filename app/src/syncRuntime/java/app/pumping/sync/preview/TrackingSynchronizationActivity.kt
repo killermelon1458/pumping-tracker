@@ -41,6 +41,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
 import app.pumping.BuildConfig
 import app.pumping.PumpingApp
 import app.pumping.data.Settings
@@ -105,6 +106,13 @@ class TrackingSynchronizationActivity : ComponentActivity() {
         val canDeleteRelay by runtime.canDeleteRelay.collectAsStateWithLifecycle()
         val registration by runtime.relayRegistration.collectAsStateWithLifecycle()
         val repairStatus by runtime.relayRepair.collectAsStateWithLifecycle()
+        val relayProof by runtime.relayProof.collectAsStateWithLifecycle()
+        val healthyRelay by produceState(false, relayProof, repairStatus) {
+            val remaining = relayProof?.let { 90_000L - (syncClock() - it) } ?: 0L
+            value = repairStatus == RelayRepairStatus.RECONNECTED && remaining > 0
+            if (value) delay(remaining)
+            value = false
+        }
         val relayInventory by runtime.relayInventory.collectAsStateWithLifecycle()
         var migrationTarget by rememberSaveable { mutableStateOf<String?>(null) }
         var inactiveDeleteOrigin by rememberSaveable { mutableStateOf<String?>(null) }
@@ -117,6 +125,7 @@ class TrackingSynchronizationActivity : ComponentActivity() {
         val checks by runtime.checks.collectAsStateWithLifecycle()
         val fingerprint by runtime.fingerprint.collectAsStateWithLifecycle()
         var busy by remember { mutableStateOf(false) }
+        var remoteTest by remember { mutableStateOf<Job?>(null) }
         var notice by remember { mutableStateOf<String?>(null) }
         var selectedIp by rememberSaveable(options.ip) { mutableStateOf(options.ip) }
         var selectedRemote by rememberSaveable(options.remote) { mutableStateOf(options.remote) }
@@ -139,6 +148,8 @@ class TrackingSynchronizationActivity : ComponentActivity() {
         fun setReview(value: PairingReview?) { pairing.pendingScan = value }
         fun run(action: suspend () -> Unit) {
             if (busy) return
+            remoteTest?.cancel()
+            remoteTest = null
             busy = true
             notice = null
             scope.launch {
@@ -403,8 +414,14 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                     ReasonText("Relay server: ${options.relayOrigin}. Change it or test it in Advanced.")
                 }
                 val relayTest = relayPeerTest(options, status)
-                if (options.remote) CheckAction("Test remote connection to paired device", relayTest.enabled && !busy, relayTest.reason, checks[ConnectionCheck.RELAY_PEER]) {
-                    run { runtime.testConnection(remote = true) }
+                if (options.remote) CheckAction("Test remote connection to paired device",
+                    relayTest.enabled && !busy && remoteTest == null, relayTest.reason, checks[ConnectionCheck.RELAY_PEER]) {
+                    remoteTest = scope.launch {
+                        try { runtime.testConnection(remote = true) }
+                        catch (cancel: CancellationException) { throw cancel }
+                        catch (_: Exception) { notice = "The remote connection test could not finish." }
+                        finally { remoteTest = null }
+                    }
                 }
                 if (options.remote && status.paired && !status.awaitingApproval) {
                     when (repairStatus) {
@@ -423,7 +440,7 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                         SecondaryAction("Retry link cleanup", !busy && options.running) {
                             run { runtime.retryRelayRepairCleanup() }
                         }
-                    } else {
+                    } else if (!healthyRelay) {
                         SecondaryAction("Reconnect remote synchronization", !busy && options.running &&
                             registration !in setOf(RelayRegistration.DENIED, RelayRegistration.UNREADABLE)) { reconnect = true }
                     }

@@ -221,6 +221,8 @@ class RelayRejectionTest {
         val queue = mutableListOf<Pair<Delivery, ByteArray>>()
         val acks = mutableListOf<Pair<UUID, AckStatus>>()
         val sent = mutableListOf<ByteArray>()
+        var polls = 0
+        var failAck = false
 
         fun enqueue(wire: ByteArray): UUID {
             val now = Instant.now()
@@ -231,10 +233,11 @@ class RelayRejectionTest {
             return delivery.deliveryId
         }
 
-        override suspend fun poll() = queue.take(2).map { it.first }
+        override suspend fun poll() = queue.take(2).map { it.first }.also { polls++ }
         override suspend fun envelopeFromPinnedPeer(delivery: Delivery, local: UUID, remote: UUID) =
             queue.first { it.first == delivery }.second
         override suspend fun acknowledge(deliveryId: UUID, disposition: AckStatus) {
+            if (failAck) throw java.io.IOException("Synthetic lost mailbox acknowledgement")
             acks += deliveryId to disposition
             queue.removeAll { it.first.deliveryId == deliveryId }
         }
@@ -312,8 +315,10 @@ class RelayRejectionTest {
                 override val kind = RouteKind.IP
                 override suspend fun exchange(message: ByteArray) = b.preview.receive(message, receiver)
             }
+            val idleStart = System.nanoTime()
             assertTrue(a.preview.enrollRelay(peer, direct, sender))
             assertTrue(receiver.hasRoute(peer))
+            println("Build3 isolated initial-idle-route-ms=${(System.nanoTime() - idleStart) / 1_000_000}")
 
             val stranger = replica()
             val strangerPair = trust(stranger, replica())
@@ -401,12 +406,126 @@ class RelayRejectionTest {
             repeat(6) { receiver.cycle(b.preview); sender.cycle(a.preview) }
             assertTrue(sender.hasRoute(peer) && receiver.hasRoute(peer))
             assertEquals(1, b.preview.sessionCount())
+
+            exerciseRemoteResume(sender, receiver, origin, direct)
+
+            // Re-enroll one deleted endpoint while the other side has an asymmetric backlog.
+            val before = b.preview.sessionCount()
+            repeat(32) { record() }
+            sender.beginDeletion(origin)
+            assertTrue(sender.confirmDeletion(origin))
+            sender.finishDeletion {}
+            assertFalse(receiver.sendConnectionTest(b.preview, peer, UUID.randomUUID()))
+            sender.allowRegistrationAfterDeletion()
+            sender.enable(origin)
+            val coordinator = app.pumping.sync.preview.PreviewCoordinator {}
+            val started = System.nanoTime()
+            coordinator.advance(a.preview, { direct }, sender, pollDue = false, checkDirect = true)
+            assertTrue(sender.hasRoute(peer) && receiver.hasRoute(peer))
+            val routeMs = (System.nanoTime() - started) / 1_000_000
+            repeat(35) { sender.cycle(a.preview); receiver.cycle(b.preview) }
+            assertEquals(before + 32, b.preview.sessionCount())
+            assertTrue(a.preview.pending(peer).isEmpty())
+            println("Build3 isolated backlog=32 route-and-first-pass-ms=$routeMs convergence-ms=${(System.nanoTime() - started) / 1_000_000}")
         } finally {
             // All three credentials were created on isolated test servers in this run.
             listOf(sender, receiver, wrongOrigin, outsider).forEach { port -> runCatching { port.removeTestIdentity() } }
             if (previousTrust == null) System.clearProperty(trustProperty) else System.setProperty(trustProperty, previousTrust)
             if (previousPassword == null) System.clearProperty(passwordProperty) else System.setProperty(passwordProperty, previousPassword)
         }
+    }
+
+    private suspend fun exerciseRemoteResume(
+        sender: OperationalPreviewRelay, receiver: OperationalPreviewRelay, origin: String, direct: OpaqueRoute,
+    ) {
+        var mask = 3
+        var otherMask = 3
+        a.preview.localTransportIntent = { mask }
+        b.preview.localTransportIntent = { otherMask }
+        a.preview.probe(peer, direct)
+        assertTrue(a.preview.peerAllows(peer, app.pumping.sync.preview.SyncTransport.RELAY))
+        val before = b.preview.sessionCount()
+        repeat(8) { record() }
+        repeat(4) { sender.cycle(a.preview, submitPending = true, pollInbox = false, checkProgress = false) }
+        mask = 1
+        sender.disable()
+        assertFalse(sender.cycle(a.preview))
+        a.preview.probe(peer, direct)
+        assertFalse(b.preview.peerAllows(peer, app.pumping.sync.preview.SyncTransport.RELAY))
+        repeat(3) { receiver.cycle(b.preview) }
+        assertEquals(before, b.preview.sessionCount())
+
+        mask = 3
+        sender.enable(origin)
+        sender.cycle(a.preview, submitPending = false, pollInbox = false, checkProgress = false)
+        receiver.activationPoll(b.preview)
+        assertFalse(b.preview.peerAllows(peer, app.pumping.sync.preview.SyncTransport.RELAY))
+        assertEquals(before + 6, b.preview.sessionCount())
+        assertEquals(8, a.preview.pending(peer).size)
+        receiver.activationPoll(b.preview)
+        assertTrue(b.preview.peerAllows(peer, app.pumping.sync.preview.SyncTransport.RELAY))
+        assertEquals(before + 8, b.preview.sessionCount())
+        repeat(9) { receiver.cycle(b.preview); sender.cycle(a.preview) }
+        assertTrue(a.preview.pending(peer).isEmpty())
+        assertTrue(b.preview.deferredApplicationReceipts(peer).isEmpty())
+
+        mask = 1
+        otherMask = 1
+        a.preview.probe(peer, direct)
+        sender.disable()
+        receiver.disable()
+        assertFalse(sender.cycle(a.preview))
+        assertFalse(receiver.cycle(b.preview))
+        assertFalse(a.preview.peerAllows(peer, app.pumping.sync.preview.SyncTransport.RELAY))
+        assertFalse(b.preview.peerAllows(peer, app.pumping.sync.preview.SyncTransport.RELAY))
+        mask = 3
+        sender.enable(origin)
+        sender.cycle(a.preview, submitPending = false, pollInbox = false, checkProgress = false)
+        receiver.activationPoll(b.preview)
+        assertFalse(b.preview.peerAllows(peer, app.pumping.sync.preview.SyncTransport.RELAY))
+        otherMask = 3
+        receiver.enable(origin)
+        receiver.activationPoll(b.preview)
+        sender.activationPoll(a.preview)
+        assertTrue(a.preview.peerAllows(peer, app.pumping.sync.preview.SyncTransport.RELAY))
+        assertTrue(b.preview.peerAllows(peer, app.pumping.sync.preview.SyncTransport.RELAY))
+    }
+
+    @Test fun mutedPeerSuppressesOrdinaryRequestsAndActivationRetainsReceiptThroughAckFailure() = runBlocking {
+        a.preview.localTransportIntent = { 1 }
+        b.preview.localTransportIntent = { 3 }
+        val direct = object : OpaqueRoute {
+            override val kind = RouteKind.IP
+            override suspend fun exchange(message: ByteArray) = b.preview.receive(message)
+        }
+        // The second compatible authenticated probe confirms B's initial revision on both sides.
+        a.preview.probe(peer, direct)
+        a.preview.probe(peer, direct)
+        assertFalse(b.preview.peerAllows(peer, app.pumping.sync.preview.SyncTransport.RELAY))
+        record()
+        val operation = a.preview.pending(peer).single()
+        val local = UUID.randomUUID()
+        val remote = UUID.randomUUID()
+        val mailbox = Mailbox(local, remote)
+        val relay = SecureRelay(b.preview, mailbox, local, remote, peer)
+        mailbox.enqueue(a.preview.prepare(peer, operation))
+        repeat(3) { relay.cycle(submitPending = true, pollInbox = true, checkProgress = true) }
+        assertEquals(0, mailbox.polls)
+        assertTrue(mailbox.sent.isEmpty())
+        assertEquals(0, b.preview.sessionCount())
+
+        mailbox.failAck = true
+        relay.cycle(submitPending = false, pollInbox = true, checkProgress = false, activation = true)
+        assertEquals(1, mailbox.queue.size)
+        assertEquals(1, b.preview.sessionCount())
+        val receipt = b.preview.deferredApplicationReceipts(peer).single().first
+        mailbox.failAck = false
+        relay.cycle(submitPending = false, pollInbox = true, checkProgress = false, activation = true)
+        assertTrue(mailbox.queue.isEmpty())
+        assertEquals(1, b.preview.sessionCount())
+        assertEquals(receipt, b.preview.deferredApplicationReceipts(peer).single().first)
+        assertTrue(mailbox.sent.isEmpty())
+        assertEquals(1, a.preview.pending(peer).size)
     }
 
     @Test fun permanentRejectionsCannotHoldTheBoundedInboxWhileRecoverableFailuresRetry() = runBlocking {

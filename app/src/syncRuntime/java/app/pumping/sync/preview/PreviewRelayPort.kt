@@ -45,5 +45,6 @@ internal interface PreviewRelayPort {
     suspend fun removeTestIdentity() = Unit
     suspend fun invite(): RelayHint?
     suspend fun approve(peer: RelationshipId, hint: RelayHint?, responding: Boolean): RelayHint?
+    suspend fun activationPoll(replica: SecurePreview) = Unit
     suspend fun cycle(replica: SecurePreview, submitPending: Boolean = true, pollInbox: Boolean = true, checkProgress: Boolean = false): Boolean
 }

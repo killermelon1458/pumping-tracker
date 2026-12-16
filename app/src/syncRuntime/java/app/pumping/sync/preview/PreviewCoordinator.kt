@@ -38,6 +38,7 @@ internal class PreviewCoordinator(private val observe: (ObservationEvent) -> Uni
     private var relayFailed = false
     private var cached: Pair<RelationshipId, OpaqueRoute>? = null
     private var nextEnrollment = 0L
+    private var nextIntent = 0L
     private val ipRetry = CombinedIpRetry()
 
     fun retryDirect() {
@@ -71,12 +72,37 @@ internal class PreviewCoordinator(private val observe: (ObservationEvent) -> Uni
         var pulled = 0
         var freshness: FreshnessCheck? = null
         val enroll = relay != null && directDue && !relayReady && syncClock() >= nextEnrollment
-        if (direct != null && directDue && (initial.isNotEmpty() || checkDirect || enroll)) {
+        val intent = directDue && syncClock() >= nextIntent && replica.directIntentPending(peer)
+        if (direct != null && directDue && (initial.isNotEmpty() || checkDirect || enroll || intent)) {
             val started = syncClock()
+            val route = cached?.takeIf { it.first == peer }?.second ?: try {
+                withTimeoutOrNull(2_200) { direct(peer) }?.also { cached = peer to it }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                null
+            }
+            if (route != null && intent) {
+                nextIntent = syncClock() + 8_000
+                attempt(1_200) { replica.probe(peer, route); ResultCode.SUCCESS }
+            }
+            // The route offer has its own budget before any ordinary batch. A slow data transfer
+            // cannot consume it, and at most one offer per interval leaves a turn for the records.
+            if (enroll) {
+                nextEnrollment = syncClock() + 15_000
+                if (route != null && replica.peerAllows(peer, SyncTransport.RELAY)) {
+                    val result = attempt(7_000) {
+                        if (replica.enrollRelay(peer, route, requireNotNull(relay))) ResultCode.SUCCESS else ResultCode.PENDING
+                    }
+                    observe(ObservationEvent(Observation.RELAY_ROUTE_ENROLLMENT, result, PathKind.ARQS))
+                }
+            }
             directResult = attempt(if (relay == null) 20_000 else 2_200) {
-                val route = cached?.takeIf { it.first == peer }?.second
-                    ?: direct(peer)?.also { cached = peer to it }
-                    ?: return@attempt ResultCode.UNAVAILABLE
+                if (route == null) return@attempt ResultCode.UNAVAILABLE
+                if (!replica.peerAllows(peer, SyncTransport.IP)) {
+                    if (!intent) replica.probe(peer, route)
+                    return@attempt ResultCode.UNAVAILABLE
+                }
                 for (group in initial) {
                     try {
                         replica.send(peer, group, route)
@@ -112,17 +138,6 @@ internal class PreviewCoordinator(private val observe: (ObservationEvent) -> Uni
                 observe(ObservationEvent(Observation.ROUTE_FALLBACK, ResultCode.SUCCESS, PathKind.IP,
                     fromPath = PathKind.ARQS))
                 relayFailed = false
-            }
-        }
-
-        if (enroll) {
-            val route = cached?.takeIf { it.first == peer }?.second
-            nextEnrollment = syncClock() + 15_000
-            if (route != null) {
-                val result = attempt(7_000) {
-                    if (replica.enrollRelay(peer, route, relay)) ResultCode.SUCCESS else ResultCode.PENDING
-                }
-                observe(ObservationEvent(Observation.RELAY_ROUTE_ENROLLMENT, result, PathKind.ARQS))
             }
         }
 

@@ -55,6 +55,7 @@ internal class OperationalPreviewRelay(
     override val routeChanges = changes.asSharedFlow()
     private val enrollment = Mutex()
     private val cycleLock = Mutex()
+    private val activationInFlight = java.util.concurrent.atomic.AtomicBoolean()
     private val repair = RelayRepairStore(preferences)
     private var nextProofSend = 0L
     private var nextCleanup = 0L
@@ -403,8 +404,19 @@ internal class OperationalPreviewRelay(
         saveRoute(replica, peer, local, remote, binding.link, provisional = true)
     }
 
+    override suspend fun activationPoll(replica: SecurePreview) {
+        if (!activationInFlight.compareAndSet(false, true)) return
+        try { runCycle(replica, false, true, false, activation = true) }
+        finally { activationInFlight.set(false) }
+    }
+
     override suspend fun cycle(replica: SecurePreview, submitPending: Boolean, pollInbox: Boolean, checkProgress: Boolean): Boolean =
-        withContext(Dispatchers.IO) {
+        if (activationInFlight.get()) true else runCycle(replica, submitPending, pollInbox, checkProgress)
+
+    private suspend fun runCycle(
+        replica: SecurePreview, submitPending: Boolean, pollInbox: Boolean, checkProgress: Boolean,
+        activation: Boolean = false,
+    ): Boolean = withContext(Dispatchers.IO) {
             cycleLock.withLock {
                 if (!enabled()) return@withLock false
                 val peer = replica.activeRelationshipOrNull() ?: return@withLock false
@@ -412,6 +424,7 @@ internal class OperationalPreviewRelay(
                 val local = identity.defaultEndpointId
                 val remote = pinned(peer).takeIf { hasRoute(peer) }
                 val currentGeneration = generation(peer)
+                if (activation && (remote == null || replica.peerAllows(peer, SyncTransport.RELAY))) return@withLock false
                 try {
                     ArqsCarrier(server, identity.apiKey, observe = observe).use { carrier ->
                         enrollment.withLock {
@@ -436,13 +449,19 @@ internal class OperationalPreviewRelay(
                             finishRepairIfReady(replica, peer, local)
                         }
                         if (remote == null && repair.attempt == null) return@use
-                        SecureRelay(replica, carrier, local, remote, peer, observe, afterCustody,
+                        val session = SecureRelay(replica, carrier, local, remote, peer, observe, afterCustody,
                             generation = currentGeneration,
                             routeCurrent = { enabled() && hasRoute(peer) && pinned(peer) == remote &&
                                 generation(peer) == currentGeneration },
                             handleRepair = { delivery ->
                                 enrollment.withLock { receiveRepairProof(replica, peer, carrier, delivery, server, identity) }
-                            }).cycle(submitPending, pollInbox, checkProgress)
+                            })
+                        if (activation) {
+                            for (fetch in 1..RELAY_ACTIVATION_FETCHES) {
+                                if (!enabled() || replica.peerAllows(peer, SyncTransport.RELAY) ||
+                                    session.cycle(false, true, false, activation = true) == 0) break
+                            }
+                        } else session.cycle(submitPending, pollInbox, checkProgress, explicitRepair = repair.attempt != null)
                         enrollment.withLock { finishRepairIfReady(replica, peer, local) }
                     }
                 } catch (failure: Exception) {
@@ -580,7 +599,10 @@ internal class OperationalPreviewRelay(
         }
     }
 
-    private companion object { const val REPAIR_LIFETIME = 10 * 60_000L }
+    private companion object {
+        const val REPAIR_LIFETIME = 10 * 60_000L
+        const val RELAY_ACTIVATION_FETCHES = 3
+    }
 
     private fun client(server: String, key: String?) =
         ARQSClient(server, key, timeout = 10.0, transportPolicy = TransportPolicy.REQUIRE_HTTPS,
