@@ -31,7 +31,7 @@ import app.pumping.BuildConfig
 fun DesignLab(appDark: Boolean, close: () -> Unit) {
     val lab = remember { LabState.get(appDark) }
     val dark = when (lab.mode) { LabMode.SYSTEM -> isSystemInDarkTheme(); LabMode.LIGHT -> false; LabMode.DARK -> true }
-    LabTheme(lab.palette, dark, lab.layout, lab.density) {
+    LabTheme(lab.palette, dark, lab.layout, lab.density, lab.components, lab.lightSurface) {
         // The lab is a full-screen dialog window: give its system bars icons that contrast with the lab theme.
         val view = LocalView.current
         SideEffect {
@@ -107,7 +107,7 @@ private fun RootPage(lab: LabState, close: () -> Unit) {
         LabGroup("Design lab", footer = "Not part of the future Settings screen.") {
             row { NavRow("Component gallery", "Buttons, switches, fields, status and dialogs in every state", Icons.Outlined.Widgets, Accent.ALT) { lab.open(LabRoute.GALLERY) } }
             row { NavRow("Cohesion preview", "The same components in a tracking-style screen", Icons.Outlined.ViewAgenda, Accent.ALT) { lab.open(LabRoute.PREVIEW) } }
-            row { NavRow("Material 3 Expressive", "Native Expressive components next to lab components", Icons.Outlined.AutoAwesome, Accent.ALT) { lab.open(LabRoute.EXPRESSIVE) } }
+            row { NavRow("Component comparison", "Current versus Native Expressive components", Icons.Outlined.AutoAwesome, Accent.ALT, tag = "nav-Component comparison") { lab.open(LabRoute.EXPRESSIVE) } }
         }
     }
 }
@@ -119,6 +119,12 @@ internal fun syncSummary(d: LabDemo) = when {
     d.syncing -> "Syncing…"
     d.pending > 0 -> "${d.pending} changes waiting to send"
     else -> "Synced ${if (d.lastSyncedAgoMinutes == 0) "just now" else "${d.lastSyncedAgoMinutes} min ago"}"
+}
+
+/** The one shared component-style selection (Current / Native Expressive). */
+@Composable
+internal fun ComponentStyleChoice(lab: LabState, tag: String = "components") {
+    SegmentedChoice(LabComponentStyle.entries, lab.components, { it.label }, { lab.components = it }, tag = tag, tagKey = { it.name })
 }
 
 /** Lab-only controls: always first on the root page, visually separate from the simulated settings. */
@@ -137,18 +143,20 @@ private fun LabControls(lab: LabState) {
                 }
                 LabTextButton("Reset demo", { lab.resetDemo() }, Icons.Outlined.RestartAlt)
             }
+            Text("Component style", style = MaterialTheme.typography.labelLarge)
+            ComponentStyleChoice(lab)
             Text("Layout", style = MaterialTheme.typography.labelLarge)
-            SegmentedChoice(LabLayout.entries, lab.layout, { it.short }, { lab.layout = it }, tag = "layout")
-            Text("${lab.layout.short} · ${lab.layout.label}: ${lab.layout.summary}", style = MaterialTheme.typography.bodySmall,
+            SegmentedChoice(LabLayout.entries, lab.layout, { it.label }, { lab.layout = it }, tag = "layout", tagKey = { it.short })
+            Text("${lab.layout.label}: ${lab.layout.summary}", style = MaterialTheme.typography.bodySmall,
                 color = LocalLabRoles.current.supporting, modifier = Modifier.testTag("layout-summary"))
             // Palette, theme and density stay one tap away so the simulated settings remain visible below.
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
                 .clickable(onClickLabel = if (lab.moreStyles) "Hide" else "Show") { lab.moreStyles = !lab.moreStyles }
                 .padding(vertical = 6.dp).testTag("more-styles"), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(if (lab.moreStyles) "Hide palette, theme and density" else "Palette, theme and density",
+                    Text(if (lab.moreStyles) "Hide palette, theme, light surface and density" else "Palette, theme, light surface and density",
                         style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                    if (!lab.moreStyles) Text("${lab.palette.label} · ${lab.mode.label} · ${lab.density.label}",
+                    if (!lab.moreStyles) Text("${lab.palette.label} · ${lab.mode.label} · ${lab.lightSurface.label} light · ${lab.density.label}",
                         style = MaterialTheme.typography.bodySmall, color = LocalLabRoles.current.supporting)
                 }
                 Icon(if (lab.moreStyles) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null,
@@ -159,6 +167,10 @@ private fun LabControls(lab: LabState) {
                 SegmentedChoice(LabPalette.entries, lab.palette, { it.label }, { lab.palette = it }, tag = "palette")
                 Text("Theme", style = MaterialTheme.typography.labelLarge)
                 SegmentedChoice(LabMode.entries, lab.mode, { it.label }, { lab.mode = it }, tag = "mode")
+                Text("Light surface", style = MaterialTheme.typography.labelLarge)
+                SegmentedChoice(LabLightSurface.entries, lab.lightSurface, { it.label }, { lab.lightSurface = it }, tag = "light")
+                Text(lab.lightSurface.summary + if (LocalLabRoles.current.dark) " · applies when the theme is light" else "",
+                    style = MaterialTheme.typography.bodySmall, color = LocalLabRoles.current.supporting)
                 Text("Density", style = MaterialTheme.typography.labelLarge)
                 SegmentedChoice(LabDensity.entries, lab.density, { it.label }, { lab.density = it }, tag = "density")
             }
@@ -178,13 +190,20 @@ private fun AppearancePage(lab: LabState, back: () -> Unit) {
                 LabMode.SYSTEM -> "Follow Android's setting"; LabMode.LIGHT -> null; LabMode.DARK -> null } },
                 lab.mode.label) { label -> lab.mode = LabMode.entries.first { it.label == label } } }
         }
+        LabGroup("Light surface", footer = "Used whenever the theme is light. Dark mode keeps its current surfaces.") {
+            row(leading = false) { RadioRows(LabLightSurface.entries.map { it.label to it.summary }, lab.lightSurface.label) { label ->
+                lab.lightSurface = LabLightSurface.entries.first { it.label == label } } }
+        }
+        LabGroup("Components", footer = "Design-lab comparison only. The same choice applies on every lab page, in the previews and in the log forms.") {
+            row(leading = false) { ChoiceRow("Component style", lab.components.summary) { ComponentStyleChoice(lab, tag = "appearance-components") } }
+        }
         LabGroup("Accent color", footer = "The product default is chosen at build time; this lab can preview the others.") {
             row(leading = false) { RadioRows(LabPalette.entries.map { it.label to if (it == LabProductTheme.DEFAULT) "Product default" else null },
                 lab.palette.label) { label -> lab.palette = LabPalette.entries.first { it.label == label } } }
         }
         LabGroup("Layout") {
             row(leading = false) { ChoiceRow("Settings layout", lab.layout.summary) {
-                SegmentedChoice(LabLayout.entries, lab.layout, { it.label }, { lab.layout = it }, tag = "appearance-layout") } }
+                SegmentedChoice(LabLayout.entries, lab.layout, { it.label }, { lab.layout = it }, tag = "appearance-layout", tagKey = { it.short }) } }
             row(leading = false) { ChoiceRow("Density") {
                 SegmentedChoice(LabDensity.entries, lab.density, { it.label }, { lab.density = it }, tag = "appearance-density") } }
         }
@@ -257,25 +276,26 @@ private fun BackupPage(lab: LabState, back: () -> Unit) {
         }
         DangerZone {
             row(leading = false) { ContentRow {
-                Text("Delete all records", style = MaterialTheme.typography.bodyLarge)
-                Text("Removes every pumping, feeding and stash record from this device. Back up first: this cannot be undone.",
+                Text("Restore and replace all records", style = MaterialTheme.typography.bodyLarge)
+                Text("Replaces this device's records with a backup file. A safety backup of the current records is written first. " +
+                    "To delete individual records, open them from Pump or Feeding history.",
                     style = MaterialTheme.typography.bodyMedium, color = LocalLabRoles.current.supporting)
-                LabDestructiveButton("Delete all records…", { confirm = true })
+                LabDestructiveButton("Restore and replace…", { confirm = true })
             } }
         }
     }
-    if (confirm) LabDialog("Delete all records?", { confirm = false }, listOf(
+    if (confirm) LabDialog("Replace all records?", { confirm = false }, listOf(
         DialogAction("Cancel", ActionKind.TEXT) { confirm = false },
         DialogAction("Continue", ActionKind.SECONDARY) { confirm = false; confirmFinal = true },
-    ), icon = Icons.Outlined.WarningAmber, iconTint = LocalLabRoles.current.destructive, tag = "delete-step-1") {
-        Text("All records on this device will be removed. A backup you made earlier can restore them.")
+    ), icon = Icons.Outlined.WarningAmber, iconTint = LocalLabRoles.current.destructive, tag = "replace-step-1") {
+        Text("Every record on this device will be replaced by the backup's records. A safety backup is saved first.")
     }
-    if (confirmFinal) LabDialog("This cannot be undone", { confirmFinal = false }, listOf(
-        DialogAction("Keep my records", ActionKind.SECONDARY) { confirmFinal = false },
-        DialogAction("Delete all records", ActionKind.DESTRUCTIVE) { confirmFinal = false; d.deleteRequests++
-            d.lastOutcome = "Deletion simulated. Your real records were not touched." },
-    ), icon = Icons.Outlined.DeleteForever, iconTint = LocalLabRoles.current.destructive, tag = "delete-step-2") {
-        Text("Last backup: ${d.lastBackupDays} days ago.")
+    if (confirmFinal) LabDialog("Replace with the backup?", { confirmFinal = false }, listOf(
+        DialogAction("Keep current records", ActionKind.SECONDARY) { confirmFinal = false },
+        DialogAction("Replace records", ActionKind.DESTRUCTIVE) { confirmFinal = false; d.deleteRequests++
+            d.lastOutcome = "Replace simulated. No file was read and your real records were not touched." },
+    ), icon = Icons.Outlined.Restore, iconTint = LocalLabRoles.current.destructive, tag = "replace-step-2") {
+        Text("Safety backup: written before replacing (demo). Last backup: ${d.lastBackupDays} days ago.")
     }
 }
 

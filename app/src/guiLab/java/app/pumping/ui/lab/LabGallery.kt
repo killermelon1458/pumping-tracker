@@ -67,13 +67,8 @@ internal fun GalleryPage(lab: LabState, back: () -> Unit) {
             row(leading = false) { RadioRows(listOf("Start" to "Radio rows for longer options", "End" to null), d.galleryRadio) { d.galleryRadio = it } }
             row(leading = false) { ContentRow {
                 Text("Chips: several can be selected", style = MaterialTheme.typography.bodyMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Pump", "Feeding", "Stash").forEach { chip ->
-                        val on = chip in d.galleryChips
-                        FilterChip(on, { d.galleryChips = if (on) d.galleryChips - chip else d.galleryChips + chip }, { Text(chip) },
-                            Modifier.heightIn(min = 48.dp), leadingIcon = if (on) { { Icon(Icons.Outlined.Check, null, Modifier.size(18.dp)) } } else null)
-                    }
-                }
+                LabChoiceChips(listOf("Pump", "Feeding", "Stash"), { it in d.galleryChips },
+                    { chip -> d.galleryChips = if (chip in d.galleryChips) d.galleryChips - chip else d.galleryChips + chip }, tag = "gallery-chip")
             } }
         }
 

@@ -1,7 +1,9 @@
 package app.pumping.ui.lab
 
 import android.content.Context
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -63,20 +65,40 @@ class DesignLabTest {
         assertTrue(closed)
     }
 
-    @Test fun expressiveSampleIsLocalAndLeavesLabSelectionsAlone() {
+    @Test fun componentStyleIsOneSharedSelectionThatPersistsAndKeepsOtherState() {
         val layout = lab.layout; val palette = lab.palette
-        tap("nav-Material 3 Expressive")
+        tap("components-NATIVE")
+        assertEquals(LabComponentStyle.NATIVE, lab.components)
+        tap("nav-Synchronization")
+        lab.demo.pending = 7
+        compose.onAllNodesWithTag("progress-current", useUnmergedTree = true).assertCountEquals(0)
+        press("lab-back")
+        tap("nav-Component comparison")
         assertEquals(LabRoute.EXPRESSIVE, lab.route)
-        tap("native-toggle-Week")
-        compose.onNodeWithTag("lab-choice-Week", useUnmergedTree = true).performScrollTo().assertIsSelected()
+        compose.onNodeWithTag("compare-components-NATIVE", useUnmergedTree = true).performScrollTo().assertIsSelected()
+        compose.onNodeWithTag("progress-native", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        tap("compare-components-CURRENT")
+        compose.onNodeWithTag("progress-current", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        tap("compare-choice-Month")
+        compose.onNodeWithTag("compare-choice-Month", useUnmergedTree = true).performScrollTo().assertIsSelected()
+        tap("compare-components-NATIVE")
+        compose.onNodeWithTag("compare-choice-Month", useUnmergedTree = true).performScrollTo().assertIsSelected()
         tap("native-row-0")
-        tap("native-primary")
-        tap("switch-Expressive theme")
-        tap("native-toggle-Month")
-        compose.onNodeWithTag("lab-choice-Month", useUnmergedTree = true).performScrollTo().assertIsSelected()
-        assertEquals(layout, lab.layout); assertEquals(palette, lab.palette)
+        tapDialog("primary-OK")
+        assertEquals(LabComponentStyle.NATIVE, lab.components)
+        assertEquals(layout, lab.layout); assertEquals(palette, lab.palette); assertEquals(7, lab.demo.pending)
         press("lab-back")
         assertEquals(LabRoute.ROOT, lab.route)
+        tap("text-Reset demo")
+        assertEquals(LabComponentStyle.NATIVE, lab.components)
+    }
+
+    @Test fun backupOffersNoGeneralDeleteRecordsAction() {
+        tap("nav-Backup & data")
+        compose.onAllNodesWithText("Delete all records", substring = true).assertCountEquals(0)
+        tap("destructive-Restore and replace…")
+        tapDialog("text-Cancel")
+        assertNull(lab.demo.lastOutcome)
     }
 
     @Test fun resetDemoRestoresExamplesButKeepsStyle() {

@@ -22,7 +22,7 @@ enum class LabRoute(val title: String) {
     ABOUT("About"),
     GALLERY("Component gallery"),
     PREVIEW("Cohesion preview"),
-    EXPRESSIVE("Material 3 Expressive"),
+    EXPRESSIVE("Component comparison"),
 }
 
 enum class Authorization { NONE, PENDING, GRANTED }
@@ -96,6 +96,9 @@ class LabState(initialDark: Boolean) {
     var palette by mutableStateOf(LabProductTheme.DEFAULT)
     var mode by mutableStateOf(if (initialDark) LabMode.DARK else LabMode.LIGHT)
     var density by mutableStateOf(LabDensity.COMFORTABLE)
+    /** One shared value for the whole lab; process lifetime (survives navigation, rotation and closing the lab). */
+    var components by mutableStateOf(LabComponentStyle.CURRENT)
+    var lightSurface by mutableStateOf(LabLightSurface.STANDARD)
     var moreStyles by mutableStateOf(false)
     var demo by mutableStateOf(LabDemo())
         private set

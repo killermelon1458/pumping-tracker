@@ -10,7 +10,10 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -298,19 +301,68 @@ fun RadioRows(options: List<Pair<String, String?>>, selected: String, onSelect: 
     }
 }
 
-/** Connected (segmented) choice for a small set of exclusive options. */
+/**
+ * Connected choice for a small set of exclusive options. Current: SegmentedButton row. Native: connected
+ * ToggleButtons (Expressive button group shapes). Both expose radio semantics and 48dp targets.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun <T> SegmentedChoice(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit, modifier: Modifier = Modifier, tag: String = "segment") {
+fun <T> SegmentedChoice(
+    options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit, modifier: Modifier = Modifier,
+    tag: String = "segment", tagKey: (T) -> String = label,
+) {
+    if (LocalLabComponentStyle.current == LabComponentStyle.NATIVE) {
+        Row(modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+            options.forEachIndexed { i, option ->
+                val on = option == selected
+                ToggleButton(
+                    checked = on, onCheckedChange = { onSelect(option) },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { role = Role.RadioButton; this.selected = on }
+                        .testTag("$tag-${tagKey(option)}"),
+                    shapes = when (i) {
+                        0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                        options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                        else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                ) {
+                    if (on) { Icon(Icons.Filled.Check, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)) }
+                    Text(label(option), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                }
+            }
+        }
+        return
+    }
     SingleChoiceSegmentedButtonRow(modifier.fillMaxWidth()) {
         options.forEachIndexed { i, option ->
             SegmentedButton(
                 selected = option == selected,
                 onClick = { onSelect(option) },
                 shape = SegmentedButtonDefaults.itemShape(i, options.size),
-                modifier = Modifier.heightIn(min = 48.dp).testTag("$tag-${label(option)}"),
+                modifier = Modifier.heightIn(min = 48.dp).testTag("$tag-${tagKey(option)}"),
                 label = { Text(label(option), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
             )
+        }
+    }
+}
+
+/**
+ * Several independent selections (multi-select). Current: FilterChips. Native: separate (unconnected) ToggleButtons.
+ * Each option keeps checkbox semantics and a 48dp target.
+ */
+@Composable
+fun LabChoiceChips(options: List<String>, isSelected: (String) -> Boolean, onToggle: (String) -> Unit,
+                   enabled: Boolean = true, tag: String = "chip") {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        options.forEach { option ->
+            val on = isSelected(option)
+            if (LocalLabComponentStyle.current == LabComponentStyle.NATIVE)
+                ToggleButton(on, { onToggle(option) }, Modifier.heightIn(min = 48.dp).testTag("$tag-$option"), enabled = enabled) {
+                    if (on) { Icon(Icons.Filled.Check, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)) }
+                    Text(option)
+                }
+            else FilterChip(on, { onToggle(option) }, { Text(option) }, Modifier.heightIn(min = 48.dp).testTag("$tag-$option"), enabled = enabled,
+                leadingIcon = if (on) { { Icon(Icons.Filled.Check, null, Modifier.size(18.dp)) } } else null)
         }
     }
 }
@@ -347,7 +399,9 @@ fun ContentRow(content: @Composable ColumnScope.() -> Unit) {
 @Composable
 fun LabPrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null,
                      enabled: Boolean = true, busy: Boolean = false, busyText: String = text) {
-    Button(onClick, modifier.heightIn(min = 48.dp).testTag("primary-$text"), enabled = enabled && !busy) {
+    if (native()) Button(onClick, modifier = modifier.heightIn(min = 48.dp).testTag("primary-$text"), enabled = enabled && !busy, shapes = ButtonDefaults.shapes()) {
+        ButtonContent(if (busy) busyText else text, icon, busy)
+    } else Button(onClick, modifier.heightIn(min = 48.dp).testTag("primary-$text"), enabled = enabled && !busy) {
         ButtonContent(if (busy) busyText else text, icon, busy)
     }
 }
@@ -356,7 +410,9 @@ fun LabPrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Mod
 @Composable
 fun LabSecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null,
                        enabled: Boolean = true, busy: Boolean = false, busyText: String = text) {
-    OutlinedButton(onClick, modifier.heightIn(min = 48.dp).testTag("secondary-$text"), enabled = enabled && !busy) {
+    if (native()) OutlinedButton(onClick, modifier = modifier.heightIn(min = 48.dp).testTag("secondary-$text"), enabled = enabled && !busy, shapes = ButtonDefaults.shapes()) {
+        ButtonContent(if (busy) busyText else text, icon, busy)
+    } else OutlinedButton(onClick, modifier.heightIn(min = 48.dp).testTag("secondary-$text"), enabled = enabled && !busy) {
         ButtonContent(if (busy) busyText else text, icon, busy)
     }
 }
@@ -364,25 +420,35 @@ fun LabSecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = M
 /** Low-emphasis contextual action: weight, icon and spacing distinguish it from a sentence. */
 @Composable
 fun LabTextButton(text: String, onClick: () -> Unit, icon: ImageVector? = null, enabled: Boolean = true, modifier: Modifier = Modifier) {
-    TextButton(onClick, modifier.heightIn(min = 48.dp).testTag("text-$text"), enabled = enabled) {
+    val content: @Composable RowScope.() -> Unit = {
         Text(text, style = MaterialTheme.typography.labelLarge)
         if (icon != null) { Spacer(Modifier.width(4.dp)); Icon(icon, null, Modifier.size(18.dp)) }
     }
+    if (native()) TextButton(onClick, modifier = modifier.heightIn(min = 48.dp).testTag("text-$text"), enabled = enabled, shapes = ButtonDefaults.shapes(), content = content)
+    else TextButton(onClick, modifier.heightIn(min = 48.dp).testTag("text-$text"), enabled = enabled, content = content)
 }
 
 /** Destructive entry point: error color plus a warning icon and specific wording, never color alone. */
 @Composable
 fun LabDestructiveButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, filled: Boolean = false, enabled: Boolean = true) {
     val r = LocalLabRoles.current
-    if (filled) Button(onClick, modifier.heightIn(min = 48.dp).testTag("destructive-$text"), enabled = enabled,
-        colors = ButtonDefaults.buttonColors(containerColor = r.destructive, contentColor = r.onDestructive)) {
-        ButtonContent(text, Icons.Outlined.DeleteForever, false)
-    } else OutlinedButton(onClick, modifier.heightIn(min = 48.dp).testTag("destructive-$text"), enabled = enabled,
-        border = BorderStroke(1.dp, if (enabled) r.destructive else MaterialTheme.colorScheme.outlineVariant),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = r.destructive)) {
-        ButtonContent(text, Icons.Outlined.WarningAmber, false)
+    val shapes = if (native()) ButtonDefaults.shapes() else null
+    if (filled) {
+        val colors = ButtonDefaults.buttonColors(containerColor = r.destructive, contentColor = r.onDestructive)
+        val m = modifier.heightIn(min = 48.dp).testTag("destructive-$text")
+        if (shapes != null) Button(onClick, modifier = m, enabled = enabled, shapes = shapes, colors = colors) { ButtonContent(text, Icons.Outlined.DeleteForever, false) }
+        else Button(onClick, m, enabled = enabled, colors = colors) { ButtonContent(text, Icons.Outlined.DeleteForever, false) }
+    } else {
+        val border = BorderStroke(1.dp, if (enabled) r.destructive else MaterialTheme.colorScheme.outlineVariant)
+        val colors = ButtonDefaults.outlinedButtonColors(contentColor = r.destructive)
+        val m = modifier.heightIn(min = 48.dp).testTag("destructive-$text")
+        if (shapes != null) OutlinedButton(onClick, modifier = m, enabled = enabled, shapes = shapes, colors = colors, border = border) { ButtonContent(text, Icons.Outlined.WarningAmber, false) }
+        else OutlinedButton(onClick, m, enabled = enabled, colors = colors, border = border) { ButtonContent(text, Icons.Outlined.WarningAmber, false) }
     }
 }
+
+@Composable
+internal fun native() = LocalLabComponentStyle.current == LabComponentStyle.NATIVE
 
 @Composable
 private fun ButtonContent(text: String, icon: ImageVector?, busy: Boolean) {
@@ -394,7 +460,8 @@ private fun ButtonContent(text: String, icon: ImageVector?, busy: Boolean) {
 /** Compact recognizable action with a content description and a full 48dp target. */
 @Composable
 fun LabIconButton(icon: ImageVector, description: String, onClick: () -> Unit, enabled: Boolean = true) {
-    IconButton(onClick, Modifier.testTag("icon-$description"), enabled = enabled) { Icon(icon, description) }
+    if (native()) IconButton(onClick, modifier = Modifier.testTag("icon-$description"), enabled = enabled, shapes = IconButtonDefaults.shapes()) { Icon(icon, description) }
+    else IconButton(onClick, Modifier.testTag("icon-$description"), enabled = enabled) { Icon(icon, description) }
 }
 
 /** Prose with an inline document link: underlined and announced as a link. */
@@ -467,45 +534,57 @@ fun StatusBanner(kind: StatusKind, title: String, body: String? = null, actionLa
 fun LabProgress(label: String, done: Int? = null, total: Int? = null) {
     Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, style = MaterialTheme.typography.bodyMedium)
-        if (done != null && total != null && total > 0)
-            LinearProgressIndicator({ done.toFloat() / total }, Modifier.fillMaxWidth())
-        else LinearProgressIndicator(Modifier.fillMaxWidth())
+        val determinate = done != null && total != null && total > 0
+        if (native()) {
+            if (determinate) LinearWavyProgressIndicator({ done!!.toFloat() / total!! }, Modifier.fillMaxWidth().testTag("progress-native"))
+            else LinearWavyProgressIndicator(Modifier.fillMaxWidth().testTag("progress-native"))
+        } else if (determinate) LinearProgressIndicator({ done!!.toFloat() / total!! }, Modifier.fillMaxWidth().testTag("progress-current"))
+        else LinearProgressIndicator(Modifier.fillMaxWidth().testTag("progress-current"))
     }
 }
 
 /* ---------- Text field ---------- */
 
 /**
- * Field with label, helper or error text, busy and disabled states. Saving is explicit: the Save button is enabled
- * only for a changed, valid value, and Restore default is separate.
+ * Field with label, helper or error text, busy and disabled states. Current: outlined field with the lab's 16dp corners.
+ * Native: Material's filled text field with its default shape. [onCommit] runs on IME Done and when focus leaves.
+ * Inside an editor whose layout is being edited, fields are inert (same rule as the real editors).
  */
 @Composable
 fun LabTextField(
     label: String,
     value: String,
     onChange: (String) -> Unit,
-    helper: String,
+    helper: String? = null,
     error: String? = null,
     enabled: Boolean = true,
     busy: Boolean = false,
     keyboard: KeyboardType = KeyboardType.Text,
+    lines: Int = 1,
+    onCommit: (() -> Unit)? = null,
+    tag: String = "field-$label",
+    modifier: Modifier = Modifier,
 ) {
-    OutlinedTextField(
-        value, onChange,
-        Modifier.fillMaxWidth().testTag("field-$label"),
-        label = { Text(label) },
-        enabled = enabled,
-        singleLine = true,
-        isError = error != null,
-        shape = RoundedCornerShape(16.dp),
-        keyboardOptions = KeyboardOptions(keyboardType = keyboard),
-        trailingIcon = when {
-            busy -> { { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) } }
-            error != null -> { { Icon(Icons.Outlined.ErrorOutline, "Error") } }
-            else -> null
-        },
-        supportingText = { Text(error ?: helper) },
-    )
+    val interactive = enabled && app.pumping.ui.LocalEditorInteraction.current
+    val commit by rememberUpdatedState(onCommit)
+    var hadFocus by remember { mutableStateOf(false) }
+    val m = modifier.fillMaxWidth().testTag(tag).onFocusChanged {
+        if (hadFocus && !it.isFocused && interactive) commit?.invoke()
+        hadFocus = it.isFocused
+    }
+    val trailing: (@Composable () -> Unit)? = when {
+        busy -> { { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) } }
+        error != null -> { { Icon(Icons.Outlined.ErrorOutline, "Error") } }
+        else -> null
+    }
+    val supporting: (@Composable () -> Unit)? = (error ?: helper)?.let { t -> { Text(t) } }
+    val options = KeyboardOptions(keyboardType = keyboard, imeAction = if (onCommit != null) ImeAction.Done else ImeAction.Default)
+    val actions = if (onCommit != null) KeyboardActions(onDone = { commit?.invoke() }) else KeyboardActions.Default
+    if (native()) TextField(value, onChange, m, label = { Text(label) }, enabled = interactive, singleLine = lines == 1, minLines = lines,
+        isError = error != null, keyboardOptions = options, keyboardActions = actions, trailingIcon = trailing, supportingText = supporting)
+    else OutlinedTextField(value, onChange, m, label = { Text(label) }, enabled = interactive, singleLine = lines == 1, minLines = lines,
+        isError = error != null, shape = RoundedCornerShape(16.dp), keyboardOptions = options, keyboardActions = actions,
+        trailingIcon = trailing, supportingText = supporting)
 }
 
 /* ---------- Dialogs ---------- */

@@ -2,6 +2,7 @@ package app.pumping.ui.lab
 
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -27,10 +28,31 @@ enum class LabPalette(val label: String) { PINK("Pink"), BLUE("Blue"), TEAL("Tea
 
 enum class LabMode(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK("Dark") }
 
+/**
+ * Group layout candidates. The enum names are the stable internal IDs (also A/B/C in earlier reports); the labels
+ * are provisional neutral product names. Design provenance is recorded only in docs/gui/DESIGN_LAB.md.
+ */
 enum class LabLayout(val short: String, val label: String, val summary: String) {
-    CONTINUOUS("A", "Continuous", "One rounded group per section with inset dividers (Samsung / current Pumping)"),
-    SEGMENTED("B", "Segmented", "Separate rows with small gaps and connected outer corners (K Archiver)"),
-    HYBRID("C", "Hybrid", "Pumping's continuous groups with circular category icons and colored headings"),
+    CONTINUOUS("A", "Flow", "One continuous rounded group per section, with inset dividers"),
+    SEGMENTED("B", "Mosaic", "Separate rows with small gaps and connected outer corners"),
+    HYBRID("C", "Harmony", "Continuous groups with circular category icons and colored headings"),
+}
+
+/**
+ * Lab-wide component implementation (design tooling only). CURRENT keeps the 1.6.30-gui lab components; NATIVE uses
+ * maintained Material 3 Expressive components through the same wrappers. Material 3 1.5.0 is used in both.
+ */
+enum class LabComponentStyle(val label: String, val summary: String) {
+    CURRENT("Current", "The lab's existing components (1.6.30-gui)"),
+    NATIVE("Native Expressive", "Material 3 Expressive components through the same wrappers"),
+}
+
+/** Light-mode surface treatment. Independent of palette, layout, density and component style; dark mode is unchanged. */
+enum class LabLightSurface(val label: String, val summary: String) {
+    STANDARD("Standard", "The existing light theme: near-white surfaces"),
+    LINEN("Linen", "Warm ivory and linen surfaces"),
+    MIST("Mist", "Soft neutral gray surfaces"),
+    PAPER("Paper", "Muted paper lightly tinted by the accent color"),
 }
 
 enum class LabDensity(val label: String) { COMFORTABLE("Comfortable"), COMPACT("Compact") }
@@ -96,6 +118,33 @@ fun labStyle(layout: LabLayout) = when (layout) {
 val LocalLabRoles = staticCompositionLocalOf<LabRoles> { error("LabTheme missing") }
 val LocalLabTokens = staticCompositionLocalOf { labTokens(LabDensity.COMFORTABLE) }
 val LocalLabStyle = staticCompositionLocalOf { labStyle(LabLayout.HYBRID) }
+val LocalLabComponentStyle = staticCompositionLocalOf { LabComponentStyle.CURRENT }
+
+/** Light surface tokens: page background, group/card surface, card variant, divider, text and supporting text. */
+@Immutable
+data class LabSurfaceTokens(
+    val background: Color, val group: Color, val variant: Color, val divider: Color,
+    val onSurface: Color, val supporting: Color, val outline: Color, val outlineVariant: Color, val neutralContainer: Color,
+)
+
+private fun mix(a: Color, b: Color, t: Float) = Color(
+    red = a.red + (b.red - a.red) * t, green = a.green + (b.green - a.green) * t, blue = a.blue + (b.blue - a.blue) * t)
+
+fun labLightSurface(palette: LabPalette, light: LabLightSurface): LabSurfaceTokens {
+    val s = seed(palette)
+    return when (light) {
+        LabLightSurface.STANDARD -> LabSurfaceTokens(s.lightBackground, Color.White, s.lightVariant, Color(0xFFE3D7DD),
+            Color(0xFF1F1A1D), Color(0xFF4F4449), Color(0xFF7F7379), Color(0xFFD2C2C9), Color(0xFFE6E1E6))
+        LabLightSurface.LINEN -> LabSurfaceTokens(Color(0xFFF3EEE5), Color(0xFFFBF8F2), Color(0xFFE9E2D5), Color(0xFFDCD3C3),
+            Color(0xFF2B2620), Color(0xFF5A5145), Color(0xFF857A6B), Color(0xFFD3C9B8), Color(0xFFE7DFD1))
+        LabLightSurface.MIST -> LabSurfaceTokens(Color(0xFFE9EBEE), Color(0xFFF6F7F8), Color(0xFFDFE2E6), Color(0xFFD2D6DB),
+            Color(0xFF1E2124), Color(0xFF4A4F55), Color(0xFF767B82), Color(0xFFC8CDD3), Color(0xFFDCDFE4))
+        LabLightSurface.PAPER -> LabSurfaceTokens(mix(Color(0xFFEFEBE4), s.lightContainer, 0.22f), mix(Color(0xFFF8F6F1), s.lightContainer, 0.10f),
+            mix(Color(0xFFE5E0D7), s.lightContainer, 0.25f), mix(Color(0xFFD6CFC4), s.lightContainer, 0.20f),
+            Color(0xFF29242A), Color(0xFF544B52), Color(0xFF80767D), mix(Color(0xFFD2CAC2), s.lightContainer, 0.2f),
+            mix(Color(0xFFE5E0D7), s.lightContainer, 0.30f))
+    }
+}
 
 private data class Seed(
     val lightPrimary: Color, val lightContainer: Color, val lightOnContainer: Color, val lightBackground: Color, val lightVariant: Color,
@@ -113,8 +162,9 @@ private fun seed(palette: LabPalette) = when (palette) {
         Color(0xFF52DBC1), Color(0xFF00382F), Color(0xFF005045), Color(0xFF9EF2DF), Color(0xFF8A4B66), Color(0xFFFFB0CE))
 }
 
-fun labColorScheme(palette: LabPalette, dark: Boolean): ColorScheme {
+fun labColorScheme(palette: LabPalette, dark: Boolean, light: LabLightSurface = LabLightSurface.STANDARD): ColorScheme {
     val s = seed(palette)
+    val l = labLightSurface(palette, light)
     return if (dark) darkColorScheme(
         primary = s.darkPrimary, onPrimary = s.darkOnPrimary,
         primaryContainer = s.darkContainer, onPrimaryContainer = s.darkOnContainer,
@@ -127,17 +177,20 @@ fun labColorScheme(palette: LabPalette, dark: Boolean): ColorScheme {
     ) else lightColorScheme(
         primary = s.lightPrimary, onPrimary = Color.White,
         primaryContainer = s.lightContainer, onPrimaryContainer = s.lightOnContainer,
-        secondary = s.lightAlt, secondaryContainer = Color(0xFFE6E1E6), onSecondaryContainer = Color(0xFF1D1B20),
-        background = s.lightBackground, onBackground = Color(0xFF1F1A1D),
-        surface = s.lightBackground, onSurface = Color(0xFF1F1A1D),
-        surfaceVariant = s.lightVariant, onSurfaceVariant = Color(0xFF4F4449),
-        outline = Color(0xFF7F7379), outlineVariant = Color(0xFFD2C2C9),
+        secondary = s.lightAlt, secondaryContainer = l.neutralContainer, onSecondaryContainer = Color(0xFF1D1B20),
+        background = l.background, onBackground = l.onSurface,
+        surface = l.background, onSurface = l.onSurface,
+        surfaceVariant = l.variant, onSurfaceVariant = l.supporting,
+        outline = l.outline, outlineVariant = l.outlineVariant,
+        surfaceContainerLowest = l.group, surfaceContainerLow = l.group, surfaceContainer = l.variant,
+        surfaceContainerHigh = l.variant, surfaceContainerHighest = l.variant,
         error = Color(0xFFBA1A1A), onError = Color.White,
     )
 }
 
-fun labRoles(palette: LabPalette, dark: Boolean): LabRoles {
-    val scheme = labColorScheme(palette, dark)
+fun labRoles(palette: LabPalette, dark: Boolean, light: LabLightSurface = LabLightSurface.STANDARD): LabRoles {
+    val scheme = labColorScheme(palette, dark, light)
+    val l = labLightSurface(palette, light)
     return if (dark) LabRoles(
         group = Color(0xFF2D2D2D), divider = Color(0xFF45434A), heading = scheme.primary, supporting = Color(0xFFC3BFC2),
         iconContainer = scheme.primary.copy(alpha = 0.18f), accentAlt = scheme.secondary,
@@ -148,7 +201,7 @@ fun labRoles(palette: LabPalette, dark: Boolean): LabRoles {
         destructiveContainer = Color(0xFF93000A), onDestructiveContainer = Color(0xFFFFDAD6),
         dark = true,
     ) else LabRoles(
-        group = Color.White, divider = Color(0xFFE3D7DD), heading = scheme.primary, supporting = Color(0xFF4F4449),
+        group = l.group, divider = l.divider, heading = scheme.primary, supporting = l.supporting,
         iconContainer = scheme.primary.copy(alpha = 0.12f), accentAlt = scheme.secondary,
         success = Color(0xFF1B6E33), successContainer = Color(0xFFC9F5D2), onSuccessContainer = Color(0xFF00210B),
         warning = Color(0xFF7A5900), warningContainer = Color(0xFFFFE08F), onWarningContainer = Color(0xFF261A00),
@@ -173,13 +226,24 @@ private fun labTypography(): Typography {
 }
 
 @Composable
-fun LabTheme(palette: LabPalette, dark: Boolean, layout: LabLayout, density: LabDensity, content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = labColorScheme(palette, dark), typography = labTypography()) {
+fun LabTheme(
+    palette: LabPalette, dark: Boolean, layout: LabLayout, density: LabDensity,
+    components: LabComponentStyle = LabComponentStyle.CURRENT, light: LabLightSurface = LabLightSurface.STANDARD,
+    content: @Composable () -> Unit,
+) {
+    val scheme = labColorScheme(palette, dark, light)
+    val locals: @Composable () -> Unit = {
         CompositionLocalProvider(
-            LocalLabRoles provides labRoles(palette, dark),
+            LocalLabRoles provides labRoles(palette, dark, light),
             LocalLabTokens provides labTokens(density),
             LocalLabStyle provides labStyle(layout),
+            LocalLabComponentStyle provides components,
             content = content,
         )
     }
+    // One theme call in both modes, so switching never rebuilds the tree (drafts and local state survive). Native mode
+    // uses the expressive motion scheme; Current keeps the standard one. Colors, type and shapes are the same.
+    MaterialTheme(colorScheme = scheme,
+        motionScheme = if (components == LabComponentStyle.NATIVE) MotionScheme.expressive() else MotionScheme.standard(),
+        typography = labTypography(), content = locals)
 }

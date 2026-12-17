@@ -13,96 +13,117 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 /**
- * Material 3 Expressive qualification sample (material3 1.5.0, stable APIs only; no opt-in). Each section shows a
- * native Expressive component next to the lab component it could later replace. Values are local demo state:
- * nothing here changes the lab's own layout/palette selection or any app state.
+ * Reference for the lab-wide Component style selection. Every sample below renders through the same wrappers the
+ * rest of the lab uses, so it changes with the selection. Grouped rows are the one deliberate exception: the
+ * owner prefers the lab's own groups, so native list items are shown here for comparison only.
  */
 @Composable
 internal fun ExpressivePage(lab: LabState, back: () -> Unit) {
-    var expressiveTheme by remember { mutableStateOf(true) }
-    LabPage("Material 3 Expressive", lab.scroll(LabRoute.EXPRESSIVE), back, subtitle = "Native components next to lab components") {
-        StatusBanner(StatusKind.INFO, "Qualification sample",
-            "material3 1.5.0 stable APIs. Nothing here replaces the lab's own components yet.")
-        LabGroup("Theme wrapper") {
-            row {
-                SwitchRow("Expressive theme", expressiveTheme, { expressiveTheme = it },
-                    summary = "Wrap the native samples in MaterialExpressiveTheme (same palette, expressive motion)",
-                    icon = Icons.Outlined.AutoAwesome)
-            }
-        }
-        // The current lab color scheme is kept, so only shapes, motion and component styling differ.
-        val scheme = MaterialTheme.colorScheme
-        val native: @Composable (@Composable () -> Unit) -> Unit = { content ->
-            if (expressiveTheme) MaterialExpressiveTheme(colorScheme = scheme, motionScheme = MotionScheme.expressive(),
-                typography = MaterialTheme.typography, content = content)
-            else MaterialTheme(colorScheme = scheme, typography = MaterialTheme.typography, content = content)
-        }
+    val d = lab.demo
+    var choice by remember { mutableStateOf("Week") }
+    var chips by remember { mutableStateOf(setOf("Pump")) }
+    var field by remember { mutableStateOf("4.5") }
+    var switch by remember { mutableStateOf(true) }
+    var step by remember { mutableIntStateOf(1) }
+    LabPage("Component comparison", lab.scroll(LabRoute.EXPRESSIVE), back, subtitle = "Current versus Native Expressive") {
+        StatusBanner(StatusKind.INFO, "One selection for the whole lab",
+            "Settings, Synchronization, the gallery, the Pump and Feeding previews, the log forms and the layout editor all " +
+                "follow it. Material 3 1.5.0 is in use in both modes; Current keeps the 1.6.30-gui lab components.")
+        ComponentStyleChoice(lab, tag = "compare-components")
 
-        Section("Connected choice", "Native connected toggle buttons vs the lab's segmented control")
-        var choice by remember { mutableIntStateOf(0) }
-        val options = listOf("Day", "Week", "Month")
-        native { ConnectedToggleRow(options, choice) { choice = it } }
-        Caption("Lab: SegmentedChoice (SingleChoiceSegmentedButtonRow)")
-        SegmentedChoice(options, options[choice], { it }, { choice = options.indexOf(it) }, tag = "lab-choice")
-
-        Section("Grouped rows", "Native SegmentedListItem vs the lab's segmented group (layout B)")
-        native {
-            Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
-                listOf("Synchronization" to "3 changes waiting", "Backup & data" to "Last backup today", "About" to "Version and licenses")
-                    .forEachIndexed { i, (title, summary) ->
-                        SegmentedListItem(
-                            onClick = { lab.demo.lastOutcome = "Opened \"$title\" (sample only)." },
-                            shapes = ListItemDefaults.segmentedShapes(i, 3),
-                            modifier = Modifier.fillMaxWidth().testTag("native-row-$i"),
-                            supportingContent = { Text(summary) },
-                            trailingContent = { Icon(Icons.Outlined.ChevronRight, null) },
-                        ) { Text(title) }
-                    }
-            }
-        }
-        Caption("Lab: LabGroup + NavRow, segmented style")
-        CompositionLocalProvider(LocalLabStyle provides labStyle(LabLayout.SEGMENTED)) {
-            LabGroup {
-                row { NavRow("Synchronization", "3 changes waiting", Icons.Outlined.Sync, Accent.INFO) { lab.demo.lastOutcome = "Opened \"Synchronization\" (sample only)." } }
-                row { NavRow("Backup & data", "Last backup today", Icons.Outlined.Backup, Accent.PRIMARY) { lab.demo.lastOutcome = "Opened \"Backup & data\" (sample only)." } }
-                row { NavRow("About", "Version and licenses", Icons.Outlined.Info, Accent.NEUTRAL) { lab.demo.lastOutcome = "Opened \"About\" (sample only)." } }
+        Section("What differs", "Native substitutions made by the shared wrappers")
+        LabGroup {
+            COMPARISON.forEach { (role, current, nativeText) ->
+                row(leading = false) { ContentRow {
+                    Text(role, style = MaterialTheme.typography.titleSmall)
+                    Text("Current: $current", style = MaterialTheme.typography.bodyMedium, color = LocalLabRoles.current.supporting)
+                    Text("Native: $nativeText", style = MaterialTheme.typography.bodyMedium,
+                        color = if (nativeText.startsWith("Same")) LocalLabRoles.current.supporting else MaterialTheme.colorScheme.primary)
+                } }
             }
         }
 
-        Section("Buttons", "Native shape-morphing buttons (press to see the shape change) vs lab buttons")
-        native {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = { lab.demo.lastOutcome = "Saved (sample only)." }, shapes = ButtonDefaults.shapes(),
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("native-primary")) { Text("Save") }
-                OutlinedButton(onClick = { lab.demo.lastOutcome = "Exported (sample only)." }, shapes = ButtonDefaults.shapes(),
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Export") }
+        Section("Live samples", "Showing: ${lab.components.label}")
+        LabGroup { row(leading = false) { ContentRow {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically) {
+                LabPrimaryButton("Save", { d.lastOutcome = "Save pressed (sample only)." })
+                LabSecondaryButton("Export", { d.lastOutcome = "Export pressed (sample only)." })
+                LabTextButton("Details", { d.lastOutcome = "Details pressed (sample only)." })
+                LabIconButton(Icons.Outlined.Refresh, "Refresh", { d.lastOutcome = "Refresh pressed (sample only)." })
+            }
+            Text("Connected choice", style = MaterialTheme.typography.labelLarge)
+            SegmentedChoice(listOf("Day", "Week", "Month"), choice, { it }, { choice = it }, tag = "compare-choice")
+            Text("Several selections", style = MaterialTheme.typography.labelLarge)
+            LabChoiceChips(listOf("Pump", "Feeding", "Stash"), { it in chips }, { c -> chips = if (c in chips) chips - c else chips + c }, tag = "compare-chip")
+            LabTextField("Amount (oz)", field, { field = it }, "Exact amounts are kept", keyboard = androidx.compose.ui.text.input.KeyboardType.Decimal,
+                error = if (field.toBigDecimalOrNull() == null) "Enter a number such as 4.5" else null)
+            LabProgress("Sending changes · $step of 3", step, 3)
+            LabTextButton("Advance progress", { step = step % 3 + 1 }, Icons.Outlined.SkipNext)
+        } } }
+        LabGroup { row { SwitchRow("Switch (same in both)", switch, { switch = it }, "Material Switch with a check on the thumb", Icons.Outlined.ToggleOn) } }
+
+        Section("Grouped rows", "Kept custom in both modes: the owner prefers the lab's groups")
+        Caption("Native SegmentedListItem, default styling")
+        Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+            SAMPLE_ROWS.forEachIndexed { i, (title, summary) ->
+                SegmentedListItem(
+                    onClick = { d.lastOutcome = "Opened \"$title\" (sample only)." },
+                    shapes = ListItemDefaults.segmentedShapes(i, SAMPLE_ROWS.size),
+                    modifier = Modifier.fillMaxWidth().testTag("native-row-$i"),
+                    supportingContent = { Text(summary) },
+                    trailingContent = { Icon(Icons.Outlined.ChevronRight, null) },
+                ) { Text(title) }
             }
         }
-        Caption("Lab: LabPrimaryButton / LabSecondaryButton")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            LabPrimaryButton("Save", { lab.demo.lastOutcome = "Saved (sample only)." })
-            LabSecondaryButton("Export", { lab.demo.lastOutcome = "Exported (sample only)." })
-        }
-
-        Section("Progress", "Native wavy indicator vs the lab's linear progress")
-        var step by remember { mutableIntStateOf(1) }
-        native {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Sending changes · $step of 3", style = MaterialTheme.typography.bodyMedium)
-                LinearWavyProgressIndicator(progress = { step / 3f }, modifier = Modifier.fillMaxWidth().testTag("native-wavy"))
+        Caption("Native SegmentedListItem configured with lab colors, icons and gaps")
+        val r = LocalLabRoles.current
+        val t = LocalLabTokens.current
+        Column(verticalArrangement = Arrangement.spacedBy(t.segmentGap)) {
+            SAMPLE_ROWS.forEachIndexed { i, (title, summary) ->
+                SegmentedListItem(
+                    onClick = { d.lastOutcome = "Opened \"$title\" (sample only)." },
+                    shapes = ListItemDefaults.segmentedShapes(i, SAMPLE_ROWS.size),
+                    colors = ListItemDefaults.colors(containerColor = r.group),
+                    modifier = Modifier.fillMaxWidth().testTag("native-configured-row-$i"),
+                    leadingContent = { LeadingIcon(SAMPLE_ICONS[i], SAMPLE_ACCENTS[i]) },
+                    supportingContent = { Text(summary, color = r.supporting) },
+                    trailingContent = { Icon(Icons.Outlined.ChevronRight, null, tint = r.supporting) },
+                ) { Text(title) }
             }
         }
-        Caption("Lab: LabProgress")
-        LabProgress("Sending changes · $step of 3", step, 3)
-        LabTextButton("Advance demo progress", { step = step % 3 + 1 }, Icons.Outlined.SkipNext)
-
+        Caption("Lab group (current ${lab.layout.label} layout), used everywhere in both modes")
+        LabGroup {
+            SAMPLE_ROWS.forEachIndexed { i, (title, summary) ->
+                row { NavRow(title, summary, SAMPLE_ICONS[i], SAMPLE_ACCENTS[i], tag = "lab-row-$i") { d.lastOutcome = "Opened \"$title\" (sample only)." } }
+            }
+        }
         Text(
-            "Motion follows the system animation setting (Developer options / Remove animations). LoadingIndicator " +
-                "and MaterialShapes are still experimental in 1.5.0 and are not used.",
+            "Native list items fix their own corner radii, minimum heights and padding, and support only the segmented " +
+                "arrangement; the continuous Flow and Harmony groups (inset dividers, one surface) have no native equivalent. " +
+                "Motion follows the system animation setting. LoadingIndicator and MaterialShapes remain experimental in 1.5.0 and are not used.",
             style = MaterialTheme.typography.bodySmall, color = LocalLabRoles.current.supporting,
         )
     }
 }
+
+private val SAMPLE_ROWS = listOf("Synchronization" to "3 changes waiting", "Backup & data" to "Last backup today", "About" to "Version and licenses")
+private val SAMPLE_ICONS = listOf(Icons.Outlined.Sync, Icons.Outlined.Backup, Icons.Outlined.Info)
+private val SAMPLE_ACCENTS = listOf(Accent.INFO, Accent.SUCCESS, Accent.NEUTRAL)
+
+/** Role, Current implementation, Native implementation. Kept in step with docs/gui/EXPRESSIVE_MIGRATION.md. */
+internal val COMPARISON = listOf(
+    Triple("Filled, outlined and text buttons", "Material buttons with fixed pill shapes", "Same buttons with Expressive shape morphing (ButtonDefaults.shapes) and motion"),
+    Triple("Icon buttons", "Material IconButton", "IconButton with Expressive press shapes (IconButtonDefaults.shapes)"),
+    Triple("Connected single choice", "SegmentedButton row", "Connected ToggleButtons (button group shapes) with a check on the selection"),
+    Triple("Several selections", "FilterChips", "Separate ToggleButtons"),
+    Triple("Text fields", "Outlined field, 16dp corners", "Filled TextField, Material default shape"),
+    Triple("Progress", "LinearProgressIndicator", "LinearWavyProgressIndicator"),
+    Triple("Theme and motion", "MaterialTheme, standard motion", "MaterialExpressiveTheme with the expressive motion scheme (same colors and type)"),
+    Triple("Switches, radio rows, checkboxes", "Material controls", "Same in both"),
+    Triple("Grouped rows and settings rows", "Lab groups (Flow, Mosaic, Harmony)", "Same in both (owner preference; see below)"),
+    Triple("Dialogs, acknowledgments, status chips and banners", "Shared lab wrappers", "Same wrappers; buttons inside them follow the selection"),
+)
 
 @Composable
 private fun Section(title: String, detail: String) {
@@ -115,25 +136,3 @@ private fun Section(title: String, detail: String) {
 @Composable
 private fun Caption(text: String) =
     Text(text, style = MaterialTheme.typography.labelMedium, color = LocalLabRoles.current.supporting)
-
-/** Connected toggle buttons (ButtonGroupDefaults connected shapes), single selection. */
-@Composable
-private fun ConnectedToggleRow(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
-        options.forEachIndexed { i, label ->
-            ToggleButton(
-                checked = i == selected,
-                onCheckedChange = { onSelect(i) },
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("native-toggle-$label"),
-                shapes = when (i) {
-                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                    options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                },
-            ) {
-                if (i == selected) { Icon(Icons.Outlined.Check, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)) }
-                Text(label, maxLines = 1)
-            }
-        }
-    }
-}
