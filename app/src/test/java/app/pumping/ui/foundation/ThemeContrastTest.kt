@@ -83,4 +83,21 @@ class ThemeContrastTest {
         assertEquals(Color(0xFF1A1A1A), s.background); assertEquals(Color(0xFF202022), s.surface)
         assertEquals(Color(0xFF2D2D2D), s.surfaceVariant); assertEquals(Color(0xFF5EB9EB), s.secondary)
     }
+
+    @Test fun screensNotYetMigratedKeepThe1632ColorsInDarkAndStandardLight() {
+        val d = currentScreensColorScheme(ProductPalette.PINK, dark = true)
+        val ref = androidx.compose.material3.darkColorScheme(primary = Color(0xFFEA63A6), secondary = Color(0xFF5EB9EB),
+            background = Color(0xFF1A1A1A), surface = Color(0xFF202022), surfaceVariant = Color(0xFF2D2D2D),
+            onSurface = Color(0xFFE5DFE1), onSurfaceVariant = Color(0xFFC3BFC2))
+        assertEquals(ref.toString(), d.toString())
+        val l = currentScreensColorScheme(ProductPalette.PINK, dark = false, LightSurface.STANDARD)
+        val lref = androidx.compose.material3.lightColorScheme(primary = Color(0xFF9F2864), secondary = Color(0xFF12688F),
+            background = Color(0xFFFFF8FA), surface = Color.White, surfaceVariant = Color(0xFFF1E6EC))
+        assertEquals(lref.toString(), l.toString())
+        // Another light surface changes only the surface family.
+        val paper = currentScreensColorScheme(ProductPalette.PINK, dark = false, LightSurface.PAPER)
+        assertEquals(lref.primary, paper.primary); assertEquals(lref.secondary, paper.secondary)
+        assertTrue(paper.background != lref.background)
+        assertEquals(d.toString(), currentScreensColorScheme(ProductPalette.PINK, dark = true, LightSurface.PAPER).toString())
+    }
 }
