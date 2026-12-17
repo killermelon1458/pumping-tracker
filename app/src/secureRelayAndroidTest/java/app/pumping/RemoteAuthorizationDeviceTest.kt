@@ -1,5 +1,9 @@
 package app.pumping
 
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
@@ -9,6 +13,7 @@ import app.pumping.legal.LegalDocumentsActivity
 import app.pumping.sync.preview.DEFAULT_ARQS_RELAY
 import app.pumping.sync.preview.RelayDeletion
 import app.pumping.sync.preview.TrackingSyncRuntime
+import app.pumping.sync.preview.TrackingSynchronizationActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -21,6 +26,59 @@ class RemoteAuthorizationDeviceTest {
     @get:Rule val compose = createEmptyComposeRule()
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val app get() = instrumentation.targetContext.applicationContext as PumpingApp
+
+    @Test fun disclosureBackCancelAndExactDocumentExport() {
+        assumeTrue(instrumentation is TrackingQualificationRunner &&
+            InstrumentationRegistry.getArguments().getString("legalOfflineDisclosure") == "true")
+        val runtime = TrackingSyncRuntime.get(app)
+        assertFalse(runtime.options.value.enabled)
+        assertFalse(runtime.hasRemoteAuthorization(DEFAULT_ARQS_RELAY))
+        val document = LegalDocument.PRIVACY
+        val uri = Uri.parse("content://${instrumentation.context.packageName}.synthetic-backup/synthetic-legal-copy.md")
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action != Intent.ACTION_CREATE_DOCUMENT) return null
+                assertEquals("text/markdown", intent.type)
+                assertEquals(document.fileName, intent.getStringExtra(Intent.EXTRA_TITLE))
+                return Instrumentation.ActivityResult(Activity.RESULT_OK,
+                    Intent().setData(uri).addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+            }
+        }
+        instrumentation.addMonitor(monitor)
+        try {
+            ActivityScenario.launch(TrackingSynchronizationActivity::class.java).use {
+                val remote = compose.onNodeWithContentDescription("Remote synchronization")
+                val pair = compose.onNodeWithText("Enable synchronization and pair")
+                val enable = compose.onNodeWithText("Enable Remote")
+                val terms = compose.onNodeWithContentDescription("Agree to the hosted Terms of Service")
+                val collection = compose.onNodeWithContentDescription("Authorize collection for Remote")
+                val sharing = compose.onNodeWithContentDescription("Authorize sharing for Remote")
+                remote.performScrollTo().performClick()
+                pair.performScrollTo().performClick()
+                enable.assertIsNotEnabled()
+                terms.performScrollTo().assertIsOff().performClick()
+                collection.performScrollTo().assertIsOff().performClick()
+                sharing.performScrollTo().assertIsOff()
+                enable.assertIsNotEnabled()
+                compose.onNodeWithText(document.title).performScrollTo().performClick()
+                compose.onNodeWithText("Save a copy").performClick()
+                compose.waitUntil(10_000) { compose.onAllNodesWithText("Copy saved.").fetchSemanticsNodes().isNotEmpty() }
+                val exported = app.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+                assertArrayEquals(document.bytes(app), exported)
+                compose.onNodeWithText("Back").performClick()
+                terms.performScrollTo().assertIsOn()
+                collection.performScrollTo().assertIsOn()
+                sharing.performScrollTo().assertIsOff().performClick()
+                enable.assertIsEnabled()
+                compose.onNodeWithText("Cancel").performClick()
+                assertFalse(runtime.hasRemoteAuthorization(DEFAULT_ARQS_RELAY))
+                assertFalse(runtime.options.value.remote)
+                assertFalse(runtime.options.value.enabled)
+            }
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
+    }
 
     @Test fun offlineReaderAndLegacyRemoteUpgrade() {
         assumeTrue(instrumentation is TrackingQualificationRunner &&
