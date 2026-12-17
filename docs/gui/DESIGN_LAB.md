@@ -118,9 +118,23 @@ Source: Agent Exchange `followups/14-interactive-tracking-and-component-comparis
 - **Approved next step:** a lab-wide **Current / Native Expressive** component comparison with one shared selection — not a blanket replacement and not a final choice.
 - **Still in force:** the three grouping styles, the dark-theme baseline, the synchronization demo, the compact dialog actions, and the rejection of a general Delete records action.
 
-## Prototype 1.6.31-gui: interactive tracking and component comparison
+## Prototype 1.6.32-gui: interactive tracking and component comparison
 
 Source: Agent Exchange `followups/14-interactive-tracking-and-component-comparison.md`. Design tooling only; production GUI migration has not started.
+
+**Builds:**
+- **1.6.32-gui/59** (source 8406c95) is the delivered candidate.
+- 1.6.31-gui/58 (99bc561) was superseded during device qualification: in landscape at large font, the preview's three-line top bar left no room for the action cards.
+- 1.6.32 replaces that bar with a single line on short windows (below 420dp of height per font scale) and is otherwise identical.
+
+**Qualified** on the S21 (API 34) and S7 (API 26) with synthetic data:
+- portrait and landscape, font 1.0 and 1.3;
+- S21 tablet-width density simulation;
+- launcher smoke.
+
+Details: `dev-builds/1.6.32-gui/BUILD_INFO.md` (local).
+
+**Known cosmetic issue:** at font 1.3 on 360dp-wide phones, "Standard" breaks mid-word in the four-option Light surface selector.
 
 ### Where to find it
 
@@ -205,8 +219,9 @@ The general **Delete all records** action and its dialogs are gone. The Danger Z
 3. Layout names: Flow / Mosaic / Harmony, or others.
 4. Dark Pink accent text on dark cards at 4.48:1: accept, or lighten the dark accent slightly.
 5. Header fallback threshold, and whether Stash/Stats/Profile should also take the gear into their own headers.
+6. Light surface selector at large font on narrow phones: shorter names, two rows, or a list.
 
-### Owner evaluation sequence (1.6.31-gui)
+### Owner evaluation sequence (1.6.32-gui)
 
 1. On the **Pump** tab, check the gear sits on the "Last pump" row (repeat on Feeding). Repeat at the largest font size and in landscape.
 2. Open the gear → Settings, then switch **Component style** Current ↔ Native several times. Visit Synchronization, the Component gallery and Component comparison; the choice should hold everywhere.
