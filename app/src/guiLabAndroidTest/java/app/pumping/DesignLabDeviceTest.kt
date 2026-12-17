@@ -15,6 +15,8 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pumping.ui.lab.LabState
@@ -41,6 +43,14 @@ class DesignLabDeviceTest {
     /** Text inside the lab only: the real tabs stay composed underneath the lab's full-screen dialog. */
     private fun labText(text: String) = compose.onNode(hasText(text) and hasAnyAncestor(hasTestTag("design-lab")))
     private fun tap(tag: String) { runCatching { node(tag).performScrollTo() }; node(tag).performClick(); compose.waitForIdle() }
+    /** A history row in a preview: the real screens use lazy lists, so rows below the fold (landscape, large font)
+     *  are not composed until the list scrolls to them. */
+    private fun tapRow(tag: String) {
+        val lists = compose.onAllNodes(hasScrollToNodeAction() and hasAnyAncestor(hasTestTag("design-lab")))
+        val count = lists.fetchSemanticsNodes().size
+        for (i in 0 until count) if (runCatching { lists[i].performScrollToNode(hasTestTag(tag)) }.isSuccess) break
+        compose.waitForIdle(); tap(tag)
+    }
 
     private fun shot(name: String) {
         compose.waitForIdle()
@@ -150,7 +160,7 @@ class DesignLabDeviceTest {
         }
         tap("nav-Pump preview")
         val created = LabState.get(false).tracking.sessions.first()
-        tap("session-${created.id}"); shot("pump-edit")
+        tapRow("session-${created.id}"); shot("pump-edit")
         tap("secondary-Edit layout"); shot("pump-layout-editing")
         tap("layout-show-notes"); tap("layout-up-milk"); tap("primary-Done"); shot("pump-layout-done")
         tap("secondary-Edit layout"); tap("text-Reset to default"); tap("primary-Done")
