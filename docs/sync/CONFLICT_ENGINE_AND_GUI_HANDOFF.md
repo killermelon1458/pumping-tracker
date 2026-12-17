@@ -1,5 +1,7 @@
 # Synchronization and conflict-review handoff
 
+[Proactive Remote authorization](REMOTE_AUTHORIZATION_AND_LEGAL_ACCESS.md#approved-proactive-workflow-follow-up-09) governs default setup, activation and required updates.
+
 [Offline legal access and Remote authorization](REMOTE_AUTHORIZATION_AND_LEGAL_ACCESS.md) documents the development implementation, its runtime boundary, and the review required before release.
 
 Owner requirements are from the corrective-build feedback and Task A in private Agent Exchange. This is the implementation contract for a later authorized GUI pass. The owner accepted the corrective build's quiet idle and genuine Syncing behavior in ordinary use. They reported alternate Not yet synced and Syncing labels during a large Merge, omission of recent Synced, a generic two-button power-pump conflict review, and cancellation of a remote diagnostic when Local/IP changes. PT-0025, PT-0028 ([public issue #1](https://github.com/killermelon1458/pumping-tracker/issues/1)), PT-0030, PT-0031 and PT-0032 track the relevant work.

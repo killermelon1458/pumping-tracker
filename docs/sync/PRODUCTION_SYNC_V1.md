@@ -1,5 +1,7 @@
 # Production synchronization V1
 
+[Proactive Remote authorization](REMOTE_AUTHORIZATION_AND_LEGAL_ACCESS.md#approved-proactive-workflow-follow-up-09) governs default setup, activation and required updates.
+
 **Status:** Product and reconciliation decisions approved. This document and the [architecture plan](../SYNCHRONIZATION_PLAN.md) govern implementation. Normal-app implementation is authorized. Household use and public release require separate explicit approval.
 
 **Baseline:** 1.6.12-dev, code 39, source `f5dc3304bd4420b1f88166709c5fecdf22051ea6`. The owner accepted the functional ARQS correction and reported cellular store-and-forward delivery. The engineering run separately verified 38 ARQS-only operations and 38 authenticated application receipts, with matching journals and verified freshness after restart. The proposal records owner observations and partial snapshots. The original 1.6.12-dev exports were not available at reconciliation, and their reported counters do not establish final convergence. [Test evidence and retest context](OWNER_RETEST_RECONCILIATION.md#1611-dev-owner-results-and-relay-correction)

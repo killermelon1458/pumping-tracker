@@ -1,5 +1,7 @@
 # Production synchronization privacy and release checklist
 
+[Proactive Remote authorization](REMOTE_AUTHORIZATION_AND_LEGAL_ACCESS.md#approved-proactive-workflow-follow-up-09) governs default setup, activation and required updates.
+
 [Offline legal access and Remote authorization](REMOTE_AUTHORIZATION_AND_LEGAL_ACCESS.md) documents the development implementation, its runtime boundary, and the review required before release.
 
 **Status:** Disclosure text updated against the read-only hosted inspection. The operator has confirmed the hosting details below. The owner designated `support@voidpoint.us` for development disclosures. Operational monitoring and the rights workflow need verification before publication. Household-data synchronization requires separate owner authorization. [Hosted ARQS verification](ARQS_HOSTED_RETENTION_VERIFICATION.md)
