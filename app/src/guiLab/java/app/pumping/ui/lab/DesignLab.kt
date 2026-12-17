@@ -57,6 +57,7 @@ fun DesignLab(appDark: Boolean, close: () -> Unit) {
                 LabRoute.ABOUT -> AboutPage(lab, back)
                 LabRoute.GALLERY -> GalleryPage(lab, back)
                 LabRoute.PREVIEW -> PreviewPage(lab, back)
+                LabRoute.EXPRESSIVE -> ExpressivePage(lab, back)
             }
             RemoteDisclosure(lab)
             OutcomeDialog(lab)
@@ -106,6 +107,7 @@ private fun RootPage(lab: LabState, close: () -> Unit) {
         LabGroup("Design lab", footer = "Not part of the future Settings screen.") {
             row { NavRow("Component gallery", "Buttons, switches, fields, status and dialogs in every state", Icons.Outlined.Widgets, Accent.ALT) { lab.open(LabRoute.GALLERY) } }
             row { NavRow("Cohesion preview", "The same components in a tracking-style screen", Icons.Outlined.ViewAgenda, Accent.ALT) { lab.open(LabRoute.PREVIEW) } }
+            row { NavRow("Material 3 Expressive", "Native Expressive components next to lab components", Icons.Outlined.AutoAwesome, Accent.ALT) { lab.open(LabRoute.EXPRESSIVE) } }
         }
     }
 }

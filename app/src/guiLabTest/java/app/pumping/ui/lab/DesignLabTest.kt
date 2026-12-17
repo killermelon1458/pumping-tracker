@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -60,6 +61,22 @@ class DesignLabTest {
         press("lab-back")
         press("lab-back")
         assertTrue(closed)
+    }
+
+    @Test fun expressiveSampleIsLocalAndLeavesLabSelectionsAlone() {
+        val layout = lab.layout; val palette = lab.palette
+        tap("nav-Material 3 Expressive")
+        assertEquals(LabRoute.EXPRESSIVE, lab.route)
+        tap("native-toggle-Week")
+        compose.onNodeWithTag("lab-choice-Week", useUnmergedTree = true).performScrollTo().assertIsSelected()
+        tap("native-row-0")
+        tap("native-primary")
+        tap("switch-Expressive theme")
+        tap("native-toggle-Month")
+        compose.onNodeWithTag("lab-choice-Month", useUnmergedTree = true).performScrollTo().assertIsSelected()
+        assertEquals(layout, lab.layout); assertEquals(palette, lab.palette)
+        press("lab-back")
+        assertEquals(LabRoute.ROOT, lab.route)
     }
 
     @Test fun resetDemoRestoresExamplesButKeepsStyle() {

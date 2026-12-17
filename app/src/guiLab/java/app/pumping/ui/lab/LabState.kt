@@ -22,6 +22,7 @@ enum class LabRoute(val title: String) {
     ABOUT("About"),
     GALLERY("Component gallery"),
     PREVIEW("Cohesion preview"),
+    EXPRESSIVE("Material 3 Expressive"),
 }
 
 enum class Authorization { NONE, PENDING, GRANTED }

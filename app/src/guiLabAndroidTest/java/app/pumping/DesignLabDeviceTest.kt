@@ -101,6 +101,10 @@ class DesignLabDeviceTest {
         tap("text-Keep editing")
         tap("lab-back")
         tap("nav-Cohesion preview"); shot("preview"); tap("lab-back")
+        tap("nav-Material 3 Expressive"); shot("expressive")
+        tap("native-toggle-Week"); tap("native-primary")
+        runCatching { node("native-wavy").performScrollTo() }; shot("expressive-lower")
+        tap("switch-Expressive theme"); shot("expressive-theme-off"); tap("lab-back")
 
         // Back from the root closes the lab and the ordinary tabs remain usable.
         tap("lab-back")
