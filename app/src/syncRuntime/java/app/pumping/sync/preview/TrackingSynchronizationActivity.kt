@@ -61,16 +61,17 @@ import kotlinx.coroutines.launch
 import us.voidpoint.arqs.e2ee.InspectedInvitation
 
 class TrackingSynchronizationActivity : ComponentActivity() {
+    private val requiredUpdate get() = intent.getBooleanExtra("requiredRemoteUpdate", false)
     private val pairing by viewModels<PairingUiState>()
     private val owner = "synchronization:${System.identityHashCode(this)}"
 
     override fun onStart() {
         super.onStart()
-        if (BuildConfig.TRACKING_SYNC) TrackingSyncRuntime.get(this).setForeground(owner, true)
+        if (BuildConfig.TRACKING_SYNC && !requiredUpdate) TrackingSyncRuntime.get(this).setForeground(owner, true)
     }
 
     override fun onStop() {
-        if (BuildConfig.TRACKING_SYNC) TrackingSyncRuntime.get(this).setForeground(owner, false)
+        if (BuildConfig.TRACKING_SYNC && !requiredUpdate) TrackingSyncRuntime.get(this).setForeground(owner, false)
         super.onStop()
     }
 
@@ -91,7 +92,77 @@ class TrackingSynchronizationActivity : ComponentActivity() {
         setContent {
             val settings by (application as PumpingApp).settings.settings.collectAsStateWithLifecycle(Settings())
             PumpingTheme(settings.dark) {
-                Surface(Modifier.fillMaxSize().systemBarsPadding()) { SyncSettings(runtime, settings) }
+                if (requiredUpdate) RequiredRemoteUpdate(runtime)
+                else Surface(Modifier.fillMaxSize().systemBarsPadding()) { SyncSettings(runtime, settings) }
+            }
+        }
+    }
+
+    @Composable
+    private fun RequiredRemoteUpdate(runtime: TrackingSyncRuntime) {
+        val options by runtime.options.collectAsStateWithLifecycle()
+        val mayDelete by runtime.canDeleteRelay.collectAsStateWithLifecycle()
+        val deletion by runtime.relayDeletion.collectAsStateWithLifecycle()
+        val scope = rememberCoroutineScope()
+        val origin = options.relayOrigin
+        var confirmDelete by rememberSaveable { mutableStateOf(false) }
+        var busy by remember { mutableStateOf(false) }
+        var message by rememberSaveable { mutableStateOf<String?>(null) }
+        fun finishPaused() {
+            runtime.deferRemoteUpdate(origin)
+            finish()
+        }
+        fun perform(action: suspend () -> Unit) {
+            if (busy) return
+            busy = true
+            scope.launch {
+                try { action() }
+                catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { message = "The action could not finish. Review the relay in Synchronization settings." }
+                finally { busy = false }
+            }
+        }
+        if (message != null) {
+            AlertDialog(onDismissRequest = ::finishPaused, title = { Text("Remote synchronization") },
+                text = { Text(message.orEmpty()) },
+                confirmButton = { TextButton(onClick = ::finishPaused) { Text("Continue") } })
+        } else if (confirmDelete) {
+            AlertDialog(
+                onDismissRequest = { if (!busy) confirmDelete = false },
+                title = { Text("Delete relay data?") },
+                text = { Text("Delete this device’s live relay registration and queued data at $origin. Local records, caregiver pairing and independently enabled IP stay available. This cannot recall peer copies or remove every log or other copy.") },
+                confirmButton = {
+                    TextButton(enabled = !busy && mayDelete, onClick = {
+                        perform {
+                            runtime.deferRemoteUpdate(origin)
+                            runtime.deleteRelayData(origin)
+                            if (runtime.relayDeletion.value == RelayDeletion.DELETED) finish()
+                            else message = "Relay deletion could not be confirmed. Retry in Synchronization settings. This device keeps its credential for that retry."
+                        }
+                    }) { Text("Delete relay data") }
+                },
+                dismissButton = { TextButton(enabled = !busy, onClick = { confirmDelete = false }) { Text("Cancel") } },
+            )
+        } else {
+            RemoteAuthorizationDialog(
+                origin = origin, title = "Updated Terms & Privacy",
+                dismiss = { if (!busy) finishPaused() },
+                alternative = "Pause Remote and continue",
+                onAlternative = ::finishPaused,
+                cancelLabel = null,
+                decline = {
+                    if (mayDelete && deletion == RelayDeletion.NONE) confirmDelete = true
+                    else message = "This device has no available credential for new deletion. Review Relay registrations in Synchronization settings or contact support@voidpoint.us privately for help."
+                },
+                explanation = "Remote requires authorization before resuming. Pause keeps local tracking, any enabled IP sync and the retained registration. Live packets may expire. Delete relay data remains available in Synchronization settings.",
+                busy = busy,
+            ) { terms, collection, sharing ->
+                perform {
+                    runtime.authorizeRemote(origin, terms, collection, sharing)
+                    val current = runtime.options.value
+                    if (current.relayOrigin == origin && current.remote) runtime.configure(current)
+                    finish()
+                }
             }
         }
     }
@@ -132,7 +203,7 @@ class TrackingSynchronizationActivity : ComponentActivity() {
         var remoteTest by remember { mutableStateOf<Job?>(null) }
         var notice by remember { mutableStateOf<String?>(null) }
         var selectedIp by rememberSaveable(options.ip) { mutableStateOf(options.ip) }
-        var selectedRemote by rememberSaveable(options.remote) { mutableStateOf(options.remote) }
+        var selectedRemote by rememberSaveable { mutableStateOf(options.remote || runtime.proposesRemote()) }
         var advanced by rememberSaveable { mutableStateOf(false) }
         var server by rememberSaveable(options.relayOrigin) { mutableStateOf(options.relayOrigin) }
         val pairedName by runtime.pairedName.collectAsStateWithLifecycle()
@@ -327,6 +398,7 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                         SettingToggle("Local network (IP)", "Same Wi‑Fi, hotspot or VPN", selectedIp, !busy) { selectedIp = it }
                         SettingToggle("Remote synchronization", "Sync when the devices are apart", selectedRemote, !busy && remoteAvailable) { selectedRemote = it }
                         if (selectedRemote) ReasonText("Uses the relay server set in Advanced: ${options.relayOrigin}")
+                        if (!remoteAvailable) ReasonText("Review relay deletion in Advanced before turning Remote on.")
                         PrimaryAction("Enable synchronization and pair", !busy && (selectedIp || selectedRemote)) {
                             if (selectedRemote && !runtime.hasRemoteAuthorization(options.relayOrigin)) {
                                 requestAuthorization(options.relayOrigin, "setup")
@@ -341,7 +413,10 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                     SyncScreenState.DISABLED_PAIRED -> {
                         CardTitle("Synchronization is off")
                         Text("Paired with ${pairedName ?: "a device whose name has not been received"}. The pairing and your records are kept while sync is off.")
-                        PrimaryAction("Turn synchronization on", !busy) { run { runtime.configure(options.copy(enabled = true, paused = false)) } }
+                        PrimaryAction("Turn synchronization on", !busy) {
+                            if (options.remote && !options.remoteAuthorized) requestAuthorization(options.relayOrigin, "resume")
+                            else run { runtime.configure(options.copy(enabled = true, paused = false)) }
+                        }
                     }
                     SyncScreenState.UNPAIRED -> {
                         CardTitle("Pair with the other device")
@@ -382,7 +457,10 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                         if (status.paired) Text("Paired with ${pairedName ?: "your other device"}.")
                         Text("Nothing is sent or received until you resume. The pairing and your records are kept.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         status.lastSynced?.let { Text("Last synced ${dateTime(it, settings)}") }
-                        PrimaryAction("Resume", !busy) { run { runtime.configure(options.copy(paused = false)) } }
+                        PrimaryAction("Resume", !busy) {
+                            if (options.remote && !options.remoteAuthorized) requestAuthorization(options.relayOrigin, "resume")
+                            else run { runtime.configure(options.copy(paused = false)) }
+                        }
                     }
                     SyncScreenState.UNAVAILABLE -> {
                         CardTitle("Synchronization couldn't start")
@@ -412,30 +490,39 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                     run { runtime.testConnection(remote = false) }
                 }
                 HorizontalDivider()
-                SettingToggle("Remote synchronization", "Sync when the devices are apart", options.remote, !busy && remoteAvailable) { value ->
+                SettingToggle("Remote synchronization", "Sync when the devices are apart", options.effectiveRemote, !busy && remoteAvailable) { value ->
                     if (value && !runtime.hasRemoteAuthorization(options.relayOrigin)) requestAuthorization(options.relayOrigin, "enable")
                     else if (value || options.ip) run { runtime.configure(options.copy(remote = value)) }
                     else notice = "Keep at least one connection on, or turn synchronization off below."
                 }
                 Text("The relay holds end‑to‑end encrypted updates until the paired device collects them. It can see network addresses, timing and message sizes.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (options.remote) {
+                if (options.remote && !options.remoteAuthorized && remoteAvailable) {
+                    ReasonText("Remote is paused until you authorize this relay. Local tracking and enabled IP are available.")
+                    SecondaryAction("Review Remote authorization", !busy) { requestAuthorization(options.relayOrigin, "enable") }
+                }
+                if (!remoteAvailable) ReasonText("Review relay deletion in Advanced before turning Remote on.")
+                if (options.effectiveRemote) {
                     SettingToggle("Use cellular data", "Otherwise the relay is used only on unmetered networks", options.cellular, !busy) {
                         run { runtime.configure(options.copy(cellular = it)) }
                     }
                     ReasonText("Relay server: ${options.relayOrigin}. Change it or test it in Advanced.")
                 }
                 val relayTest = relayPeerTest(options, status)
-                if (options.remote) CheckAction("Test remote connection to paired device",
-                    relayTest.enabled && !busy && remoteTest == null, relayTest.reason, checks[ConnectionCheck.RELAY_PEER]) {
-                    remoteTest = scope.launch {
-                        try { runtime.testConnection(remote = true) }
-                        catch (cancel: CancellationException) { throw cancel }
-                        catch (_: Exception) { notice = "The remote connection test could not finish." }
-                        finally { remoteTest = null }
+                if (status.paired && !status.awaitingApproval) CheckAction("Test remote connection to paired device",
+                    !busy && remoteTest == null && remoteAvailable && (!options.remoteAuthorized || relayTest.enabled),
+                    if (!remoteAvailable) "Review relay deletion in Advanced." else relayTest.reason, checks[ConnectionCheck.RELAY_PEER]) {
+                    if (!options.remoteAuthorized) requestAuthorization(options.relayOrigin, "test-peer")
+                    else {
+                        remoteTest = scope.launch {
+                            try { runtime.testConnection(remote = true) }
+                            catch (cancel: CancellationException) { throw cancel }
+                            catch (_: Exception) { notice = "The remote connection test could not finish." }
+                            finally { remoteTest = null }
+                        }
                     }
                 }
-                if (options.remote && status.paired && !status.awaitingApproval) {
+                if (status.paired && !status.awaitingApproval && remoteAvailable) {
                     when (repairStatus) {
                         RelayRepairStatus.WAITING -> ReasonText("Waiting for the paired caregiver to verify this relay connection.")
                         RelayRepairStatus.EXPIRED -> ReasonText("Relay reconnection expired. Ask the other device for a fresh code.")
@@ -453,8 +540,12 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                             run { runtime.retryRelayRepairCleanup() }
                         }
                     } else if (!healthyRelay) {
-                        SecondaryAction("Reconnect remote synchronization", !busy && options.running &&
-                            registration !in setOf(RelayRegistration.DENIED, RelayRegistration.UNREADABLE)) { reconnect = true }
+                        SecondaryAction("Reconnect remote synchronization", !busy && (!options.remoteAuthorized || options.running && options.effectiveRemote) &&
+                            registration !in setOf(RelayRegistration.DENIED, RelayRegistration.UNREADABLE)) {
+                            if (!options.remoteAuthorized) requestAuthorization(options.relayOrigin, "reconnect")
+                            else reconnect = true
+                        }
+                        if (options.remoteAuthorized && !options.effectiveRemote) ReasonText("Turn on Remote to reconnect the paired device.")
                     }
                 }
                 relayNotice?.let {
@@ -466,7 +557,10 @@ class TrackingSynchronizationActivity : ComponentActivity() {
             if (determined && (options.enabled || status.paired)) CardBlock(Modifier.testTag("sync-manage")) {
                 CardTitle("Manage")
                 if (options.enabled) {
-                    if (options.paused) SecondaryAction("Resume synchronization", !busy && (options.ip || options.remote)) { run { runtime.configure(options.copy(paused = false)) } }
+                    if (options.paused) SecondaryAction("Resume synchronization", !busy && (options.ip || options.remote)) {
+                        if (options.remote && !options.remoteAuthorized) requestAuthorization(options.relayOrigin, "resume")
+                        else run { runtime.configure(options.copy(paused = false)) }
+                    }
                     else SecondaryAction("Pause synchronization", !busy) { run { runtime.configure(options.copy(paused = true)) } }
                     ReasonText("Pause stops syncing on this device until you resume. Nothing is removed.")
                     if (status.pairing != SyncPairing.ABSENT) {
@@ -502,12 +596,12 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                             chooseServer(DEFAULT_ARQS_RELAY)
                         }) { Text("Restore default") }
                     }
-                    val canTestServer = typed.enabled && !busy && options.running && options.remote &&
-                        relayOrigin(server) == options.relayOrigin && runtime.hasRemoteAuthorization(options.relayOrigin)
+                    val canTestServer = typed.enabled && !busy && remoteAvailable && relayOrigin(server) == options.relayOrigin
                     CheckAction("Test relay server", canTestServer,
-                        if (canTestServer) null else "Select this address and enable authorized Remote before testing.",
+                        if (canTestServer) null else "Save the selected address and resolve any relay deletion before testing.",
                         checks[ConnectionCheck.RELAY_SERVER]) {
-                        run { runtime.testRelayServer(relayOrigin(server)) }
+                        if (!options.remoteAuthorized) requestAuthorization(options.relayOrigin, "test-server")
+                        else run { runtime.testRelayServer(options.relayOrigin) }
                     }
                     ReasonText("Checks only that the server answers. It does not register this device or test the paired device.")
                     if (runtime.hasRemoteAuthorization(options.relayOrigin)) {
@@ -602,8 +696,28 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                 onCancelPairing = ::cancelPairing)
         }
         authorizationOrigin?.let { origin ->
-            RemoteAuthorizationDialog(origin, authorizationAction == "migration", { authorizationOrigin = null }) { terms, collection, sharing ->
-                val action = authorizationAction
+            val action = authorizationAction
+            RemoteAuthorizationDialog(
+                origin = origin,
+                title = if (action == "migration") "Authorize this relay" else "Enable remote synchronization",
+                dismiss = { authorizationOrigin = null },
+                alternative = "Continue with local only",
+                onAlternative = {
+                    authorizationOrigin = null
+                    if (action in setOf("setup", "resume", "enable")) run {
+                        if (action == "setup") flushName()
+                        runtime.configure(runtime.options.value.copy(enabled = true, paused = false, ip = true, remote = false))
+                    } else notice = "Remote action canceled. You can pair or synchronize over IP."
+                },
+                explanation = when (action) {
+                    "test-server" -> if (options.enabled && options.remote && !options.paused)
+                        "Continuing checks this server and resumes the Remote synchronization that you previously requested."
+                    else "Continuing authorizes a check of the selected server. The check does not register or turn on Remote."
+                    "test-peer" -> "Continuing turns on Remote for this device and tests the existing pairing."
+                    "reconnect" -> "Continuing turns on Remote and opens relay reconnection for your existing pairing."
+                    else -> null
+                },
+            ) { terms, collection, sharing ->
                 authorizationOrigin = null
                 run {
                     runtime.authorizeRemote(origin, terms, collection, sharing)
@@ -613,7 +727,20 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                             runtime.configure(options.copy(enabled = true, paused = false, ip = selectedIp, remote = true,
                                 deviceName = cleanDeviceName(deviceName)))
                         }
-                        "enable" -> runtime.configure(options.copy(remote = true, paused = false))
+                        "enable", "resume" -> runtime.configure(runtime.options.value.copy(enabled = true, remote = true, paused = false))
+                        "test-server" -> {
+                            val current = runtime.options.value
+                            if (current.enabled && current.remote && !current.paused) runtime.configure(current)
+                            runtime.testRelayServer(origin)
+                        }
+                        "test-peer" -> {
+                            runtime.configure(runtime.options.value.copy(remote = true, paused = false))
+                            runtime.testConnection(remote = true)
+                        }
+                        "reconnect" -> {
+                            runtime.configure(runtime.options.value.copy(remote = true, paused = false))
+                            reconnect = true
+                        }
                         "reactivate" -> runtime.reactivateRelay(origin)
                         "migration" -> saveServer(origin)
                     }
@@ -826,7 +953,16 @@ private fun CardTitle(text: String, modifier: Modifier = Modifier) =
 
 @Composable
 private fun RemoteAuthorizationDialog(
-    origin: String, migration: Boolean, cancel: () -> Unit, authorize: (Boolean, Boolean, Boolean) -> Unit,
+    origin: String,
+    title: String,
+    dismiss: () -> Unit,
+    alternative: String,
+    onAlternative: () -> Unit,
+    cancelLabel: String? = "Cancel",
+    decline: (() -> Unit)? = null,
+    explanation: String? = null,
+    busy: Boolean = false,
+    authorize: (Boolean, Boolean, Boolean) -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val hosted = origin == DEFAULT_ARQS_RELAY
@@ -834,11 +970,12 @@ private fun RemoteAuthorizationDialog(
     var collection by rememberSaveable(origin) { mutableStateOf(false) }
     var sharing by rememberSaveable(origin) { mutableStateOf(false) }
     AlertDialog(
-        onDismissRequest = cancel,
-        title = { Text(if (migration) "Authorize this relay" else "Enable remote synchronization") },
+        onDismissRequest = dismiss,
+        title = { Text(title) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Development review only. Local tracking and IP synchronization are available without Remote.")
+                explanation?.let { Text(it) }
                 Text("Remote sends pumping, feeding and stash updates between the devices you approve over the internet, including in the background. Records come from your entries, imports and paired devices. Only devices with authorized keys can read the encrypted records.")
                 if (hosted) {
                     Text("Voidpoint operates $origin and uses Cloudflare for HTTPS connectivity and protection. The relay and its infrastructure process connection details, device and routing identifiers, timing and delivery metadata to authenticate devices and hold and forward encrypted packets.")
@@ -856,10 +993,16 @@ private fun RemoteAuthorizationDialog(
             }
         },
         confirmButton = {
-            TextButton(enabled = BuildConfig.DEBUG && collection && sharing && (!hosted || terms),
-                onClick = { authorize(terms, collection, sharing) }) { Text(if (migration) "Authorize relay" else "Enable Remote") }
+            TextButton(enabled = !busy && BuildConfig.DEBUG && collection && sharing && (!hosted || terms),
+                onClick = { authorize(terms, collection, sharing) }) { Text("Accept and continue") }
         },
-        dismissButton = { TextButton(onClick = cancel) { Text("Cancel") } },
+        dismissButton = {
+            Column {
+                TextButton(enabled = !busy, onClick = onAlternative) { Text(alternative) }
+                decline?.let { TextButton(enabled = !busy, onClick = it) { Text("Decline and delete relay data") } }
+                cancelLabel?.let { TextButton(enabled = !busy, onClick = dismiss) { Text(it) } }
+            }
+        },
     )
 }
 

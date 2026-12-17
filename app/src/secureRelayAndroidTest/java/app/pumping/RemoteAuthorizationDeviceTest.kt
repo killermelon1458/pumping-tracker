@@ -49,11 +49,11 @@ class RemoteAuthorizationDeviceTest {
             ActivityScenario.launch(TrackingSynchronizationActivity::class.java).use {
                 val remote = compose.onNodeWithContentDescription("Remote synchronization")
                 val pair = compose.onNodeWithText("Enable synchronization and pair")
-                val enable = compose.onNodeWithText("Enable Remote")
+                val enable = compose.onNodeWithText("Accept and continue")
                 val terms = compose.onNodeWithContentDescription("Agree to the hosted Terms of Service")
                 val collection = compose.onNodeWithContentDescription("Authorize collection for Remote")
                 val sharing = compose.onNodeWithContentDescription("Authorize sharing for Remote")
-                remote.performScrollTo().performClick()
+                remote.performScrollTo().assertIsOn()
                 pair.performScrollTo().performClick()
                 enable.assertIsNotEnabled()
                 terms.performScrollTo().assertIsOff().performClick()
@@ -87,7 +87,8 @@ class RemoteAuthorizationDeviceTest {
         assertTrue("Expected legacy Remote intent from the baseline APK", prefs.getBoolean("remote", false))
         val runtime = TrackingSyncRuntime.get(app)
         assertTrue(runtime.options.value.ip)
-        assertFalse(runtime.options.value.remote)
+        assertTrue(runtime.options.value.remote)
+        assertFalse(runtime.options.value.effectiveRemote)
         assertFalse(runtime.hasRemoteAuthorization(DEFAULT_ARQS_RELAY))
         val intent = LegalDocument.TERMS.intent(app).apply { removeExtra("document") }
         ActivityScenario.launch<LegalDocumentsActivity>(intent).use {
@@ -120,7 +121,7 @@ class RemoteAuthorizationDeviceTest {
             assertFalse(runtime.options.value.remote)
             assertTrue(runtime.canDeleteRelay.value)
             runtime.testRelayServer()
-            assertTrue(runtime.checks.value.values.any { it.startsWith("Enable authorized Remote") })
+            assertTrue(runtime.checks.value.values.any { it.startsWith("Authorize the selected relay") })
         } finally {
             if (runtime.hasRemoteAuthorization(origin)) runtime.withdrawRemoteAuthorization()
             if (runtime.canDeleteRelay.value) {

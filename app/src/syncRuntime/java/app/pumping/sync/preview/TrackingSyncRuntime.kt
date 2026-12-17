@@ -60,8 +60,10 @@ internal data class TrackingSyncOptions(
     val cellular: Boolean,
     val relayOrigin: String,
     val deviceName: String,
+    val remoteAuthorized: Boolean = true,
 ) {
-    val suspended get() = paused || !(ip || remote)
+    val effectiveRemote get() = remote && remoteAuthorized
+    val suspended get() = paused || !(ip || effectiveRemote)
     val running get() = enabled && !suspended
 }
 
@@ -160,9 +162,22 @@ internal class TrackingSyncRuntime internal constructor(
         optionsFile.getBoolean("ip", true), optionsFile.getBoolean("remote", false),
         optionsFile.getBoolean("cellular", true), optionsFile.getString("relay", null) ?: DEFAULT_ARQS_RELAY,
         optionsFile.getString("deviceName", "").orEmpty(),
-    ).let { if (authorization.allows(it.relayOrigin)) it else it.copy(remote = false) }
+    ).let { it.copy(remoteAuthorized = authorization.allows(it.relayOrigin)) }
+
+    fun proposesRemote() = BuildConfig.DEBUG && !optionsFile.contains("remote")
 
     fun hasRemoteAuthorization(origin: String) = authorization.allows(origin)
+
+    fun needsRemoteUpdate(): Boolean {
+        val value = _options.value
+        return BuildConfig.DEBUG && value.enabled && value.remote && !value.paused &&
+            !authorization.allows(value.relayOrigin) && !authorization.deferred(value.relayOrigin) &&
+            relay.deletion() == RelayDeletion.NONE
+    }
+
+    fun deferRemoteUpdate(origin: String) {
+        if (_options.value.relayOrigin == origin && !authorization.allows(origin)) authorization.defer(origin)
+    }
 
     suspend fun authorizeRemote(origin: String, terms: Boolean, collection: Boolean, sharing: Boolean) =
         configurationLock.withLock {
@@ -184,7 +199,7 @@ internal class TrackingSyncRuntime internal constructor(
     private fun publishOptions(value: TrackingSyncOptions) {
         val current = TrackingSyncStatusStore.status.value
         TrackingSyncStatusStore.publish(current.copy(enabled = value.enabled, paused = value.suspended,
-            custody = if (value.running && value.remote) current.custody else 0))
+            custody = if (value.running && value.effectiveRemote) current.custody else 0))
     }
 
     private suspend fun instance(): SecurePreview = openLock.withLock {
@@ -193,7 +208,7 @@ internal class TrackingSyncRuntime internal constructor(
                 val options = _options.value
                 if (!options.running) 0 else
                     (if (options.ip) SyncTransport.IP.bit else 0) or
-                        (if (options.remote && relay.deletion() == RelayDeletion.NONE) SyncTransport.RELAY.bit else 0)
+                        (if (options.effectiveRemote && authorization.allows(options.relayOrigin) && relay.deletion() == RelayDeletion.NONE) SyncTransport.RELAY.bit else 0)
             }
             it.setLocalDeviceName(_options.value.deviceName)
             secure = it
@@ -277,7 +292,7 @@ internal class TrackingSyncRuntime internal constructor(
         }
         val targetDeletion = if (value.relayOrigin == _options.value.relayOrigin) deletion
             else relayFor(value.relayOrigin).deletion()
-        val eligible = if (authorization.allows(value.relayOrigin)) value else value.copy(remote = false)
+        val eligible = value.copy(remoteAuthorized = authorization.allows(value.relayOrigin))
         val desired = if (targetDeletion == RelayDeletion.NONE) eligible else eligible.withoutRelay()
         // Complete the committed change even if the settings Activity closes.
         withContext(NonCancellable) { saveOptions(desired) }
@@ -290,7 +305,7 @@ internal class TrackingSyncRuntime internal constructor(
                 .putBoolean("cellular", value.cellular).putString("relay", value.relayOrigin)
                 .putString("deviceName", value.deviceName).commit())
         }
-        applyOptions(value)
+        applyOptions(value.copy(remoteAuthorized = authorization.allows(value.relayOrigin)))
     }
 
     private suspend fun stopPasses() {
@@ -490,7 +505,7 @@ internal class TrackingSyncRuntime internal constructor(
         publishOptions(_options.value)
         stopPasses()
         passLock.withLock {
-            if (!value.remote || !value.enabled || relay.configuredOrigin()?.let { it != value.relayOrigin } == true)
+            if (!value.effectiveRemote || !value.enabled || relay.configuredOrigin()?.let { it != value.relayOrigin } == true)
                 relay.disable()
             if (!sameOrigin) {
                 relay = relayFor(value.relayOrigin)
@@ -574,7 +589,7 @@ internal class TrackingSyncRuntime internal constructor(
 
     private fun networkEligible(): Boolean {
         val settings = _options.value
-        if (!settings.remote || relay.deletion() != RelayDeletion.NONE ||
+        if (!settings.effectiveRemote || relay.deletion() != RelayDeletion.NONE ||
             !authorization.allows(settings.relayOrigin)) return false
         if (settings.cellular) return true
         val network = connections.activeNetwork ?: return false
@@ -646,7 +661,7 @@ internal class TrackingSyncRuntime internal constructor(
             mutedRoute.collectLatest { route ->
                 if (route != null) {
                     drainMutedRelay {
-                        if (!_options.value.running || !_options.value.remote) RelayInboxSlice.STOPPED
+                        if (!_options.value.running || !_options.value.effectiveRemote) RelayInboxSlice.STOPPED
                         else if (!networkEligible()) RelayInboxSlice.RETRY
                         else route.port.mutedInboxSlice(replica, route.peer, route.generation)
                     }
@@ -731,7 +746,7 @@ internal class TrackingSyncRuntime internal constructor(
                     if (retryIp.getAndSet(false)) coordinator.retryDirect()
                     val outcome = coordinator.advance(replica, direct, carrier, pollDue = true, checkDirect = true)
                     update(replica, peer, outcome)
-                    mutedRoute.value = if (_options.value.remote && !replica.peerAllows(peer, SyncTransport.RELAY)) {
+                    mutedRoute.value = if (_options.value.effectiveRemote && !replica.peerAllows(peer, SyncTransport.RELAY)) {
                         relay.mutedRouteGeneration(peer)?.let { MutedRelayRoute(relay, peer, it) }
                     } else null
                     outcome.directProgress || outcome.receivedViaRelay > 0 || outcome.relayReceipts > 0 ||
@@ -752,7 +767,7 @@ internal class TrackingSyncRuntime internal constructor(
     private suspend fun update(replica: SecurePreview, peer: RelationshipId?, result: PreviewCoordinator.Outcome?) {
         val current = _options.value
         _relayRepair.value = relay.repairStatus(peer)
-        if (_relayRepair.value == RelayRepairStatus.RECONNECTED && current.remote && relay.enabled()) {
+        if (_relayRepair.value == RelayRepairStatus.RECONNECTED && current.effectiveRemote && relay.enabled()) {
             _relayProof.value = replica.lastRelayProofAt
         } else {
             replica.clearRelayProof()
@@ -889,7 +904,7 @@ internal class TrackingSyncRuntime internal constructor(
             if (peer != null) {
                 relay.queueRouteRevocation(peer)
                 replica.revokeTrackingPeer(peer)
-                if (settings.remote && relay.enabled()) withTimeoutOrNull(4_000L) {
+                if (settings.effectiveRemote && relay.enabled()) withTimeoutOrNull(4_000L) {
                     try { relay.retryRouteCleanup(force = true) }
                     catch (cancel: CancellationException) { throw cancel }
                     catch (_: Exception) { _relayNotice.value = "The device was unpaired locally. The relay did not confirm cleanup." }
@@ -918,8 +933,8 @@ internal class TrackingSyncRuntime internal constructor(
     /** Checks the relay server alone. Works without pairing; it never reports on the paired device. */
     suspend fun testRelayServer(origin: String = _options.value.relayOrigin) {
         val settings = _options.value
-        if (origin != settings.relayOrigin || !settings.running || !settings.remote || !authorization.allows(origin)) {
-            report(ConnectionCheck.RELAY_SERVER, "Enable authorized Remote for the selected relay before testing it.")
+        if (origin != settings.relayOrigin || relay.deletion() != RelayDeletion.NONE || !authorization.allows(origin)) {
+            report(ConnectionCheck.RELAY_SERVER, "Authorize the selected relay before testing it.")
             return
         }
         if (!settings.cellular && connections.getNetworkCapabilities(connections.activeNetwork)
@@ -929,7 +944,7 @@ internal class TrackingSyncRuntime internal constructor(
         }
         report(ConnectionCheck.RELAY_SERVER, "Contacting the relay server…")
         val reachable = try { passLock.withLock {
-            _options.value.relayOrigin == origin && networkEligible() &&
+            _options.value.relayOrigin == origin && relay.deletion() == RelayDeletion.NONE && authorization.allows(origin) &&
                 withTimeoutOrNull(12_000L) { relay.checkServer(origin) } == true
         } }
             catch (cancel: CancellationException) { throw cancel }
@@ -940,7 +955,8 @@ internal class TrackingSyncRuntime internal constructor(
         }
         val registered = try {
             passLock.withLock {
-                _options.value.running && networkEligible() && relay.configuredOrigin() == origin &&
+                _options.value.relayOrigin == origin && authorization.allows(origin) && relay.deletion() == RelayDeletion.NONE &&
+                    relay.configuredOrigin() == origin &&
                     withTimeoutOrNull(8_000L) { relay.confirmRelay() } == true
             }
         } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { false }
@@ -951,7 +967,7 @@ internal class TrackingSyncRuntime internal constructor(
 
     suspend fun testConnection(remote: Boolean) {
         val settings = _options.value
-        require(settings.running && (if (remote) settings.remote else settings.ip))
+        require(settings.running && (if (remote) settings.effectiveRemote else settings.ip))
         val kind = if (remote) ConnectionCheck.RELAY_PEER else ConnectionCheck.IP_PEER
         report(kind, if (remote) "Asking the paired device through the relay…" else "Looking for the paired device on this network…")
         if (!remote) {
@@ -984,7 +1000,7 @@ internal class TrackingSyncRuntime internal constructor(
             secure
         }
         val confirmed = withTimeoutOrNull(35_000L) {
-            while (replica.relayTestResult.value != challenge && _options.value.running && _options.value.remote) {
+            while (replica.relayTestResult.value != challenge && _options.value.running && _options.value.effectiveRemote) {
                 passLock.withLock {
                     if (_options.value.running && networkEligible() && relay.enabled()) relay.cycle(replica, submitPending = false)
                 }
@@ -992,7 +1008,7 @@ internal class TrackingSyncRuntime internal constructor(
             }
             replica.relayTestResult.value == challenge
         } == true
-        if (_options.value.running && _options.value.remote) {
+        if (_options.value.running && _options.value.effectiveRemote) {
             if (confirmed) _relayProof.value = replica.lastRelayProofAt
             report(kind, if (confirmed) "The paired device answered through the relay."
                 else "Relay reachable, but the paired device did not answer within 35 seconds. It may be offline or have sync paused.")
@@ -1080,7 +1096,14 @@ internal class TrackingSyncRuntime internal constructor(
 class TrackingSyncLifecycle : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (BuildConfig.TRACKING_SYNC) {
-            TrackingSyncRuntime.get(context).setForeground("tracking", intent.getBooleanExtra("visible", false))
+            val runtime = TrackingSyncRuntime.get(context)
+            val visible = intent.getBooleanExtra("visible", false)
+            runtime.setForeground("tracking", visible)
+            if (visible && runtime.needsRemoteUpdate()) {
+                context.startActivity(Intent(context, TrackingSynchronizationActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra("requiredRemoteUpdate", true))
+            }
         }
     }
 }
