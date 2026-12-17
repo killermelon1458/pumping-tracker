@@ -48,6 +48,10 @@ Density: comfortable (row min 64dp, outer corner 24dp) or compact (52dp, 20dp). 
 - **Destructive flows.** Separate confirmation naming the consequence. Backup deletion is two steps.
 - **Large text.** At font scale ≥1.3, badges and header actions move to their own line instead of breaking words.
 
+## Material 3 Expressive
+
+The GUI branch uses Compose 1.12.1 with stable material3 1.5.0 (from 1.6.30-gui). The dependency record, licence/F-Droid audit and the **native-versus-custom component mapping** are in [EXPRESSIVE_MIGRATION.md](EXPRESSIVE_MIGRATION.md). The lab page *Material 3 Expressive* compares native components with the lab components; the lab's own components and A/B/C variants are unchanged.
+
 ## Owner review of 1.6.29-gui (2026-12-17)
 
 Source: Agent Exchange `followups/13-expressive-migration-and-design-review.md`. The owner reviewed the installed 1.6.29-gui (code 56).

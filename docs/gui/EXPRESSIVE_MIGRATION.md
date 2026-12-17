@@ -1,0 +1,85 @@
+# Material 3 Expressive dependency migration (GUI track)
+
+**Status:** qualified on the GUI branch only (`dev/gui`). Not merged into main and not part of any release.
+**Assignment:** Agent Exchange `followups/13-expressive-migration-and-design-review.md`.
+**Comparison baseline:** 1.6.29-gui / code 56.
+
+## Toolchain and dependencies
+
+| | Before (1.6.29-gui) | After (1.6.30-gui) |
+|---|---|---|
+| Compose BOM | 2025.08.01 | **2026.09.00** |
+| Compose ui / foundation / runtime / animation | 1.9.0 | **1.12.1** |
+| material3 | 1.3.2 (BOM) | **1.5.0** (explicit; stable) |
+| material-icons-extended | 1.7.8 | 1.7.8 |
+| lifecycle (transitive) | 2.9.2 | 2.10.0 |
+| savedstate / core (transitive) | 1.3.1 / 1.15.0 | 1.4.0 / 1.16.0 |
+| kotlin-stdlib (transitive) | 2.2.10 | 2.2.20 |
+| Kotlin compiler + Compose plugin, KSP | 2.2.10, 2.2.10-2.0.2 | unchanged |
+| AGP / Gradle / JDK | 9.1.1 / 9.3.1 / 21 (target 17) | unchanged |
+| minSdk / targetSdk / compileSdk | 26 / 36 / 37 | unchanged |
+
+**New artifacts** (all AndroidX):
+- `material3-ripple` 1.5.0
+- `runtime-retain` 1.12.1
+- `graphics-shapes` 1.0.1
+- `androidx.window:window` / `window-core` 1.5.0
+
+Nothing was removed.
+
+### Why this set
+
+The set is selected from the artifacts' own metadata in `META-INF/com/android/build/gradle/aar-metadata.properties`, from the Gradle module files, and from Google Maven BOM POMs.
+
+- **material3 1.5.0 (stable 2026-11-18):** requires compileSdk 37 (minor 0) and AGP ≥ 9.1.0, and declares `foundation`/`ui`/`runtime` ≥ 1.12.0, `lifecycle-runtime` ≥ 2.10.0 and `kotlin-stdlib` ≥ 2.2.20. Its library minSdk is 24.
+- **Compose 1.12.1 (BOM 2026.09.00, the newest BOM on Compose 1.12):** requires compileSdk 37.0 and AGP 9.1. Its library minSdk is 23.
+- **Compose 1.13.x (BOM 2026.11.01 / 2026.12.00, the first BOMs that map material3 1.5.0):** requires **compileSdk 37.1** (`minCompileMinorSdk=1`). Only platform 37.0 is installed in the shared SDK, and installing a new platform would change the primary track's tooling, so this set is not used. Adopt it later with the primary track when compileSdk 37.1 is approved.
+- K Archiver's versions (BOM 2026.12.00, Kotlin 2.4.21) were deliberately not copied; this set needs no compiler or toolchain change.
+
+### Stable versus experimental (material3 1.5.0)
+
+These were checked by compiling a probe without opt-in:
+
+- **Stable, no opt-in:**
+  - `MaterialExpressiveTheme`, `MotionScheme.expressive()` and `MaterialTheme.motionScheme`, `expressiveLightColorScheme()`;
+  - `ButtonGroup` and the `ButtonGroupDefaults.connected*ButtonShapes`, `ToggleButton`;
+  - `ButtonDefaults.shapes()` (shape morph);
+  - `SegmentedListItem` and `ListItemDefaults.segmentedShapes`;
+  - `LinearWavyProgressIndicator`;
+  - `SplitButtonLayout`.
+- **Still experimental (not used):** `LoadingIndicator`. Release notes also list `MaterialShapes`/`toShape`, `AppBarWithSearch`, `carouselParallaxScrollEffect` and the standalone static sheet.
+
+The project uses no blanket opt-in.
+
+## Android 8 (API 26)
+
+- **minSdk:** every new or changed library declares minSdk 23 or 24. The app's minSdk stays 26.
+- **Manifest:** no new permissions. `androidx.window` adds optional `<uses-library required="false">` entries for the window extensions and sidecar, which are not required on API 26.
+- **Palettes:** static product palettes only. No dynamic color is used, so API 26 renders the same palettes.
+- **Device evidence:** see the exchange report (physical Galaxy S7, API 26).
+
+## Licenses and F-Droid
+
+- **Licenses:**
+  - The 68 new or changed resolved artifacts (GUI debug and primary release runtime classpaths): 67 AndroidX artifacts declare "The Apache Software License, Version 2.0", with source at `cs.android.com/androidx/platform/frameworks/support`.
+  - Kotlin stdlib is Apache-2.0 (github.com/JetBrains/kotlin).
+- **Contents:** none of the new artifacts contains native libraries, Play Services, Firebase, Crashlytics or analytics references, or declares permissions.
+- **Repositories:** all come from Google Maven or Maven Central, which F-Droid's Inclusion Policy lists as trusted repositories, provided the artifacts are freely licensed.
+- **No new barriers:** the migration adds no F-Droid inclusion or build-from-source barrier. Acceptance is not promised.
+- **Pre-existing items, unchanged by this migration:**
+  - `us.voidpoint.arqs:arqs-kotlin:0.1.1` and `arqs-e2ee-android:0.2.0-dev.2` resolve from local, unpublished Maven directories. An F-Droid build needs source-build provenance for them (srclibs or publication); they are not reproducible from public repositories today.
+  - `zxing-android-embedded` 4.3.0 and Tink come from Maven Central (Apache-2.0).
+  - `dependenciesInfo` is not disabled in `app/build.gradle.kts`. AGP embeds a Google-encrypted dependency-info block in release APKs by default, which F-Droid asks projects to disable. GUI debug APKs carry no such block (verified: signing-block IDs `0x7109871a` and `0x42726577` only). The release build was not checked.
+
+## Native versus custom component mapping
+
+| Lab component | Native Expressive candidate (1.5.0, stable) | Plan |
+|---|---|---|
+| `SegmentedChoice` (SegmentedButton row) | connected `ToggleButton` row (`ButtonGroupDefaults.connected*`) | Candidate for the next prototype. Keep `SegmentedChoice` until owner review. |
+| `LabGroup` segmented (layout B) + `NavRow` | `SegmentedListItem` + `ListItemDefaults.segmentedShapes` | The native version covers B's shapes but not A/C continuous groups with inset dividers or the lab's leading icon roles. Keep the custom group; consider the native item for B rows only. |
+| `LabPrimaryButton` / `LabSecondaryButton` | `Button` / `OutlinedButton` with `ButtonDefaults.shapes()` | Low-risk swap inside the existing wrappers (keeps tags, busy state and 48dp). |
+| `LabProgress` | `LinearWavyProgressIndicator` | Owner choice (wavy is decorative); keep linear until review. |
+| `LabTheme` (MaterialTheme + roles) | `MaterialExpressiveTheme` (same scheme, `MotionScheme.expressive()`) | Can wrap `LabTheme` without changing palettes or roles. Decide together with the softer light themes (backlog L1). |
+| `LabDialog`, `AckRow`, `SwitchRow`, `StatusChip`/`Banner` | none better than current | Keep custom (owner-approved dialog behavior). |
+
+**In the lab:** Design lab → **Material 3 Expressive** shows each pair side by side, with a switch for the `MaterialExpressiveTheme` wrapper. Production screens and the A/B/C lab components are unchanged by the migration.
