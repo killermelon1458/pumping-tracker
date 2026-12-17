@@ -83,3 +83,15 @@ The project uses no blanket opt-in.
 | `LabDialog`, `AckRow`, `SwitchRow`, `StatusChip`/`Banner` | none better than current | Keep custom (owner-approved dialog behavior). |
 
 **In the lab:** Design lab → **Material 3 Expressive** shows each pair side by side, with a switch for the `MaterialExpressiveTheme` wrapper. Production screens and the A/B/C lab components are unchanged by the migration.
+
+## Qualification of 1.6.30-gui (code 57, source 6c5b297)
+
+Exact staged APK SHA-256 `54488d991adccc8739a18c40264bcbccdb891ee29673f8dcfb6656ed8e1a15d1`, compared with 1.6.29-gui (code 56, `9dd06d75…7512`). Debug builds, same synthetic dataset (60 pump + 60 feeding records, in-memory store) and `GuiBenchmarkTest` workload, 3 runs per build and device; relative comparison only.
+
+| Device | Result |
+|---|---|
+| Galaxy S7, API 26 | Upgrade from 56, lab tours (portrait at font 1.3 and landscape), launcher smoke pass. Start times interleaved 56/57 (n=12 each): cold 4076 → 4748 ms median uncompiled; one AOT-compiled pair reversed it (4385 → 3740 ms), so within device drift. Frame p90 unchanged (13–15 ms scroll); lab CPU +19 %; PSS +5 MB. |
+| Galaxy S21, API 34 | Upgrade from 56 preserved a synthetic session; edit, delete and empty state pass; tours at font 1.0, 1.3 and landscape pass. Cold 990 → 1075 ms (+8.5 %), warm 79 → 85 ms; PSS +12 MB. |
+| Galaxy Tab S6, API 32 | Owner-authorized; upgraded in place (owner GUI state preserved, never cleared). Tours portrait and landscape at font 1.5 pass; lab frame timing equivalent; PSS +10 MB. |
+
+APK +2.63 MB (+11.7 %). Merged manifest unchanged except optional `androidx.window` `uses-library required=false` entries. No crash, clipping or navigation regression found. Remaining: TalkBack walkthrough, release (R8) performance, narrow widths.
