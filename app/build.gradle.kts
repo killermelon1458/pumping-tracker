@@ -210,6 +210,9 @@ dependencies {
     if (guiDevelopment) {
         add("testDebugImplementation", platform("androidx.compose:compose-bom:2025.08.01"))
         add("testDebugImplementation", "androidx.compose.ui:ui-test-junit4")
+        // Align with the versions the instrumented tests already use (offline cache; no new downloads).
+        add("testDebugImplementation", "androidx.test.ext:junit:1.3.0")
+        add("testDebugImplementation", "androidx.test.espresso:espresso-core:3.7.0")
     }
     testImplementation("org.robolectric:robolectric:4.16.1")
     testImplementation("androidx.test:core:1.7.0")
