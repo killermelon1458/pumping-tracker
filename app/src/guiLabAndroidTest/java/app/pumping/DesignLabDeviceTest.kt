@@ -78,7 +78,7 @@ class DesignLabDeviceTest {
         for ((tab, label) in listOf("tab-pump" to "Last pump", "tab-feeding" to "Last feed", "tab-stash" to "Stash",
             "tab-stats" to "-day streak", "tab-profile" to "Profile")) {
             node(tab).performClick(); compose.waitForIdle()
-            val text = compose.onNode(hasText(label, substring = true) and !hasClickAction()).getBoundsInRoot()
+            val text = compose.onNode(hasText(label, substring = label.startsWith("-")) and !hasClickAction()).getBoundsInRoot()
             val gear = node("settings-entry").assertIsDisplayed().getBoundsInRoot()
             assertTrue("$label gear row", gear.top < text.bottom && text.top < gear.bottom)
             node("settings-entry").minTouch(width = true)
@@ -102,20 +102,21 @@ class DesignLabDeviceTest {
         tap("light-STANDARD"); tap("layout-HYBRID"); tap("theme-DARK")
         runCatching { node("appearance-back").performClick() }; compose.waitForIdle()
         tap("settings-pumps"); shot("settings-opens-existing-feature")
-        instrumentation.runOnMainSync { compose.activity.onBackPressedDispatcher.onBackPressed() }; compose.waitForIdle()
+        // System Back goes to the focused window: the existing feature's sheet closes, Settings stays.
+        androidx.test.espresso.Espresso.pressBack(); compose.waitForIdle()
         node("settings").assertIsDisplayed()
         tap("settings-back")
         node("tab-stash").assertIsDisplayed()
         node("tab-profile").performClick(); compose.waitForIdle()
         tap("profile-appearance"); node("theme-group").assertIsDisplayed(); shot("profile-routes-to-appearance")
-        instrumentation.runOnMainSync { compose.activity.onBackPressedDispatcher.onBackPressed() }; compose.waitForIdle()
+        androidx.test.espresso.Espresso.pressBack(); compose.waitForIdle()
         if (compose.onAllNodesWithTag("settings", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()) tap("settings-back")
         node("tab-profile").assertIsDisplayed()
     }
 
     @Test fun labTour() {
         tap("settings-entry")
-        node("settings-design-lab").assertIsDisplayed().minTouch()
+        node("settings-design-lab").performScrollTo().assertIsDisplayed().minTouch()
         tap("settings-design-lab")
         node("design-lab").assertIsDisplayed()
         shot("root")
