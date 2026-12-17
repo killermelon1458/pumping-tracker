@@ -57,12 +57,13 @@ internal fun rememberLabLayout(t: LabTracking, kind: EditorKind): EditorLayoutSt
 
 /** Cancel | unit | title | Save, falling back to two rows on narrow widths or large fonts. Mirrors EditorHeader. */
 @Composable
-private fun FormHeader(title: String, unit: String?, toggleUnit: (() -> Unit)?, cancel: () -> Unit, save: () -> Unit, enabled: Boolean) {
+private fun FormHeader(title: String, unit: String?, toggleUnit: (() -> Unit)?, cancel: () -> Unit, save: () -> Unit, enabled: Boolean, unitEnabled: Boolean) {
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
-        val narrow = maxWidth.value / LocalDensity.current.fontScale < 360f
+        // One row when Cancel, unit, title and Save fit (about 320dp at font scale 1); otherwise two rows.
+        val narrow = maxWidth.value / LocalDensity.current.fontScale < 320f
         val unitButton: @Composable () -> Unit = {
             if (unit != null && toggleUnit != null) OutlinedButton(toggleUnit, Modifier.size(48.dp).testTag("form-unit")
-                .semantics { contentDescription = "Input unit $unit. Switch unit" }, enabled = enabled, shape = CircleShape,
+                .semantics { contentDescription = "Input unit $unit. Switch unit" }, enabled = unitEnabled, shape = CircleShape,
                 contentPadding = PaddingValues(0.dp)) { Text(unit, style = MaterialTheme.typography.labelMedium) }
         }
         val titleText: @Composable (Modifier) -> Unit = {
@@ -94,7 +95,7 @@ private fun FormScaffold(
                 color = LocalLabRoles.current.supporting)
             DemoBadge()
         }
-        FormHeader(title, unit, toggleUnit, { if (layout.editing) layout.cancel() else cancel() }, save, saveEnabled && !layout.editing)
+        FormHeader(title, unit, toggleUnit, { if (layout.editing) layout.cancel() else cancel() }, save, saveEnabled && !layout.editing, !layout.editing)
         if (layout.editing) LayoutToolbar(layout)
         Box(Modifier.fillMaxWidth().weight(1f).onGloballyPositioned { layout.viewport = it.boundsInWindow() }, contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 720.dp).fillMaxSize().verticalScroll(layout.scroll).padding(16.dp).testTag("form-scroll"),

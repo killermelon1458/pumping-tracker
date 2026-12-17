@@ -326,8 +326,10 @@ fun <T> SegmentedChoice(
                     },
                     contentPadding = PaddingValues(horizontal = 8.dp),
                 ) {
-                    if (on) { Icon(Icons.Filled.Check, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)) }
-                    Text(label(option), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    // The check is dropped on long labels so they are not truncated; the filled container and
+                    // shape still show the selection, and semantics announce it.
+                    if (on && label(option).length <= 10) { Icon(Icons.Filled.Check, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)) }
+                    Text(label(option), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
             }
         }
@@ -340,7 +342,7 @@ fun <T> SegmentedChoice(
                 onClick = { onSelect(option) },
                 shape = SegmentedButtonDefaults.itemShape(i, options.size),
                 modifier = Modifier.heightIn(min = 48.dp).testTag("$tag-${tagKey(option)}"),
-                label = { Text(label(option), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+                label = { Text(label(option), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
             )
         }
     }

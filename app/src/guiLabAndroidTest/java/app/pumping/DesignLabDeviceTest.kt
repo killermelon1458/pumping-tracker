@@ -9,6 +9,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -37,6 +38,8 @@ class DesignLabDeviceTest {
     @Before fun freshLab() = LabState.resetForTest()
 
     private fun node(tag: String): SemanticsNodeInteraction = compose.onNodeWithTag(tag, useUnmergedTree = true)
+    /** Text inside the lab only: the real tabs stay composed underneath the lab's full-screen dialog. */
+    private fun labText(text: String) = compose.onNode(hasText(text) and hasAnyAncestor(hasTestTag("design-lab")))
     private fun tap(tag: String) { runCatching { node(tag).performScrollTo() }; node(tag).performClick(); compose.waitForIdle() }
 
     private fun shot(name: String) {
@@ -139,7 +142,7 @@ class DesignLabDeviceTest {
         for (style in listOf("CURRENT", "NATIVE")) {
             tap("components-$style")
             tap("nav-Pump preview"); shot("pump-preview-$style")
-            compose.onNodeWithText("Quick Log").performClick(); compose.waitForIdle(); shot("pump-form-$style")
+            labText("Quick Log").performClick(); compose.waitForIdle(); shot("pump-form-$style")
             compose.onNodeWithTag("pump-volume").performTextInput("6.25"); compose.waitForIdle()
             node("form-footer").performScrollTo(); shot("pump-form-footer-$style")
             tap("primary-Save"); shot("pump-saved-$style")
@@ -153,9 +156,9 @@ class DesignLabDeviceTest {
         tap("secondary-Edit layout"); tap("text-Reset to default"); tap("primary-Done")
         tap("destructive-Delete session"); shot("pump-delete-dialog")
         tap("destructive-Delete"); shot("pump-after-delete")
-        compose.onNodeWithText("Timer Start").performClick(); compose.waitForIdle()
+        labText("Timer Start").performClick(); compose.waitForIdle()
         tap("primary-Start"); shot("timer-running"); tap("primary-Pause"); tap("secondary-Reset"); tap("destructive-Reset"); tap("lab-back")
-        compose.onNodeWithText("Set Reminder").performClick(); compose.waitForIdle(); shot("pump-reminder"); tap("lab-back")
+        labText("Set Reminder").performClick(); compose.waitForIdle(); shot("pump-reminder"); tap("lab-back")
         tap("preview-tab-feeding"); shot("feeding-preview")
         tap("log-feeding"); tap("primary-Save"); shot("feeding-validation")
         tap("feeding-source-Breast milk"); compose.onNodeWithTag("feeding-total").performTextInput("3.5"); compose.waitForIdle()
