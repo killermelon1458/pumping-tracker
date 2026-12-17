@@ -30,6 +30,7 @@ fun PumpScreen(
     conflicts: Map<String, String> = emptyMap(),
     review: (String) -> Unit = {},
     headerControls: (@Composable () -> Unit)? = null,
+    headerTrailing: (@Composable () -> Unit)? = null,
 ) {
     val scroll = rememberLazyListState()
     LazyColumn(
@@ -45,6 +46,7 @@ fun PumpScreen(
                     } ?: "Last pump time unavailable"
                 } ?: "Your journey starts here",
                 controls = headerControls,
+                trailing = headerTrailing,
             )
         }
         item {

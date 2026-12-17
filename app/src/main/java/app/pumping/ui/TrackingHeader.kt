@@ -88,23 +88,40 @@ internal fun CompactSyncControls(
 }
 
 @Composable
-internal fun TrackingHeaderRow(label: String, controls: (@Composable () -> Unit)?) {
-    if (controls == null) {
+internal fun TrackingHeaderRow(
+    label: String,
+    controls: (@Composable () -> Unit)?,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    if (controls == null && trailing == null) {
         Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        return
+    }
+    if (controls == null) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            trailing?.invoke()
+        }
         return
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val scale = LocalDensity.current.fontScale
-        if (maxWidth.value / scale < 280f) {
+        // The trailing control (GUI builds only) takes its own share of the width before the fallback test.
+        if (maxWidth.value / scale < (if (trailing == null) 280f else 320f)) {
             Column {
-                Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (trailing == null) Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    trailing()
+                }
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { controls() }
             }
         } else {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(label, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 controls()
-                Spacer(Modifier.weight(1f))
+                if (trailing == null) Spacer(Modifier.weight(1f))
+                else Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { trailing() }
             }
         }
     }

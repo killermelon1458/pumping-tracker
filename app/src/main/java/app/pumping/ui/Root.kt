@@ -127,12 +127,14 @@ fun PumpingRoot(vm: PumpViewModel) {
         ) { padding ->
             Box(Modifier.padding(padding)) {
                 Column {
-                    // GUI development build only: entry to the simulated Settings design laboratory.
-                    if (designLabAvailable) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    // GUI development build only: entry to the simulated Settings design laboratory. Pump and Feeding
+                    // place it at the end of their "Last …" header row; the other tabs keep it in its own row.
+                    val labEntry: (@Composable () -> Unit)? = if (designLabAvailable) { {
                         IconButton({ designLab = true }, Modifier.testTag("design-lab-entry")) {
                             Icon(Icons.Outlined.Settings, "Settings (design lab)")
                         }
-                    }
+                    } } else null
+                    if (labEntry != null && tab != 0 && tab != 4) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { labEntry() }
                     val showSync = BuildConfig.TRACKING_SYNC && (syncStatus.enabled || syncStatus.paired)
                     val controls: (@Composable () -> Unit)? =
                         if (showSync || conflicts.isNotEmpty()) {
@@ -168,8 +170,9 @@ fun PumpingRoot(vm: PumpViewModel) {
                                 stashedSessionIds = bags.mapNotNull { it.bag.sourceSession }.toSet(),
                                 detailedSessionIds = detailedSessionIds.toSet(),
                                 conflicts = affectedRecords, review = reviewRecord, headerControls = controls,
+                                headerTrailing = labEntry,
                             )
-                        4 -> FeedingScreen(feedings,s,now,{editId=null;sheet="feeding"},{editId=it.id;sheet="feeding"},{sheet="feedingManual"}, affectedRecords, reviewRecord, controls)
+                        4 -> FeedingScreen(feedings,s,now,{editId=null;sheet="feeding"},{editId=it.id;sheet="feeding"},{sheet="feedingManual"}, affectedRecords, reviewRecord, controls, labEntry)
                         1 ->
                             StashScreen(
                                 bags,

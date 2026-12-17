@@ -35,12 +35,14 @@ internal val LocalEditorCommit = staticCompositionLocalOf { true }
 @Stable
 internal class EditorLayoutState(
     val kind: EditorKind,
-    val store: SettingsStore,
+    /** The settings store when the layout is persisted there; null for a detached (in-memory) layout. */
+    val store: SettingsStore?,
     private val scope: CoroutineScope,
     private val saved: MutableState<String?>,
     private val draft: MutableState<String>,
     private val mode: MutableState<Boolean>,
     val scroll: ScrollState,
+    private val persist: suspend (EditorArrangement) -> Unit = { store!!.saveEditorLayout(kind, it) },
 ) {
     val loaded get() = saved.value != null
     val editing get() = mode.value
@@ -62,7 +64,7 @@ internal class EditorLayoutState(
         scope.launch {
             saving = true
             try {
-                store.saveEditorLayout(kind,result)
+                persist(result)
                 saved.value = result.encode()
                 mode.value = false
                 error = false
@@ -83,6 +85,24 @@ internal fun rememberEditorLayout(kind: EditorKind, store: SettingsStore): Edito
     val scroll = rememberScrollState()
     LaunchedEffect(store,kind) { store.editorLayout(kind).collect { saved.value = it.encode() } }
     return remember(store,kind) { EditorLayoutState(kind,store,scope,saved,draft,mode,scroll) }
+}
+
+/**
+ * A layout kept outside the settings store, for callers that own their own storage (the GUI design lab keeps it in
+ * memory). [saved], [draft] and [mode] are hoisted so the caller decides their lifetime; [persist] receives Done.
+ */
+@Composable
+internal fun rememberDetachedEditorLayout(
+    kind: EditorKind,
+    saved: MutableState<String?>,
+    draft: MutableState<String>,
+    mode: MutableState<Boolean>,
+    persist: suspend (EditorArrangement) -> Unit,
+): EditorLayoutState {
+    val scope = rememberCoroutineScope()
+    val scroll = rememberScrollState()
+    val latest by rememberUpdatedState(persist)
+    return remember(kind, saved, draft, mode) { EditorLayoutState(kind, null, scope, saved, draft, mode, scroll) { latest(it) } }
 }
 
 @Composable
