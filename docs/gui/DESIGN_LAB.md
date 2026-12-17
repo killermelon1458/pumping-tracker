@@ -108,6 +108,16 @@ Source: Agent Exchange `followups/13-expressive-migration-and-design-review.md`.
 - **Other Settings pages:** backup actions, reminders and tracking preferences.
 - **Data:** none of it persists across process death.
 
+## Owner review of 1.6.30-gui (2026-12-17)
+
+Source: Agent Exchange `followups/14-interactive-tracking-and-component-comparison.md` §2.
+
+- **Native Expressive samples:** generally preferred the native buttons, connected selections and progress examples.
+- **Grouped rows:** preferred the existing lab grouped-row appearance over the native `SegmentedListItem` example. Keep all three group styles.
+- **Theme switch:** the sample page's Expressive theme switch had no obvious visible effect and did not persist across navigation. (It changed only a scoped theme wrapper — mostly motion — not component implementations; the dependency is in use either way.)
+- **Approved next step:** a lab-wide **Current / Native Expressive** component comparison with one shared selection — not a blanket replacement and not a final choice.
+- **Still in force:** the three grouping styles, the dark-theme baseline, the synchronization demo, the compact dialog actions, and the rejection of a general Delete records action.
+
 ## Provenance (internal; keep)
 
 - **Layout B (segmented groups):** visually inspired by K Archiver (`/home/obtuse/git/karchiver/upstream` @ 49e69a4, GPL-3.0-only). Implemented independently; no code, resources, icons or brand assets were copied.

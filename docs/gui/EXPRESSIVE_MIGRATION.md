@@ -95,3 +95,7 @@ Exact staged APK SHA-256 `54488d991adccc8739a18c40264bcbccdb891ee29673f8dcfb6656
 | Galaxy Tab S6, API 32 | Owner-authorized; upgraded in place (owner GUI state preserved, never cleared). Tours portrait and landscape at font 1.5 pass; lab frame timing equivalent; PSS +10 MB. |
 
 APK +2.63 MB (+11.7 %). Merged manifest unchanged except optional `androidx.window` `uses-library required=false` entries. No crash, clipping or navigation regression found. Remaining: TalkBack walkthrough, release (R8) performance, narrow widths.
+
+## Owner review of the native samples (1.6.30-gui)
+
+Preferred native: buttons, connected selections, progress. Preferred the lab's own grouped rows over native `SegmentedListItem`. The per-page theme switch was not obviously visible and did not persist; it is replaced in 1.6.31-gui by a lab-wide **Component style: Current / Native Expressive** selection (see `DESIGN_LAB.md`). The mapping below is updated when that prototype is delivered.
