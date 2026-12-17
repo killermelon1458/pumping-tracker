@@ -12,4 +12,6 @@
 
 **Latest owner-reviewed build:** 1.6.32-gui / code 59 (source `8406c95`, SHA-256 `9129169c…7108d`). Recorded in DESIGN_LAB.md.
 
+**Latest candidate (owner review pending):** 1.6.34-gui / code 61 (source `1b828a7`, SHA-256 `65acd2ed…1d2`): Phases 1–2, the shared foundation and the application shell with real Settings. 1.6.33-gui / 60 was superseded in device qualification (the dark Settings title had no contrast).
+
 **Integration:** carry `docs/gui/` forward with the GUI branch; do not merge the lab into main without owner approval.

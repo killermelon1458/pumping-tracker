@@ -8,7 +8,10 @@ Source: Agent Exchange `followups/13-expressive-migration-and-design-review.md` 
 - **Phases 1 and 2 authorized:**
   - **Phase 1:** the component foundation, the selector and contrast fixes, the adaptive containers, the form contract and visual regression.
   - **Phase 2:** the shared shell and real Settings with functional Appearance.
-- **Implementation:** tracked in [GUI_STANDARD.md](GUI_STANDARD.md) (Status lines) and in the build report.
+- **Implementation:** Phases 1 and 2 are implemented and delivered in 1.6.34-gui/61. Tracked in [GUI_STANDARD.md](GUI_STANDARD.md) (Status lines), [APPLICATION_SHELL.md](APPLICATION_SHELL.md) and the build report.
+- **Found in qualification (for owner review):**
+  - On tablet portrait at font 1.5, the two-pane Settings list (300 dp) wraps rows heavily. Candidate: make the two-pane threshold account for font scale.
+  - A targeted TalkBack pass is still outstanding.
 - **Not authorized:** **Phase 3** (relocating, then redesigning, synchronization) and **Phase 4** (remaining feature migration) each need separate owner authorization.
 - **Lab items:** the items below were delivered in the lab. Their production adoption follows the Phase 4 migration strategy in GUI_STANDARD.md.
 
