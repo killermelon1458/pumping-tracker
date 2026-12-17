@@ -48,6 +48,7 @@ internal class OperationalPreviewRelay(
 ) : PreviewRelayPort {
     init { require(slot.matches(Regex("[a-z0-9]{1,20}"))) }
     private val preferences = context.getSharedPreferences("synthetic-arqs-route-$slot", Context.MODE_PRIVATE)
+    private val authorization = app.pumping.legal.RemoteAuthorizationStore(context)
     private val vault = AtomicFile(File(context.noBackupFilesDir, "synthetic-arqs-identity-$slot.bin"))
     private val protector by lazy { testProtector ?: AndroidKeystoreKeyProtector.create(context, namespace = "pmp-arqs-$slot") }
     private val binding = "pumping.synthetic.arqs.v1".encodeToByteArray()
@@ -102,7 +103,8 @@ internal class OperationalPreviewRelay(
         File(vault.baseFile.path + ".bak").exists()
     override fun enabled(): Boolean =
         deletion.status == RelayDeletion.NONE && !preferences.getBoolean("registrationDenied", false) &&
-            preferences.getBoolean("enabled", false)
+            preferences.getBoolean("enabled", false) &&
+            preferences.getString("configuredOrigin", null)?.let(::ordinaryAuthorized) == true
 
     override suspend fun beginDeletion(origin: String) = withContext(Dispatchers.IO) {
         val (server, identity) = requireNotNull(load())
@@ -114,7 +116,7 @@ internal class OperationalPreviewRelay(
         val (server, identity) = requireNotNull(load())
         require(server == relayOrigin(origin))
         deletion.confirm(server, identity.nodeId, identity.defaultEndpointId) {
-            client(server, identity.apiKey).use { it.deleteIdentity() }
+            transportClient(server, identity.apiKey).use { it.deleteIdentity() }
         }
     }
 
@@ -147,6 +149,7 @@ internal class OperationalPreviewRelay(
         check(deletion.status == RelayDeletion.NONE && registration() != RelayRegistration.UNREADABLE &&
             registration() != RelayRegistration.DENIED)
         val origin = relayOrigin(server)
+        check(ordinaryAuthorized(origin)) { "Remote service authorization is required." }
         val existing = load()
         if (existing == null) {
             val keyProtector = protector
@@ -181,7 +184,7 @@ internal class OperationalPreviewRelay(
                 }
             } catch (failure: Exception) {
                 withContext(kotlinx.coroutines.NonCancellable) {
-                    if (runCatching { client(origin, identity.apiKey).use { it.deleteIdentity() } }.isSuccess) {
+                    if (runCatching { transportClient(origin, identity.apiKey).use { it.deleteIdentity() } }.isSuccess) {
                         preferences.edit().remove("registrationInProgress").remove("configuredOrigin").commit()
                     }
                 }
@@ -433,7 +436,7 @@ internal class OperationalPreviewRelay(
                 val local = identity.defaultEndpointId
                 var inbox = RelayInboxSlice.STOPPED
                 try {
-                    ArqsCarrier(server, identity.apiKey, observe = observe).use { carrier ->
+                    carrier(server, identity.apiKey).use { carrier ->
                         if (muted == null) enrollment.withLock {
                             // A proven session interrupted just before local promotion is recoverable
                             // even if the code expired while this process was stopped.
@@ -511,7 +514,7 @@ internal class OperationalPreviewRelay(
         if (!enabled() || !hasRoute(peer)) return@withContext false
         val remote = preferences.getString(peerKey(peer), null)?.let(UUID::fromString) ?: return@withContext false
         val (server, identity) = load() ?: return@withContext false
-        ArqsCarrier(server, identity.apiKey, observe = observe).use {
+        carrier(server, identity.apiKey).use {
             try {
                 val queued = it.send(identity.defaultEndpointId, remote, challenge, replica.relayTestRequest(peer, challenge))
                 require(queued.packetId == challenge && queued.result in setOf("accepted", "duplicate"))
@@ -582,7 +585,7 @@ internal class OperationalPreviewRelay(
     override suspend fun removeTestIdentity() = withContext(Dispatchers.IO) {
         require(slot.startsWith("arqs") || BuildConfig.DEBUG && slot.startsWith("track"))
         val (server, identity) = load() ?: return@withContext
-        client(server, identity.apiKey).use {
+        transportClient(server, identity.apiKey).use {
             val receipt = it.deleteIdentity(clearClientIdentity = false)
             check(receipt.deleted && receipt.nodeId == identity.nodeId) { "Test identity deletion was not confirmed" }
             val denial = try { it.listEndpoints(); null }
@@ -613,7 +616,19 @@ internal class OperationalPreviewRelay(
         const val REPAIR_LIFETIME = 10 * 60_000L
     }
 
-    private fun client(server: String, key: String?) =
+    private fun ordinaryAuthorized(server: String) = !slot.startsWith("track") || authorization.allows(server)
+
+    private fun client(server: String, key: String?): ARQSClient {
+        check(ordinaryAuthorized(server)) { "Remote service authorization is required." }
+        return transportClient(server, key)
+    }
+
+    private fun carrier(server: String, key: String): ArqsCarrier {
+        check(ordinaryAuthorized(server)) { "Remote service authorization is required." }
+        return ArqsCarrier(server, key, observe = observe)
+    }
+
+    private fun transportClient(server: String, key: String?) =
         ARQSClient(server, key, timeout = 10.0, transportPolicy = TransportPolicy.REQUIRE_HTTPS,
             allowLocalHttpAuth = false).apply {
             maxResponseBytes = 128L * 1024

@@ -4,7 +4,7 @@ import us.voidpoint.arqs.e2ee.RelationshipId
 import kotlinx.coroutines.flow.Flow
 import java.util.UUID
 
-internal const val DEFAULT_ARQS_RELAY = "https://arqs.voidpoint.us"
+internal const val DEFAULT_ARQS_RELAY = app.pumping.legal.HOSTED_RELAY_ORIGIN
 internal class UnconfirmedRelayRegistration : IllegalStateException()
 
 internal enum class RelayDeletion { NONE, PENDING, CONFIRMED, DELETED }

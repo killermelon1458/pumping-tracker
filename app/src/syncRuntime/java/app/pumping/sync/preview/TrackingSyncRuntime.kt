@@ -15,6 +15,7 @@ import androidx.room.withTransaction
 import app.pumping.BuildConfig
 import app.pumping.PumpingApp
 import app.pumping.data.Backup
+import app.pumping.legal.RemoteAuthorizationStore
 import app.pumping.observability.Observation
 import app.pumping.observability.ObservationEvent
 import app.pumping.observability.PathKind
@@ -85,9 +86,10 @@ private const val RESET_FAILURE = "Reset the synchronization identity before pai
 /** Android scheduling and UI ownership for the existing secure coordinator. */
 internal class TrackingSyncRuntime internal constructor(
     private val app: PumpingApp,
+    private val authorization: RemoteAuthorizationStore = RemoteAuthorizationStore(app),
     private val relayProvider: (String) -> PreviewRelayPort,
 ) {
-    private constructor(app: PumpingApp) : this(app, { origin ->
+    private constructor(app: PumpingApp) : this(app, relayProvider = { origin ->
         requireNotNull(previewRelay(app, app.observability::connection, trackingRelaySlot(origin)))
     })
     private val optionsFile = app.getSharedPreferences("tracking-sync-v1", Context.MODE_PRIVATE)
@@ -155,10 +157,29 @@ internal class TrackingSyncRuntime internal constructor(
 
     private fun readOptions() = TrackingSyncOptions(
         optionsFile.getBoolean("enabled", false), optionsFile.getBoolean("paused", false),
-        optionsFile.getBoolean("ip", true), optionsFile.getBoolean("remote", true),
+        optionsFile.getBoolean("ip", true), optionsFile.getBoolean("remote", false),
         optionsFile.getBoolean("cellular", true), optionsFile.getString("relay", null) ?: DEFAULT_ARQS_RELAY,
         optionsFile.getString("deviceName", "").orEmpty(),
-    )
+    ).let { if (authorization.allows(it.relayOrigin)) it else it.copy(remote = false) }
+
+    fun hasRemoteAuthorization(origin: String) = authorization.allows(origin)
+
+    suspend fun authorizeRemote(origin: String, terms: Boolean, collection: Boolean, sharing: Boolean) =
+        configurationLock.withLock {
+            require(origin == relayOrigin(origin))
+            withContext(Dispatchers.IO) { authorization.grant(origin, terms, collection, sharing) }
+        }
+
+    suspend fun withdrawRemoteAuthorization() = configurationLock.withLock {
+        withContext(NonCancellable) {
+            val before = _options.value
+            // Revoke at the carrier gate before canceling jobs or touching retained routes.
+            withContext(Dispatchers.IO) { authorization.withdraw(before.relayOrigin) }
+            _options.value = before.copy(remote = false)
+            stopPasses()
+            saveOptions(before.copy(remote = false))
+        }
+    }
 
     private fun publishOptions(value: TrackingSyncOptions) {
         val current = TrackingSyncStatusStore.status.value
@@ -256,7 +277,8 @@ internal class TrackingSyncRuntime internal constructor(
         }
         val targetDeletion = if (value.relayOrigin == _options.value.relayOrigin) deletion
             else relayFor(value.relayOrigin).deletion()
-        val desired = if (targetDeletion == RelayDeletion.NONE) value else value.withoutRelay()
+        val eligible = if (authorization.allows(value.relayOrigin)) value else value.copy(remote = false)
+        val desired = if (targetDeletion == RelayDeletion.NONE) eligible else eligible.withoutRelay()
         // Complete the committed change even if the settings Activity closes.
         withContext(NonCancellable) { saveOptions(desired) }
     }
@@ -359,6 +381,7 @@ internal class TrackingSyncRuntime internal constructor(
         }
         if (relay.registration() !in setOf(RelayRegistration.NEVER, RelayRegistration.DELETED) ||
             before.running && before.remote) {
+            require(authorization.allows(origin)) { "Review the new relay's authorization first." }
             // Explicit unauthenticated preflight before destroying any old registration.
             val reachable = try { withTimeoutOrNull(6_000L) { destination.checkServer(origin) } == true }
                 catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { false }
@@ -379,7 +402,7 @@ internal class TrackingSyncRuntime internal constructor(
                 deleteSelectedRelay(expectedOrigin)
                 if (relay.deletion() != RelayDeletion.DELETED) return@withLock RelayServerChange.CLEANUP_REQUIRED
             }
-            val remote = before.remote && destination.deletion() == RelayDeletion.NONE
+            val remote = before.remote && authorization.allows(origin) && destination.deletion() == RelayDeletion.NONE
             val selected = before.copy(relayOrigin = origin, remote = remote,
                 paused = before.paused || !remote && !before.ip)
             withContext(NonCancellable) {
@@ -452,6 +475,7 @@ internal class TrackingSyncRuntime internal constructor(
 
     suspend fun reactivateRelay(origin: String) = configurationLock.withLock {
         require(origin == _options.value.relayOrigin)
+        require(authorization.allows(origin))
         withContext(NonCancellable) {
             passLock.withLock { relay.allowRegistrationAfterDeletion() }
             // Explicit consent to a new registration. Leave the global pause/enable preference alone.
@@ -550,7 +574,8 @@ internal class TrackingSyncRuntime internal constructor(
 
     private fun networkEligible(): Boolean {
         val settings = _options.value
-        if (!settings.remote || relay.deletion() != RelayDeletion.NONE) return false
+        if (!settings.remote || relay.deletion() != RelayDeletion.NONE ||
+            !authorization.allows(settings.relayOrigin)) return false
         if (settings.cellular) return true
         val network = connections.activeNetwork ?: return false
         return connections.getNetworkCapabilities(network)
@@ -893,13 +918,20 @@ internal class TrackingSyncRuntime internal constructor(
     /** Checks the relay server alone. Works without pairing; it never reports on the paired device. */
     suspend fun testRelayServer(origin: String = _options.value.relayOrigin) {
         val settings = _options.value
+        if (origin != settings.relayOrigin || !settings.running || !settings.remote || !authorization.allows(origin)) {
+            report(ConnectionCheck.RELAY_SERVER, "Enable authorized Remote for the selected relay before testing it.")
+            return
+        }
         if (!settings.cellular && connections.getNetworkCapabilities(connections.activeNetwork)
                 ?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) != true) {
             report(ConnectionCheck.RELAY_SERVER, "Remote sync is limited to unmetered networks. Connect to Wi‑Fi to test the server.")
             return
         }
         report(ConnectionCheck.RELAY_SERVER, "Contacting the relay server…")
-        val reachable = try { withTimeoutOrNull(12_000L) { relay.checkServer(origin) } == true }
+        val reachable = try { passLock.withLock {
+            _options.value.relayOrigin == origin && networkEligible() &&
+                withTimeoutOrNull(12_000L) { relay.checkServer(origin) } == true
+        } }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { false }
         if (!reachable) {

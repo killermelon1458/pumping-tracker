@@ -2,6 +2,7 @@ package app.pumping
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import app.pumping.legal.RemoteAuthorizationStore
 import app.pumping.sync.preview.DEFAULT_ARQS_RELAY
 import app.pumping.sync.preview.PreviewRelayPort
 import app.pumping.sync.preview.RelayDeletion
@@ -78,11 +79,62 @@ class RelayMigrationTest {
         }
     }
 
-    private fun runtime(old: Relay, other: Relay, remote: Boolean, ip: Boolean): TrackingSyncRuntime {
+    private fun runtime(old: Relay, other: Relay, remote: Boolean, ip: Boolean, authorized: Boolean = true): TrackingSyncRuntime {
+        val authorization = RemoteAuthorizationStore(app, allowDevelopmentGrants = true)
+        if (authorized) {
+            for (origin in listOf(old.origin, other.origin)) {
+                authorization.grant(origin, terms = origin == DEFAULT_ARQS_RELAY, collection = true, sharing = true)
+            }
+        }
         val prefs = app.getSharedPreferences("tracking-sync-v1", Context.MODE_PRIVATE)
         check(prefs.edit().putString("relay", old.origin).putBoolean("remote", remote)
             .putBoolean("enabled", true).putBoolean("ip", ip).commit())
-        return TrackingSyncRuntime(app) { if (it == old.origin) old else other.also { server -> assertEquals(server.origin, it) } }
+        return TrackingSyncRuntime(app, authorization) {
+            if (it == old.origin) old else other.also { server -> assertEquals(server.origin, it) }
+        }
+    }
+
+    @Test fun legacyRemoteIntentCannotReachEitherRelayButExplicitDeletionCan() = runBlocking {
+        val old = Relay(DEFAULT_ARQS_RELAY, registered = true)
+        val other = Relay(custom, registered = false)
+        val runtime = runtime(old, other, remote = true, ip = false, authorized = false)
+        assertFalse(runtime.options.value.remote)
+        assertTrue(old.registered)
+        runtime.requestNow()
+        assertFalse(runtime.background())
+        runtime.testRelayServer()
+        runtime.testRelayServer(other.origin)
+        assertTrue(runCatching { runtime.retryRelay() }.isFailure)
+        assertTrue(runCatching { runtime.testConnection(remote = true) }.isFailure)
+        assertTrue(runCatching { runtime.changeRelayServer(old.origin, other.origin) }.isFailure)
+        assertEquals(0, old.healthCalls + other.healthCalls + old.ordinary + other.ordinary)
+        assertEquals(0, old.deletionCalls + other.deletionCalls)
+
+        runtime.deleteRelayData(old.origin)
+        assertEquals(1, old.deletionCalls)
+        assertEquals(RelayDeletion.DELETED, old.phase)
+        assertEquals(0, old.healthCalls + other.healthCalls + old.ordinary + other.ordinary + other.deletionCalls)
+    }
+
+    @Test fun authorizationIsPerOriginAndWithdrawalClosesOrdinaryRequests() = runBlocking {
+        val old = Relay(DEFAULT_ARQS_RELAY, registered = true)
+        val other = Relay(custom, registered = false)
+        val runtime = runtime(old, other, remote = false, ip = true, authorized = false)
+        runtime.authorizeRemote(old.origin, terms = true, collection = true, sharing = true)
+        assertFalse(runtime.options.value.remote)
+        assertFalse(runtime.hasRemoteAuthorization(other.origin))
+        runtime.configure(runtime.options.value.copy(remote = true))
+        runtime.testRelayServer()
+        assertEquals(1, old.healthCalls)
+        runtime.withdrawRemoteAuthorization()
+        assertTrue(runtime.options.value.ip)
+        assertFalse(runtime.options.value.remote)
+        assertFalse(runtime.hasRemoteAuthorization(old.origin))
+        assertTrue(old.registered)
+        runtime.testRelayServer()
+        assertTrue(runCatching { runtime.retryRelay() }.isFailure)
+        assertEquals(1, old.healthCalls)
+        assertEquals(0, old.deletionCalls + other.healthCalls + old.ordinary + other.ordinary)
     }
 
     @Test fun unresolvedDeletionKeepsSelectionAndOldCredentialAcrossRestart() = runBlocking {

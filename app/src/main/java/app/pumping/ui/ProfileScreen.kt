@@ -146,6 +146,13 @@ fun ProfileScreen(
             }
         }
         item {
+            CardBlock {
+                TextButton(onClick = {
+                    context.startActivity(Intent(context, app.pumping.legal.LegalDocumentsActivity::class.java))
+                }) { Text("Terms & Privacy") }
+            }
+        }
+        item {
             Text(
                 "Pumping ${BuildConfig.VERSION_NAME} · Local-first · Free · No ads",
                 style = MaterialTheme.typography.bodySmall,

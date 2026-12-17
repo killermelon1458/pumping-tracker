@@ -1,6 +1,8 @@
 # Production synchronization privacy and release checklist
 
-**Status:** Disclosure text updated against the read-only hosted inspection. The operator has confirmed the hosting details below. A private contact for privacy and deletion requests still needs owner approval before GitHub publication. Household-data synchronization requires separate owner authorization. [Hosted ARQS verification](ARQS_HOSTED_RETENTION_VERIFICATION.md)
+[Offline legal access and Remote authorization](REMOTE_AUTHORIZATION_AND_LEGAL_ACCESS.md) documents the development implementation, its runtime boundary, and the review required before release.
+
+**Status:** Disclosure text updated against the read-only hosted inspection. The operator has confirmed the hosting details below. The owner designated `support@voidpoint.us` for development disclosures. Operational monitoring and the rights workflow need verification before publication. Household-data synchronization requires separate owner authorization. [Hosted ARQS verification](ARQS_HOSTED_RETENTION_VERIFICATION.md)
 
 ## Setup and app privacy policy
 
@@ -8,7 +10,7 @@ Suggested setup explanation:
 
 > Keep tracking records in sync on your two devices. Only your paired devices can read encrypted updates. When a device is offline, remote sync can hold encrypted updates until it reconnects. Choose local-only sync if you prefer updates to stay off the remote service.
 
-Show the explanation and transport choices in the main Sync setup flow before activating the selected methods. The user's affirmative setup confirmation authorizes the selected processing, including automatic registration for built-in remote sync. Do not introduce a separate ARQS dialog. Explain where users can change connection methods, pause, unpair, or read the full privacy policy. The separate Google Nearby consent and disabled-state checks remain applicable if that feature is added later.
+Show the explanation and transport choices in the main Sync setup flow before activating the selected methods. Explicit per-origin Remote authorization precedes relay registration. The development disclosure distinguishes hosted terms, privacy notices, the requested Remote service, collection and sharing. Explain where users can change connection methods, pause, unpair, or read the full privacy policy. The separate Google Nearby consent and disabled-state checks remain applicable if that feature is added later.
 
 ## Pumping Tracker privacy disclosures
 
@@ -27,9 +29,9 @@ Show the explanation and transport choices in the main Sync setup flow before ac
 
 ## Privacy inquiries and deletion requests
 
-The minimum publication setup is one monitored private inbox or private form for privacy inquiries and deletion requests, with the relay operator able to verify ownership, act on valid requests, and confirm the result. An existing approved mailbox can serve this purpose. A dedicated address is optional. No such channel is currently approved for publication. Public GitHub Issues are for ordinary support, without health records, backups, credentials, or relay identifiers.
+The minimum publication setup is one monitored private inbox or private form for privacy inquiries and deletion requests, with the relay operator able to verify ownership, act on valid requests, and confirm the result. An existing approved mailbox can serve this purpose. A dedicated address is optional. Verify that the owner-designated address can reliably handle privacy inquiries, supported rights and appeals before publication. Public GitHub Issues are for ordinary support, without health records, backups, credentials, or relay identifiers.
 
-ARQS can delete a registered identity and its dependent live server records. Pumping 1.6.15 does not expose that action to the user. Do not promise request fulfillment until the operator confirms the private workflow. The server operation does not delete copies on paired devices or erase connection logs.
+ARQS can delete a registered identity and its dependent live server records. Current development builds offer explicit authenticated deletion and retain a fence while the result is indeterminate. Do not promise request fulfillment until the operator confirms the private workflow. The server operation does not delete copies on paired devices or erase connection logs.
 
 ## Google Play check before distribution
 
