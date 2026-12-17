@@ -108,6 +108,10 @@ class DesignLabDeviceTest {
         tap("settings-back")
         node("tab-stash").assertIsDisplayed()
         node("tab-profile").performClick(); compose.waitForIdle()
+        // Profile is a lazy list: scroll it until the Appearance row is composed.
+        compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().indices.forEach { i ->
+            runCatching { compose.onAllNodes(hasScrollToNodeAction())[i].performScrollToNode(hasTestTag("profile-appearance")) } }
+        compose.waitForIdle()
         tap("profile-appearance"); node("theme-group").assertIsDisplayed(); shot("profile-routes-to-appearance")
         androidx.test.espresso.Espresso.pressBack(); compose.waitForIdle()
         if (compose.onAllNodesWithTag("settings", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()) tap("settings-back")
