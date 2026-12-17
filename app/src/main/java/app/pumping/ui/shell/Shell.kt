@@ -1,0 +1,233 @@
+package app.pumping.ui.shell
+
+import android.app.Activity
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.core.view.WindowCompat
+import app.pumping.ui.foundation.Accent
+import app.pumping.ui.foundation.GroupLayout
+import app.pumping.ui.foundation.LightSurface
+import app.pumping.ui.foundation.LocalAppRoles
+import app.pumping.ui.foundation.LocalAppTokens
+import app.pumping.ui.foundation.LocalGroupTreatment
+import app.pumping.ui.foundation.ProductPalette
+import app.pumping.ui.foundation.ProvideWindowSpace
+import app.pumping.ui.foundation.ThemeMode
+import app.pumping.ui.foundation.UiDensity
+import app.pumping.ui.foundation.appRoles
+import app.pumping.ui.foundation.appTokens
+import app.pumping.ui.foundation.currentScreensColorScheme
+import app.pumping.ui.foundation.groupTreatment
+
+/*
+ * Reusable application shell (docs/gui/GUI_STANDARD.md, goal 1). It knows nothing about pumping, feeding or stash:
+ * a product supplies its identity, palette, destinations and Settings entries; the shell owns navigation between
+ * destinations, Back, Settings routing, adaptive Settings layout and application of the appearance preferences.
+ */
+
+/** Product identity. [palette] is fixed per product; it is not a user preference. */
+@Immutable
+data class ShellIdentity(val name: String, val palette: ProductPalette)
+
+enum class DestinationAccent { PRIMARY, SECONDARY }
+
+/**
+ * One top-level destination. [id] is a stable identifier: it keys saved navigation and per-destination state and is
+ * the key for future visibility and order preferences, so it is never renamed or reused. Order is list order.
+ */
+@Immutable
+class ShellDestination(
+    val id: String,
+    val label: String,
+    val icon: @Composable () -> Unit,
+    val accent: DestinationAccent = DestinationAccent.PRIMARY,
+    val content: @Composable (ShellScope) -> Unit,
+)
+
+/** The user's appearance choices, from the product's one authoritative store. */
+@Immutable
+data class AppearanceChoice(
+    val mode: ThemeMode = ThemeMode.DARK,
+    val layout: GroupLayout = GroupLayout.HYBRID,
+    val light: LightSurface = LightSurface.STANDARD,
+) {
+    fun dark(systemDark: Boolean) = when (mode) { ThemeMode.SYSTEM -> systemDark; ThemeMode.LIGHT -> false; ThemeMode.DARK -> true }
+}
+
+/** Reads and writes appearance through the product's store. The shell never keeps a second copy. */
+@Immutable
+class AppearanceController(
+    val value: AppearanceChoice,
+    val setMode: (ThemeMode) -> Unit,
+    val setLayout: (GroupLayout) -> Unit,
+    val setLight: (LightSurface) -> Unit,
+)
+
+/**
+ * A Settings row supplied by the product. Exactly one of [page] (a page the shell shows, beside the list on wide
+ * windows) or [action] (opens an existing feature) is set. Rows must lead somewhere real: no placeholders.
+ */
+@Immutable
+class SettingsEntry(
+    val id: String,
+    val title: String,
+    val summary: String?,
+    val icon: ImageVector,
+    val accent: Accent = Accent.PRIMARY,
+    val action: (() -> Unit)? = null,
+    val page: (@Composable (onBack: (() -> Unit)?) -> Unit)? = null,
+) { init { require((action == null) != (page == null)) { "Settings entry $id needs exactly one of page or action" } } }
+
+@Immutable
+class SettingsSection(val title: String, val entries: List<SettingsEntry>, val footer: String? = null)
+
+/** Navigation state: the current destination and the Settings route. Survives rotation and process death. */
+@Stable
+class ShellState(initial: String, settingsOpen: Boolean = false, page: String? = null) {
+    var current by mutableStateOf(initial); private set
+    var settingsOpen by mutableStateOf(settingsOpen); private set
+    /** Settings page shown; null is the Settings list (or, beside it, the first page on wide windows). */
+    var settingsPage by mutableStateOf(page); private set
+
+    fun select(id: String) { current = id; closeSettings() }
+    fun openSettings(page: String? = null) { settingsOpen = true; settingsPage = page }
+    fun openPage(page: String?) { settingsPage = page }
+    fun closeSettings() { settingsOpen = false; settingsPage = null }
+
+    /**
+     * Back inside Settings. On one pane a page returns to the list; the list (or the two-pane view) closes Settings,
+     * returning to the destination it was opened from. Returns false when Settings is closed: Back then leaves the
+     * destinations to the system, exactly as before the shell existed.
+     */
+    fun back(twoPane: Boolean): Boolean = when {
+        !settingsOpen -> false
+        settingsPage != null && !twoPane -> { settingsPage = null; true }
+        else -> { closeSettings(); true }
+    }
+
+    companion object {
+        val Saver = listSaver<ShellState, Any?>(
+            save = { listOf(it.current, it.settingsOpen, it.settingsPage) },
+            restore = { ShellState(it[0] as String, it[1] as Boolean, it[2] as String?) },
+        )
+    }
+}
+
+@Composable
+fun rememberShellState(initial: String): ShellState = rememberSaveable(saver = ShellState.Saver) { ShellState(initial) }
+
+/** What destination content may ask of the shell. */
+@Stable
+class ShellScope internal constructor(private val state: ShellState) {
+    fun openSettings(page: String? = null) = state.openSettings(page)
+    fun select(id: String) = state.select(id)
+
+    /** The Settings entry for a destination's existing header row (no separate row is added). */
+    @Composable
+    fun SettingsAction() {
+        IconButton({ state.openSettings() }, Modifier.testTag("settings-entry")) { Icon(Icons.Outlined.Settings, "Settings") }
+    }
+}
+
+const val APPEARANCE_PAGE = "appearance"
+
+/**
+ * The application shell. [overlays] (the product's sheets and dialogs) are composed above both the destinations and
+ * Settings, in the same theme, so an existing feature opened from Settings returns to Settings when it closes.
+ */
+@Composable
+fun AppShell(
+    identity: ShellIdentity,
+    destinations: List<ShellDestination>,
+    state: ShellState,
+    appearance: AppearanceController,
+    settings: List<SettingsSection>,
+    overlays: @Composable () -> Unit = {},
+) {
+    require(destinations.map { it.id }.toSet().size == destinations.size) { "destination IDs must be unique" }
+    val dark = appearance.value.dark(isSystemInDarkTheme())
+    val context = LocalContext.current
+    SideEffect {
+        (context as? Activity)?.window?.let { window ->
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
+            }
+        }
+    }
+    val scope = remember(state) { ShellScope(state) }
+    val saved = rememberSaveableStateHolder()
+    val current = destinations.firstOrNull { it.id == state.current } ?: destinations.first()
+    // Destinations not yet migrated keep their 1.6.32 colors (light surface applied); shared components get roles.
+    MaterialTheme(colorScheme = currentScreensColorScheme(identity.palette, dark, appearance.value.light)) {
+        CompositionLocalProvider(
+            LocalAppRoles provides appRoles(identity.palette, dark, appearance.value.light),
+            LocalAppTokens provides appTokens(UiDensity.COMFORTABLE),
+            LocalGroupTreatment provides groupTreatment(appearance.value.layout),
+        ) {
+            ProvideWindowSpace(Modifier.fillMaxSize()) {
+                if (state.settingsOpen) SettingsHost(identity, state, appearance, dark, settings)
+                else Scaffold(bottomBar = { DestinationBar(destinations, current.id) { state.select(it) } }) { padding ->
+                    Box(Modifier.padding(padding)) {
+                        saved.SaveableStateProvider(current.id) { current.content(scope) }
+                    }
+                }
+            }
+            overlays()
+        }
+    }
+}
+
+@Composable
+private fun DestinationBar(destinations: List<ShellDestination>, current: String, select: (String) -> Unit) {
+    NavigationBar {
+        destinations.forEach { d ->
+            val accent = if (d.accent == DestinationAccent.SECONDARY) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+            NavigationBarItem(
+                modifier = Modifier.testTag("tab-${d.id}"),
+                selected = d.id == current,
+                onClick = { select(d.id) },
+                icon = d.icon,
+                label = { Text(d.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                colors = NavigationBarItemDefaults.colors(
+                    indicatorColor = accent.copy(alpha = 0.15f), selectedIconColor = accent, selectedTextColor = accent,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ShellBackHandler(state: ShellState, twoPane: Boolean) {
+    BackHandler(enabled = state.settingsOpen) { state.back(twoPane) }
+}

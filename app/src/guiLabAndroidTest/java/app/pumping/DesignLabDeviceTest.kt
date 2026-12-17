@@ -28,7 +28,7 @@ import org.junit.Rule
 import org.junit.Test
 
 /**
- * GUI identity only. Drives the real app shell: gear → design lab → every layout, palette and theme → nested pages
+ * GUI identity only. Drives the real app shell: Settings → Appearance; Settings → design lab → every layout, palette and theme → nested pages
  * and dialogs → Back to the ordinary tabs. Saves screenshots under the app's external files `lab-shots/<labShot>-…`.
  * Font scale and orientation are set by the caller (adb) so the same tour runs at each.
  */
@@ -73,21 +73,50 @@ class DesignLabDeviceTest {
         if (width) assertTrue("touch width $w", w >= min)
     }
 
-    /** Real GUI shell: the gear shares the "Last pump" / "Last feed" row; Stats and Profile keep their own row. */
-    @Test fun headerKeepsGearOnTheLastEventRow() {
-        for ((tab, label) in listOf("tab-pump" to "Last pump", "tab-feeding" to "Last feed")) {
-            if (compose.onAllNodesWithTag(tab, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) continue
+    /** Real shell: every tab offers Settings in its existing header row (no extra row). */
+    @Test fun everyTabOffersSettingsInItsHeaderRow() {
+        for ((tab, label) in listOf("tab-pump" to "Last pump", "tab-feeding" to "Last feed", "tab-stash" to "Stash",
+            "tab-stats" to "-day streak", "tab-profile" to "Profile")) {
             node(tab).performClick(); compose.waitForIdle()
-            val text = compose.onNodeWithText(label).getBoundsInRoot()
-            val gear = node("design-lab-entry").getBoundsInRoot()
+            val text = compose.onNode(hasText(label, substring = true) and !hasClickAction()).getBoundsInRoot()
+            val gear = node("settings-entry").assertIsDisplayed().getBoundsInRoot()
             assertTrue("$label gear row", gear.top < text.bottom && text.top < gear.bottom)
+            node("settings-entry").minTouch(width = true)
             shot("header-$tab")
         }
     }
 
+    /**
+     * Real Settings and Appearance (synthetic instrumentation store): open from a tab, every theme, surface and
+     * group style, Back to the same tab. Restores Dark, Standard and Harmony at the end.
+     */
+    @Test fun realSettingsTour() {
+        node("tab-stash").performClick(); compose.waitForIdle()
+        tap("settings-entry"); node("settings").assertIsDisplayed(); shot("settings")
+        tap("settings-appearance"); shot("appearance-dark")
+        tap("theme-LIGHT")
+        for (light in listOf("STANDARD", "LINEN", "MIST", "PAPER")) { tap("light-$light"); shot("appearance-light-$light") }
+        for (layout in listOf("CONTINUOUS", "SEGMENTED", "HYBRID")) { tap("layout-$layout"); runCatching { node("appearance-back").performClick() }
+            compose.waitForIdle(); shot("settings-light-$layout"); runCatching { tap("settings-appearance") } }
+        tap("theme-SYSTEM"); shot("appearance-system")
+        tap("light-STANDARD"); tap("layout-HYBRID"); tap("theme-DARK")
+        runCatching { node("appearance-back").performClick() }; compose.waitForIdle()
+        tap("settings-pumps"); shot("settings-opens-existing-feature")
+        instrumentation.runOnMainSync { compose.activity.onBackPressedDispatcher.onBackPressed() }; compose.waitForIdle()
+        node("settings").assertIsDisplayed()
+        tap("settings-back")
+        node("tab-stash").assertIsDisplayed()
+        node("tab-profile").performClick(); compose.waitForIdle()
+        tap("profile-appearance"); node("theme-group").assertIsDisplayed(); shot("profile-routes-to-appearance")
+        instrumentation.runOnMainSync { compose.activity.onBackPressedDispatcher.onBackPressed() }; compose.waitForIdle()
+        if (compose.onAllNodesWithTag("settings", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()) tap("settings-back")
+        node("tab-profile").assertIsDisplayed()
+    }
+
     @Test fun labTour() {
-        node("design-lab-entry").assertIsDisplayed().minTouch(width = true)
-        tap("design-lab-entry")
+        tap("settings-entry")
+        node("settings-design-lab").assertIsDisplayed().minTouch()
+        tap("settings-design-lab")
         node("design-lab").assertIsDisplayed()
         shot("root")
 
@@ -176,9 +205,11 @@ class DesignLabDeviceTest {
         shot("feeding-form"); tap("primary-Save"); shot("feeding-saved")
         tap("lab-back")
 
-        // Back from the root closes the lab and the ordinary tabs remain usable.
+        // Back from the root closes the lab (returning to Settings) and the ordinary tabs remain usable.
         tap("lab-back")
         assertTrue(compose.onAllNodesWithTag("design-lab").fetchSemanticsNodes().isEmpty())
+        node("settings").assertIsDisplayed()
+        tap("settings-back")
         node("tab-profile").performClick()
         compose.waitForIdle()
         node("tab-pump").performClick()

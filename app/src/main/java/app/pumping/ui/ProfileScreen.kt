@@ -23,13 +23,15 @@ fun ProfileScreen(
     s: Settings,
     notification: () -> Unit,
     open: (String) -> Unit,
+    headerTrailing: (@Composable () -> Unit)? = null,
+    openAppearance: () -> Unit = {},
 ) {
     val context = LocalContext.current
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item { Heading("Profile") }
+        item { Heading("Profile") { headerTrailing?.invoke() } }
         item { ObservabilityControls(vm) }
         if (BuildConfig.DEBUG) {
             item {
@@ -114,7 +116,10 @@ fun ProfileScreen(
                     s.intervals,
                     { vm.launch { vm.store.bool("intervals", it) } },
                 )
-                Toggle("Dark Mode", s.dark, { vm.launch { vm.store.bool("dark", it) } })
+                // Theme now lives in Settings → Appearance (System, Light or Dark); this row routes there.
+                TextButton(openAppearance, Modifier.testTag("profile-appearance")) {
+                    Text("Appearance · " + when { s.followSystemTheme -> "Follow system"; s.dark -> "Dark"; else -> "Light" })
+                }
             }
         }
         item { CardBlock(Modifier.testTag("equipment-supplies")) {

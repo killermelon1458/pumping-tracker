@@ -49,7 +49,7 @@ One shell and one component implementation per semantic role. Screens compose th
 Never keep two production implementations of one role.
 
 **Status (Phase 1/2):**
-- The foundation package and shell exist.
+- The foundation package (Phase 1, 9462e73) and the shell (Phase 2) exist. See [APPLICATION_SHELL.md](APPLICATION_SHELL.md).
 - Settings and Appearance are built entirely from foundation wrappers.
 - The tracking, Stash, Stats and Profile screens still use their existing composables; they migrate in Phase 4.
 
@@ -76,8 +76,8 @@ Layout decisions come from the space the window actually has. They never come fr
 **Migration strategy.** New and migrated screens use `WindowSpace`, `AdaptivePane` and `ListDetail`. Legacy screens keep their layouts until they migrate.
 
 **Status:**
-- The containers exist.
-- Settings uses list/detail on wide windows.
+- The containers exist (`ui/foundation/Adaptive.kt`).
+- The real Settings uses list/detail at a measured width of 700 dp or more (tested at 1138 dp) and one pane below that.
 - The choice groups adapt to measured text.
 - The tracking screens keep their existing responsive behavior.
 

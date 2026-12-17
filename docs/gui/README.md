@@ -3,6 +3,7 @@
 | Document | Purpose |
 |---|---|
 | [GUI_STANDARD.md](GUI_STANDARD.md) | **Permanent GUI architecture and design standard**: the four adopted goals, component roles, choice-group and contrast rules, provisional choices and phase gates. Read first. |
+| [APPLICATION_SHELL.md](APPLICATION_SHELL.md) | Application shell, real Settings, appearance preferences (keys, backup, upgrade and downgrade), the tab-visibility plan and the Phase 3 handoff |
 | [VISUAL_REGRESSION.md](VISUAL_REGRESSION.md) | Visual regression check, fixtures, baselines and the explicit approval workflow |
 | [DESIGN_LAB.md](DESIGN_LAB.md) | Candidate design standard, the recorded owner review, provenance and the native-versus-custom component mapping |
 | [EXPRESSIVE_MIGRATION.md](EXPRESSIVE_MIGRATION.md) | Compose / Material 3 Expressive dependency migration, licences, F-Droid notes, native-vs-custom mapping |

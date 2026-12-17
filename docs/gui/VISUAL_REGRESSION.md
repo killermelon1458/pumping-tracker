@@ -56,7 +56,7 @@ Cases cover distinct layouts and states rather than every combination:
 | `lab-root-dark`, `lab-appearance-light-linen-mosaic` | Lab Settings (Harmony, dark) and Appearance (Mosaic, Linen light) |
 | `pump-preview-dark`, `pump-log-dark` | Real Pump screen over synthetic records; demo log form |
 | `dialog-discard-dark` | Standard discard dialog (custom dialog hierarchy) |
-| `settings-*` | Real Settings shell: compact and expanded, Appearance light and dark, narrow at large font (Phase 2) |
+| `settings-root-dark`, `settings-appearance-light-paper-mosaic`, `settings-appearance-w320-font20-dark`, `settings-expanded-light-standard-flow` | Real Settings (shell and Pumping rows): compact root, Appearance light Paper Mosaic, narrow 320 dp at font 2.0, expanded two-pane at 1138 dp |
 
 ## Updating references (explicit approval only)
 

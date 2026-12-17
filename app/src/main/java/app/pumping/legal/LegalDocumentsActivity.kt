@@ -61,7 +61,7 @@ internal class LegalDocumentsActivity : ComponentActivity() {
                 } else finish()
             }
             androidx.activity.compose.BackHandler(document != null && direct == null) { back() }
-            PumpingTheme(settings.dark) {
+            PumpingTheme(settings) {
                 Surface(Modifier.fillMaxSize().systemBarsPadding()) {
                     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
                         Heading(document?.title ?: "Terms & Privacy") { TextButton(onClick = ::back) { Text("Back") } }

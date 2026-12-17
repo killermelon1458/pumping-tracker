@@ -27,30 +27,21 @@ val Pink = Color(0xFFEA63A6)
 val Blue = Color(0xFF5EB9EB)
 
 @Composable
-fun PumpingTheme(dark: Boolean, content: @Composable () -> Unit) {
+fun PumpingTheme(
+    dark: Boolean,
+    light: app.pumping.ui.foundation.LightSurface = app.pumping.ui.foundation.LightSurface.STANDARD,
+    content: @Composable () -> Unit,
+) {
     MaterialTheme(
-        colorScheme =
-            if (dark)
-                darkColorScheme(
-                    primary = Pink,
-                    secondary = Blue,
-                    background = Color(0xFF1A1A1A),
-                    surface = Color(0xFF202022),
-                    surfaceVariant = Color(0xFF2D2D2D),
-                    onSurface = Color(0xFFE5DFE1),
-                    onSurfaceVariant = Color(0xFFC3BFC2),
-                )
-            else
-                lightColorScheme(
-                    primary = Color(0xFF9F2864),
-                    secondary = Color(0xFF12688F),
-                    background = Color(0xFFFFF8FA),
-                    surface = Color.White,
-                    surfaceVariant = Color(0xFFF1E6EC),
-                ),
+        colorScheme = app.pumping.ui.foundation.currentScreensColorScheme(app.pumping.ui.foundation.ProductPalette.PINK, dark, light),
         content = content,
     )
 }
+
+/** The app's theme from its stored appearance preferences (Light, Dark or Follow system, and the light surface). */
+@Composable
+fun PumpingTheme(settings: Settings, content: @Composable () -> Unit) =
+    PumpingTheme(settings.darkTheme(androidx.compose.foundation.isSystemInDarkTheme()), appearanceOf(settings).light, content)
 
 fun clock(time: Long, s: Settings): String =
     Instant.ofEpochMilli(time)

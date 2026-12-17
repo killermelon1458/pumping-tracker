@@ -172,6 +172,35 @@ fun appColorScheme(palette: ProductPalette, dark: Boolean, light: LightSurface =
     )
 }
 
+/**
+ * Colors for screens not yet migrated to the shared components (until Phase 4: Pump, Feeding, Stash, Stats, Profile and
+ * their editors). Dark and Standard light reproduce the app's 1.6.32 scheme exactly, with other roles at Material
+ * defaults as before. Another light surface replaces only the surface family, so those screens follow the choice
+ * without any other visual change.
+ */
+fun currentScreensColorScheme(palette: ProductPalette, dark: Boolean, light: LightSurface = LightSurface.STANDARD): ColorScheme {
+    val s = seed(palette)
+    if (dark) return darkColorScheme(
+        primary = s.darkPrimary, secondary = s.darkAlt,
+        background = Color(0xFF1A1A1A), surface = Color(0xFF202022), surfaceVariant = Color(0xFF2D2D2D),
+        onSurface = Color(0xFFE5DFE1), onSurfaceVariant = Color(0xFFC3BFC2),
+    )
+    if (light == LightSurface.STANDARD) return lightColorScheme(
+        primary = s.lightPrimary, secondary = s.lightAlt,
+        background = s.lightBackground, surface = Color.White, surfaceVariant = s.lightVariant,
+    )
+    val l = lightSurfaceTokens(palette, light)
+    return lightColorScheme(
+        primary = s.lightPrimary, secondary = s.lightAlt,
+        background = l.background, onBackground = l.onSurface,
+        surface = l.group, onSurface = l.onSurface,
+        surfaceVariant = l.variant, onSurfaceVariant = l.supporting,
+        outline = l.outline, outlineVariant = l.outlineVariant,
+        surfaceContainerLowest = l.group, surfaceContainerLow = l.group, surfaceContainer = l.variant,
+        surfaceContainerHigh = l.variant, surfaceContainerHighest = l.variant,
+    )
+}
+
 fun appRoles(palette: ProductPalette, dark: Boolean, light: LightSurface = LightSurface.STANDARD): AppRoles {
     val scheme = appColorScheme(palette, dark, light)
     val l = lightSurfaceTokens(palette, light)

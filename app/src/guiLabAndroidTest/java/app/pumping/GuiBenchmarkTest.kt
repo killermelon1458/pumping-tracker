@@ -120,10 +120,10 @@ class GuiBenchmarkTest {
         phase("feeding-scroll") { swipes(12) }
         compose.onNodeWithTag("tab-pump").performClick()
         phase("lab") {
-            tap("design-lab-entry")
+            tap("settings-entry"); tap("settings-design-lab")
             repeat(2) { for (l in listOf("A", "B", "C")) { tap("layout-$l"); tap("nav-Synchronization"); swipes(2); tap("lab-back") } }
             tap("nav-Synchronization"); tap("switch-Remote synchronization"); tap("text-Cancel"); tap("lab-back")
-            tap("lab-back")
+            tap("lab-back"); tap("settings-back")
         }
         val mem = Regex("TOTAL PSS: *([0-9]+)").find(shell("dumpsys meminfo $pkg"))?.groupValues?.get(1)
             ?: Regex("TOTAL +([0-9]+)").find(shell("dumpsys meminfo $pkg"))?.groupValues?.get(1)

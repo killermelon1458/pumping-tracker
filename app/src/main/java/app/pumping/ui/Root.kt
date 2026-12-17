@@ -29,6 +29,13 @@ import app.pumping.*
 import app.pumping.R
 import app.pumping.data.*
 import app.pumping.sync.TrackingSyncStatusStore
+import app.pumping.ui.foundation.Accent
+import app.pumping.ui.foundation.GroupLayout
+import app.pumping.ui.foundation.LightSurface
+import app.pumping.ui.foundation.ProductPalette
+import app.pumping.ui.foundation.ThemeMode
+import app.pumping.ui.shell.*
+import androidx.compose.foundation.isSystemInDarkTheme
 import kotlinx.coroutines.delay
 
 @Composable
@@ -46,8 +53,7 @@ fun PumpingRoot(vm: PumpViewModel) {
     val movements by vm.movements.collectAsStateWithLifecycle()
     val timer by vm.timer.collectAsStateWithLifecycle()
     val error by vm.error.collectAsStateWithLifecycle()
-    val tabState = rememberSaveableStateHolder()
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val shell = rememberShellState(DESTINATION_PUMP)
     var sheet by rememberSaveable { mutableStateOf("") }
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
     var resolutionId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -57,7 +63,7 @@ fun PumpingRoot(vm: PumpViewModel) {
     fun closeRecord(){sheet=if(resolutionId!=null)"sync" else "";resolutionId=null}
     var bagId by rememberSaveable { mutableStateOf<String?>(null) }
     var designLab by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(openFeeding) { if(openFeeding) {tab=4;vm.openFeeding.value=false} }
+    LaunchedEffect(openFeeding) { if(openFeeding) {shell.select(DESTINATION_FEEDING);vm.openFeeding.value=false} }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -79,125 +85,73 @@ fun PumpingRoot(vm: PumpViewModel) {
         )
             permission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
-    SideEffect {
-        (context as? Activity)?.window?.let { window ->
-            WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars =
-                !s.dark
+    val appearance = AppearanceController(
+        appearanceOf(s),
+        setMode = { m -> vm.launch { vm.store.saveThemeMode(m.name.lowercase()) } },
+        setLayout = { l -> vm.launch { vm.store.saveAppearance(GROUP_LAYOUT_KEY, l.name) } },
+        setLight = { l -> vm.launch { vm.store.saveAppearance(LIGHT_SURFACE_KEY, l.name) } },
+    )
+    val showSync = BuildConfig.TRACKING_SYNC && (syncStatus.enabled || syncStatus.paired)
+    val controls: (@Composable () -> Unit)? =
+        if (showSync || conflicts.isNotEmpty()) {
+            { CompactSyncControls(syncStatus, showSync, conflicts.size, now, s,
+                { context.startActivity(trackingSyncIntent(context)) },
+                { reviewFocus = null; sheet = "sync" }) }
+        } else null
+    @Composable fun conflictsOnly() {
+        if (conflicts.isNotEmpty()) Box(Modifier.fillMaxWidth(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+            CompactSyncControls(syncStatus, false, conflicts.size, now, s, {}, { reviewFocus = null; sheet = "sync" })
         }
     }
-    PumpingTheme(s.dark) {
-        Scaffold(
-            bottomBar = {
-                NavigationBar {
-                    val labels = listOf("Pump", "Feeding", "Stash", "Stats", "Profile")
-                    // Keep existing saved navigation identities; Feeding gets a new stable ID.
-                    val routes = listOf(0,4,1,2,3)
-                    val icons =
-                        listOf(
-                            Icons.Outlined.WaterDrop,
-                            Icons.Outlined.ChildCare,
-                            Icons.Outlined.AcUnit,
-                            Icons.Outlined.BarChart,
-                            Icons.Outlined.Person,
-                        )
-                    labels.forEachIndexed { i, label ->
-                        NavigationBarItem(
-                            modifier = Modifier.testTag("tab-${label.lowercase()}"),
-                            selected = tab == routes[i],
-                            onClick = { tab = routes[i] },
-                            icon = { if(routes[i]==4) Icon(painterResource(R.drawable.ic_feeding_bottle),label,Modifier.size(24.dp)) else Icon(icons[i], label) },
-                            label = { Text(label,maxLines=1,overflow=TextOverflow.Ellipsis) },
-                            colors =
-                                NavigationBarItemDefaults.colors(
-                                    indicatorColor =
-                                        (if (routes[i] == 1) MaterialTheme.colorScheme.secondary
-                                            else MaterialTheme.colorScheme.primary)
-                                            .copy(alpha = 0.15f),
-                                    selectedIconColor =
-                                        if (routes[i] == 1) MaterialTheme.colorScheme.secondary
-                                        else MaterialTheme.colorScheme.primary,
-                                    selectedTextColor =
-                                        if (routes[i] == 1) MaterialTheme.colorScheme.secondary
-                                        else MaterialTheme.colorScheme.primary,
-                                ),
-                        )
-                    }
+    // Destinations in their existing order. IDs are stable (saved navigation; future visibility and order settings).
+    val destinations = listOf(
+        ShellDestination(DESTINATION_PUMP, "Pump", { Icon(Icons.Outlined.WaterDrop, "Pump") }) { scope ->
+            PumpScreen(
+                sessions, s, now, timer,
+                { sheet = "reminder" },
+                { sheet = "timer" },
+                { editId = null; sheet = "session" },
+                { editId = it.id; sheet = "session" },
+                stashedSessionIds = bags.mapNotNull { it.bag.sourceSession }.toSet(),
+                detailedSessionIds = detailedSessionIds.toSet(),
+                conflicts = affectedRecords, review = reviewRecord, headerControls = controls,
+                headerTrailing = { scope.SettingsAction() },
+            )
+        },
+        ShellDestination(DESTINATION_FEEDING, "Feeding", { Icon(painterResource(R.drawable.ic_feeding_bottle), "Feeding", Modifier.size(24.dp)) }) { scope ->
+            FeedingScreen(feedings,s,now,{editId=null;sheet="feeding"},{editId=it.id;sheet="feeding"},{sheet="feedingManual"}, affectedRecords, reviewRecord, controls) { scope.SettingsAction() }
+        },
+        ShellDestination(DESTINATION_STASH, "Stash", { Icon(Icons.Outlined.AcUnit, "Stash") }, DestinationAccent.SECONDARY) { scope ->
+            StashScreen(
+                bags, movements, s, now,
+                { sheet = "bag" },
+                { bagId = null; sheet = "use" },
+                { bagId = it; sheet = "detail" },
+                conflicts = affectedRecords, review = reviewRecord, headerControls = controls,
+                headerTrailing = { scope.SettingsAction() },
+            )
+        },
+        ShellDestination(DESTINATION_STATS, "Stats", { Icon(Icons.Outlined.BarChart, "Stats") }) { scope ->
+            Column {
+                conflictsOnly()
+                Box(Modifier.weight(1f)) {
+                    StatsScreen(sessions, bags, movements, s, now, { sheet = "goal" }, pumps, phases, feedings, headerTrailing = { scope.SettingsAction() })
                 }
             }
-        ) { padding ->
-            Box(Modifier.padding(padding)) {
-                Column {
-                    // GUI development build only: entry to the simulated Settings design laboratory. Pump and Feeding
-                    // place it at the end of their "Last …" header row; the other tabs keep it in its own row.
-                    val labEntry: (@Composable () -> Unit)? = if (designLabAvailable) { {
-                        IconButton({ designLab = true }, Modifier.testTag("design-lab-entry")) {
-                            Icon(Icons.Outlined.Settings, "Settings (design lab)")
-                        }
-                    } } else null
-                    if (labEntry != null && tab != 0 && tab != 4) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { labEntry() }
-                    val showSync = BuildConfig.TRACKING_SYNC && (syncStatus.enabled || syncStatus.paired)
-                    val controls: (@Composable () -> Unit)? =
-                        if (showSync || conflicts.isNotEmpty()) {
-                            { CompactSyncControls(syncStatus, showSync, conflicts.size, now, s,
-                                { context.startActivity(trackingSyncIntent(context)) },
-                                { reviewFocus = null; sheet = "sync" }) }
-                        } else null
-                    if (tab == 2 || tab == 3) {
-                        if (conflicts.isNotEmpty()) Box(Modifier.fillMaxWidth(), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                            CompactSyncControls(syncStatus, false, conflicts.size, now, s, {},
-                                { reviewFocus = null; sheet = "sync" })
-                        }
-                    }
-                    Box(Modifier.weight(1f)) {
-                tabState.SaveableStateProvider(tab) {
-                    when (tab) {
-                        0 ->
-                            PumpScreen(
-                                sessions,
-                                s,
-                                now,
-                                timer,
-                                { sheet = "reminder" },
-                                { sheet = "timer" },
-                                {
-                                    editId = null
-                                    sheet = "session"
-                                },
-                                {
-                                    editId = it.id
-                                    sheet = "session"
-                                },
-                                stashedSessionIds = bags.mapNotNull { it.bag.sourceSession }.toSet(),
-                                detailedSessionIds = detailedSessionIds.toSet(),
-                                conflicts = affectedRecords, review = reviewRecord, headerControls = controls,
-                                headerTrailing = labEntry,
-                            )
-                        4 -> FeedingScreen(feedings,s,now,{editId=null;sheet="feeding"},{editId=it.id;sheet="feeding"},{sheet="feedingManual"}, affectedRecords, reviewRecord, controls, labEntry)
-                        1 ->
-                            StashScreen(
-                                bags,
-                                movements,
-                                s,
-                                now,
-                                { sheet = "bag" },
-                                {
-                                    bagId = null
-                                    sheet = "use"
-                                },
-                                {
-                                    bagId = it
-                                    sheet = "detail"
-                                },
-                                conflicts = affectedRecords, review = reviewRecord, headerControls = controls,
-                            )
-                        2 -> StatsScreen(sessions, bags, movements, s, now, { sheet = "goal" }, pumps, phases, feedings)
-                        3 -> ProfileScreen(vm, s, requestNotification, { sheet = it })
-                    }
-                }
-                    }
+        },
+        ShellDestination(DESTINATION_PROFILE, "Profile", { Icon(Icons.Outlined.Person, "Profile") }) { scope ->
+            Column {
+                conflictsOnly()
+                Box(Modifier.weight(1f)) {
+                    ProfileScreen(vm, s, requestNotification, { sheet = it }, headerTrailing = { scope.SettingsAction() },
+                        openAppearance = { scope.openSettings(APPEARANCE_PAGE) })
                 }
             }
-        }
+        },
+    )
+    val settingsSections = pumpingSettingsSections(s, { sheet = it }, { shell.select(DESTINATION_PROFILE) },
+        if (designLabAvailable) ({ designLab = true }) else null)
+    AppShell(ShellIdentity("Pumping", ProductPalette.PINK), destinations, shell, appearance, settingsSections) {
         if (sheet.isNotEmpty())
             Dialog(
                 onDismissRequest = { if (sheet !in listOf("session", "bag", "use", "feeding", "feedingManual", "feedingReminder")) sheet = "" },
@@ -271,7 +225,7 @@ fun PumpingRoot(vm: PumpViewModel) {
             Dialog(
                 onDismissRequest = { designLab = false },
                 properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-            ) { DesignLabScreen(s.dark) { designLab = false } }
+            ) { DesignLabScreen(s.darkTheme(isSystemInDarkTheme())) { designLab = false } }
         if (error != null)
             AlertDialog(
                 onDismissRequest = { vm.error.value = null },
@@ -293,6 +247,44 @@ fun PumpingRoot(vm: PumpViewModel) {
     }
 }
 
+
+const val DESTINATION_PUMP = "pump"
+const val DESTINATION_FEEDING = "feeding"
+const val DESTINATION_STASH = "stash"
+const val DESTINATION_STATS = "stats"
+const val DESTINATION_PROFILE = "profile"
+
+/**
+ * Pumping's Settings rows (the shell adds Display → Appearance first). Rows lead only to features that exist today;
+ * [open] opens one of the existing sheets. Synchronization stays on Profile until Phase 3 moves it here intact.
+ */
+fun pumpingSettingsSections(s: Settings, open: (String) -> Unit, profile: () -> Unit, designLab: (() -> Unit)?) = buildList {
+    add(SettingsSection("Tracking", listOf(
+        SettingsEntry("reminders", "Pumping reminders", "Every ${s.reminderMinutes} min", Icons.Outlined.Notifications, action = { open("reminderSettings") }),
+        SettingsEntry("feeding-reminders", "Feeding reminders", "Automatic feeding reminder options", Icons.Outlined.Alarm, action = { open("feedingReminder") }),
+        SettingsEntry("storage", "Storage durations", "Fridge ${s.fridgeDays} d · Freezer ${s.freezerDays} d", Icons.Outlined.AcUnit, Accent.ALT, action = { open("storage") }),
+        SettingsEntry("profile", "Units, time format and more", "Opens the Profile tab", Icons.Outlined.Person, action = profile),
+    )))
+    add(SettingsSection("Equipment", listOf(
+        SettingsEntry("pumps", "My pumps", null, Icons.Outlined.WaterDrop, action = { open("pumps") }),
+        SettingsEntry("formulas", "My formulas", null, Icons.Outlined.LocalDrink, action = { open("formulas") }),
+        SettingsEntry("parts", "Pump parts reminder", null, Icons.Outlined.Build, action = { open("parts") }),
+    )))
+    add(SettingsSection("About", listOf(
+        SettingsEntry("privacy", "Privacy & About", null, Icons.Outlined.PrivacyTip, Accent.NEUTRAL, action = { open("privacy") }),
+    )))
+    if (designLab != null) add(SettingsSection("Development", listOf(
+        SettingsEntry("design-lab", "Design lab (simulated)", "Demo settings, components and tracking previews. Changes nothing in the app.",
+            Icons.Outlined.Science, Accent.WARNING, action = designLab),
+    ), footer = "GUI development builds only."))
+}
+
+/** The appearance choices stored in [Settings]. Unknown stored names (for example from a newer version) read as defaults. */
+fun appearanceOf(s: Settings) = AppearanceChoice(
+    mode = when { s.followSystemTheme -> ThemeMode.SYSTEM; s.dark -> ThemeMode.DARK; else -> ThemeMode.LIGHT },
+    layout = GroupLayout.entries.firstOrNull { it.name == s.groupLayout } ?: GroupLayout.HYBRID,
+    light = LightSurface.entries.firstOrNull { it.name == s.lightSurface } ?: LightSurface.STANDARD,
+)
 
 internal fun trackingSyncIntent(context: Context) = Intent().setClassName(
     context.packageName, "app.pumping.sync.preview.TrackingSynchronizationActivity",

@@ -27,6 +27,7 @@ fun StatsScreen(
     profiles: List<PumpProfile> = emptyList(),
     phases: List<SessionPhase> = emptyList(),
     feedings: List<Feeding> = emptyList(),
+    headerTrailing: (@Composable () -> Unit)? = null,
 ) {
     var period by rememberSaveable { mutableStateOf("Week") }
     var mode by rememberSaveable { mutableStateOf("Pump") }
@@ -85,7 +86,7 @@ fun StatsScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item {
-            Heading("${streak(sessions,today)}-day streak")
+            Heading("${streak(sessions,today)}-day streak") { headerTrailing?.invoke() }
             Text(
                 "Consecutive days with a pump, ending today or yesterday.",
                 style = MaterialTheme.typography.bodySmall,

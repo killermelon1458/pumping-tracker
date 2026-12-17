@@ -221,9 +221,12 @@ fun NavRow(
     accent: Accent = Accent.PRIMARY,
     value: String? = null,
     tag: String = "nav-$title",
+    selected: Boolean = false,
     onClick: () -> Unit,
 ) {
-    RowFrame(Modifier.clickable(role = Role.Button, onClickLabel = "Open", onClick = onClick).testTag(tag), icon, accent, true, {
+    // [selected]: the page currently shown beside a list (two-pane layouts); marked by a tint and by semantics.
+    val mark = if (selected) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)).semantics { this.selected = true } else Modifier
+    RowFrame(mark.clickable(role = Role.Button, onClickLabel = "Open", onClick = onClick).testTag(tag), icon, accent, true, {
         if (value != null) Text(value, style = MaterialTheme.typography.bodyMedium, color = LocalAppRoles.current.accentText)
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = LocalAppRoles.current.supporting)
     }) {

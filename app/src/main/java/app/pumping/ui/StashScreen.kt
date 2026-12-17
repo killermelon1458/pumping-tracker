@@ -29,6 +29,7 @@ fun StashScreen(
     conflicts: Map<String, String> = emptyMap(),
     review: (String) -> Unit = {},
     headerControls: (@Composable () -> Unit)? = null,
+    headerTrailing: (@Composable () -> Unit)? = null,
 ) {
     var period by rememberSaveable { mutableStateOf("Week") }
     var offset by rememberSaveable { mutableIntStateOf(0) }
@@ -67,6 +68,7 @@ fun StashScreen(
                         style = MaterialTheme.typography.headlineMedium,
                     )
                 }
+                headerTrailing?.invoke()
             }
         }
         item {

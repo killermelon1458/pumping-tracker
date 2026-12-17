@@ -13,6 +13,10 @@ import app.pumping.domain.TimePickerStyle
 import kotlinx.coroutines.flow.*
 import org.json.JSONObject
 
+const val THEME_MODE_KEY = "themeMode"
+const val GROUP_LAYOUT_KEY = "groupLayout"
+const val LIGHT_SURFACE_KEY = "lightSurface"
+
 internal val INPUT_UNIT_KEYS = listOf("pumpingInputUnit", "feedingInputUnit", "stashInputUnit")
 
 private val Context.pumpStore by preferencesDataStore("pumping_settings", produceMigrations = { listOf(TrackingPreferencesUpgrade(it)) })
@@ -46,7 +50,18 @@ data class Settings(
     val feedingAutomatic: Boolean = false,
     val feedingRecordEnd: Boolean = false,
     val timePickerStyle: TimePickerStyle = TimePickerStyle.CLOCK_FACE,
+    /**
+     * App-local appearance (docs/gui/GUI_STANDARD.md). [dark] keeps its meaning and remains the value exported in
+     * backups and read by older versions; "Follow system" is stored separately so a downgrade keeps the last explicit
+     * Light/Dark choice. None of these three is exported to backups or synchronized.
+     */
+    val followSystemTheme: Boolean = false,
+    val groupLayout: String = "",
+    val lightSurface: String = "",
 ) {
+    /** Whether the app is dark, given the system's current dark setting. */
+    fun darkTheme(systemDark: Boolean) = if (followSystemTheme) systemDark else dark
+
     fun days(location: String) =
         when (location) {
             "Fridge" -> fridgeDays
@@ -129,6 +144,9 @@ class SettingsStore(
                 clock24 = p[booleanPreferencesKey("24h")] ?: false,
                 timePickerStyle = TimePickerStyle.from(stored[stringPreferencesKey("timePickerStyle")]),
                 dark = p[booleanPreferencesKey("dark")] ?: true,
+                followSystemTheme = p[stringPreferencesKey(THEME_MODE_KEY)] == "system",
+                groupLayout = p[stringPreferencesKey(GROUP_LAYOUT_KEY)] ?: "",
+                lightSurface = p[stringPreferencesKey(LIGHT_SURFACE_KEY)] ?: "",
                 intervals = p[booleanPreferencesKey("intervals")] ?: true,
                 deep = p[booleanPreferencesKey("deep")] ?: false,
                 fridgeDays = p[intPreferencesKey("fridge")] ?: 4,
@@ -247,6 +265,30 @@ class SettingsStore(
                 if (token != null) p[stringPreferencesKey("legacy-ack-$k")] = token
             }
         }
+    }
+
+    /**
+     * Theme mode: "system", "light" or "dark". Light and Dark write the existing [Settings.dark] key (exactly as the
+     * Profile toggle did) and clear "Follow system"; "system" leaves [Settings.dark] unchanged.
+     */
+    suspend fun saveThemeMode(mode: String) {
+        require(mode in listOf("system", "light", "dark"))
+        val token = if (mode == "system") null else dao?.currentLegacyPreferences()?.token
+        store.edit { p ->
+            if (mode == "system") p[stringPreferencesKey(THEME_MODE_KEY)] = "system"
+            else {
+                p.remove(stringPreferencesKey(THEME_MODE_KEY))
+                p[booleanPreferencesKey("dark")] = mode == "dark"
+                if (token != null) p[stringPreferencesKey("legacy-ack-dark")] = token
+            }
+        }
+    }
+
+    /** Group layout or light surface, stored by the UI's stable enum name. Unknown names read as the default. */
+    suspend fun saveAppearance(key: String, value: String) {
+        require(key == GROUP_LAYOUT_KEY || key == LIGHT_SURFACE_KEY) { "not an appearance key: $key" }
+        require(value.isNotBlank() && value.length <= 32)
+        store.edit { it[stringPreferencesKey(key)] = value }
     }
 
     suspend fun bool(key: String, value: Boolean) {

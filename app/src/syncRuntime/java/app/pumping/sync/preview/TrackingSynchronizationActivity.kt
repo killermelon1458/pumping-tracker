@@ -91,7 +91,7 @@ class TrackingSynchronizationActivity : ComponentActivity() {
         val runtime = TrackingSyncRuntime.get(this)
         setContent {
             val settings by (application as PumpingApp).settings.settings.collectAsStateWithLifecycle(Settings())
-            PumpingTheme(settings.dark) {
+            PumpingTheme(settings) {
                 if (requiredUpdate) RequiredRemoteUpdate(runtime)
                 else Surface(Modifier.fillMaxSize().systemBarsPadding()) { SyncSettings(runtime, settings) }
             }
