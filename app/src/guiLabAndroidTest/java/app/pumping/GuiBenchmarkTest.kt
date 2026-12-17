@@ -17,6 +17,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.pumping.data.*
 import app.pumping.domain.*
 import app.pumping.ui.lab.LabState
+import androidx.room.withTransaction
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Before
@@ -37,16 +38,23 @@ class GuiBenchmarkTest {
     private fun app() = compose.activity.application as SyntheticTestApplication
 
     @Before fun seed(): Unit = runBlocking {
+        @Suppress("DEPRECATION")
+        compose.runOnUiThread { compose.activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON) }
         LabState.resetForTest()
         app().db.clearAllTables(); app().settings.string("unit", "mL")
         val today = dayStart(dayOf(System.currentTimeMillis()))
-        for (day in 0 until 50) for (slot in 0 until 3) {
-            val start = today - day * 86_400_000L + (2 + slot * 6) * 3_600_000L
+        app().db.withTransaction { for (day in 0 until 30) for (slot in 0 until 2) {
+            val start = today - day * 86_400_000L + (4 + slot * 8) * 3_600_000L
             app().repository.saveSession(Session(start = start, end = start + 1_200_000, activeSeconds = 1200, volume = 60_000L + slot * 15_000L))
             app().repository.saveFeeding(Feeding(start = start + 1_800_000, end = start + 2_700_000, total = 90_000,
                 source = FeedingSource.MIXED, breastMilk = 60_000, formula = 30_000))
-        }
-        compose.runOnUiThread { compose.activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+        } }
+        // Window flags only (no device settings): stay on and above the keyguard (S7 has a 15 s screen timeout).
+        @Suppress("DEPRECATION")
+        compose.runOnUiThread { compose.activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+            WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD) }
         compose.waitForIdle()
         // A first-run prompt (fresh installs) is a second root; record what it was and dismiss it with Back so every
         // build and device runs the same workload.
