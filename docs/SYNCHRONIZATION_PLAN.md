@@ -314,6 +314,8 @@ Use synthetic or explicitly approved non-private test data. Prefer deterministic
 
 ## 12. Development and release policy
 
+The [conflict engine and GUI handoff](sync/CONFLICT_ENGINE_AND_GUI_HANDOFF.md) records the current engine behavior, owner presentation requirements, shell and product-modularity direction, plus compatibility and release gates.
+
 - Inspect the latest local commit and working tree; preserve the published 1.5.5 artifact/tag and all prior dev builds. Do not assume that the pending input-unit work has finished.
 - Work in logical, reviewable increments; use existing version conventions and allocate the next unused dev version/code when generating an APK. No fixed release version is mandated by this plan.
 - Every completed verified dev APK MUST have a corresponding local commit, SHA-256 and BUILD_INFO.md recording source commit, schema/protocol versions, test results, changes, known limitations and physical acceptance checklist. Local commits are authorized; no rewriting history. Local source checkpoints without builds are permitted where meaningful.

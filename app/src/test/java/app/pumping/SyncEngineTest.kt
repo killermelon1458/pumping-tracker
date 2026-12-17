@@ -27,6 +27,98 @@ class SyncEngineTest {
     private suspend fun exchange(a:Repository,b:Repository){repeat(2){a.sync.groups().reversed().forEach{b.sync.receive(it)};b.sync.groups().reversed().forEach{a.sync.receive(it)}}}
     private fun session(id:String=newId(),start:Long=1000000)=Session(id,start,start+1200000,1200,100000)
 
+    private val routineKinds = listOf(PhaseKind.PUMP, PhaseKind.REST, PhaseKind.PUMP)
+
+    private fun routine(id: String, durations: List<Long> = listOf(300L, 120L, 180L)): Pair<Session, List<SessionPhase>> {
+        val start = 10_000_000L
+        val record = Session(id = id, start = start, end = start + 1_000 * durations.sum(),
+            activeSeconds = durations[0] + durations[2], volume = 95_000, powerStatus = PowerPumpStatus.POWER,
+            created = start, updated = start)
+        val phases = routineKinds.mapIndexed { position, kind ->
+            SessionPhase("$id-phase-$position", id, position, kind, durations[position])
+        }
+        return record to phases
+    }
+
+    private suspend fun mergeAfterSeparation(a: Repository, b: Repository) {
+        for (replica in listOf(a, b)) replica.sync.separateDataset(preserveReviews = true)
+        val dataset = UUID.randomUUID().toString()
+        for (replica in listOf(a, b)) {
+            replica.sync.adoptReviewedMerge(dataset, replica.sync.joinManifest().stamp)
+        }
+        exchange(a, b)
+    }
+
+    @Test fun identicalPowerSessionBaselinesHaveDistinctProvenanceAndTriggerStructuralReview() = runBlocking {
+        val left = Repository(database())
+        val rightName = "routine-reopen-${UUID.randomUUID()}.db"
+        val right = Repository(database(rightName))
+        val (record, phases) = routine("shared-power-session")
+        val ordinary = session("shared-ordinary-session", start = 25_000_000)
+        pair(left, right)
+        left.saveSession(record, phases = phases)
+        left.saveSession(ordinary)
+        exchange(left, right)
+        assertEquals(phases, right.dao.phases(record.id))
+        assertTrue(right.db.syncDao().allConflicts().isEmpty())
+
+        mergeAfterSeparation(left, right)
+        val review = left.db.syncDao().allConflicts().single()
+        assertEquals("Competing power-pump routines", review.summary)
+        assertEquals(review, right.db.syncDao().allConflicts().single())
+        val baselines = left.sync.groups().filter { it.payload.contains("shared-power-session-phase") }
+        assertEquals(2, baselines.size)
+        assertEquals(2, baselines.map { it.origin }.toSet().size)
+        assertEquals(1, baselines.map { it.payload }.toSet().size)
+        assertNull(left.dao.session(record.id))
+        assertEquals(ordinary, left.dao.session(ordinary.id))
+        right.db.close()
+        val reopened = Repository(database(rightName))
+        assertEquals(review, reopened.db.syncDao().allConflicts().single())
+        assertNull(reopened.dao.session(record.id))
+
+        left.sync.selectVersion(review.id, baselines.last().id)
+        exchange(left, reopened)
+        for (replica in listOf(left, reopened)) {
+            assertEquals(record, replica.dao.session(record.id))
+            assertEquals(phases, replica.dao.phases(record.id))
+            assertTrue(replica.db.syncDao().allConflicts().isEmpty())
+        }
+        mergeAfterSeparation(left, reopened)
+        assertEquals("Competing power-pump routines", left.db.syncDao().allConflicts().single().summary)
+    }
+
+    @Test fun genuineRoutineDifferencesAndIndependentlyCreatedIdentitiesRemainDistinct() = runBlocking {
+        val left = Repository(database())
+        val right = Repository(database())
+        val (record, original) = routine("same-power-id")
+        pair(left, right)
+        left.saveSession(record, phases = original)
+        exchange(left, right)
+        left.sync.separateDataset(preserveReviews = true)
+        right.sync.separateDataset(preserveReviews = true)
+        val (other, reordered) = routine(record.id, listOf(180L, 120L, 300L))
+        right.saveSession(other, phases = reordered)
+        val dataset = UUID.randomUUID().toString()
+        for (replica in listOf(left, right)) replica.sync.adoptReviewedMerge(dataset, replica.sync.joinManifest().stamp)
+        exchange(left, right)
+        assertTrue(left.db.syncDao().allConflicts().any { it.summary == "Competing power-pump routines" })
+        assertEquals(2, left.sync.groups().filter { it.payload.contains("same-power-id-phase") }.map { it.payload }.toSet().size)
+
+        val first = Repository(database())
+        val second = Repository(database())
+        for ((index, replica) in listOf(first, second).withIndex()) {
+            val (independent, phases) = routine("independent-$index")
+            replica.saveSession(independent, phases = phases)
+        }
+        for (replica in listOf(first, second)) replica.sync.adoptReviewedMerge("fresh-routines", replica.sync.joinManifest().stamp)
+        exchange(first, second)
+        assertEquals(2, first.dao.allSessions().size)
+        assertEquals(6, first.dao.allPhases().size)
+        assertTrue(first.db.syncDao().allConflicts().all { it.kind == "SEMANTIC" })
+        assertTrue(first.db.syncDao().allConflicts().isNotEmpty())
+    }
+
     @Test fun initialMergeApprovalIsSymmetricAndVolatileToRecordEdits() = runBlocking {
         val left = Repository(database())
         val right = Repository(database())
