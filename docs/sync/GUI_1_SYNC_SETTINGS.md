@@ -1,5 +1,7 @@
 # GUI-0 and GUI-1: GUI development identity, startup pairing state and synchronization settings
 
+The baseline and qualification below are historical. The current GUI handoff and the app-wide rule for actionable prerequisites are in [the consolidated handoff](CONFLICT_ENGINE_AND_GUI_HANDOFF.md#claude-entry-and-acceptance-sequence) and its [current settings matrix](REMOTE_AUTHORIZATION_AND_LEGAL_ACCESS.md#owner-feedback-and-actionable-prerequisites-follow-up-10).
+
 Track: GUI (`dev/gui`, worktree `~/git-worktrees/pumping-gui`), baseline `df8166b`. Not integrated into main.
 Owner-testable build: `1.6.16-gui` (code 43, `dev.killermelon1458.pumping.gui`, launcher "Pumping GUI"); its exact source commit, SHA-256 and test record are in `dev-builds/1.6.16-gui/BUILD_INFO.md` in the GUI worktree.
 

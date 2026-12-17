@@ -6,6 +6,8 @@
 
 **Baseline:** 1.6.12-dev, code 39, source `f5dc3304bd4420b1f88166709c5fecdf22051ea6`. The owner accepted the functional ARQS correction and reported cellular store-and-forward delivery. The engineering run separately verified 38 ARQS-only operations and 38 authenticated application receipts, with matching journals and verified freshness after restart. The proposal records owner observations and partial snapshots. The original 1.6.12-dev exports were not available at reconciliation, and their reported counters do not establish final convergence. [Test evidence and retest context](OWNER_RETEST_RECONCILIATION.md#1611-dev-owner-results-and-relay-correction)
 
+The owner approved a future [explicit health-only server diagnostic](REMOTE_AUTHORIZATION_AND_LEGAL_ACCESS.md#relay-diagnostics-code-53-behavior-and-proposed-minimal-probe) before full Remote authorization. Code 53 still gates the server test and can check authenticated registration after health. Preserve the ordinary synchronization, authenticated diagnostic, migration and deletion boundaries. The future probe must be separately requested, credential-free and bound to one chosen HTTPS origin, with no enrollment, synchronization or settings side effect. Apply the [actionable-prerequisite GUI matrix](REMOTE_AUTHORIZATION_AND_LEGAL_ACCESS.md#owner-feedback-and-actionable-prerequisites-follow-up-10) when presenting these restrictions.
+
 ## Scope and authority
 
 - V1 is two devices using IP and built-in optional ARQS remote delivery. IP includes local networks, participant-hosted hotspots and reachable VPNs such as Tailscale. Tailscale requires no app dependency. Sync is opt-in, and offline tracking stays usable.
