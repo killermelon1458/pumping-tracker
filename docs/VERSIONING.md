@@ -106,6 +106,7 @@ Version| Version code
 1.6.23-dev| 50 (authenticated transport preferences and bounded relay resume)
 1.6.24-dev| 51 (productive muted relay drain and stable synchronization pill)
 1.6.25-dev| 52 (offline legal drafts and Remote authorization)
+1.6.26-dev| 53 (proactive Remote authorization and upgrade choices)
 
 Development and beta builds of the same revision may share a version code because their Android application IDs differ.
 
