@@ -1,0 +1,210 @@
+# Pumping GUI architecture and design standard
+
+**Status:**
+- Adopted 2026-12-17 on `dev/gui` (Agent Exchange followup 15).
+- This is the permanent reference for GUI work. Read it before changing any screen.
+- It has three kinds of content, each in its own section:
+  - **adopted requirements**, which bind all GUI work;
+  - **provisional visual choices**, which still need owner review;
+  - **future gates**, which no agent may cross without separate authorization.
+
+Related: [DESIGN_LAB.md](DESIGN_LAB.md) (owner reviews, lab, provenance), [EXPRESSIVE_MIGRATION.md](EXPRESSIVE_MIGRATION.md) (dependencies and the native/custom mapping), [NEXT_PROTOTYPE_BACKLOG.md](NEXT_PROTOTYPE_BACKLOG.md) (phase status).
+
+---
+
+## 1. Adopted requirements: the four permanent design goals
+
+The owner approved these goals (2026-12-17). Each one has acceptance criteria and a lightweight migration strategy. **Status** says what exists now. A goal is "achieved" only when every screen meets it. Groundwork does not count.
+
+### Goal 1: Shared application shell and component library
+
+One shell and one component implementation per semantic role. Screens compose these pieces. They do not configure raw Material components individually.
+
+**Acceptance criteria**
+- **Shell:** the shell (`app.pumping.ui.shell`) owns:
+  - top-level navigation, the Back behavior, the adaptive window decisions and Settings routing;
+  - applying the appearance.
+- **Product composition:** the product supplies only:
+  - its destination descriptors (stable string IDs, labels, icons, accents and content);
+  - its identity and palette;
+  - its Settings categories.
+- **One wrapper per role:**
+  - buttons (primary, secondary, text, destructive, icon);
+  - connected single choice, multi-select, text fields and progress;
+  - groups and rows, dialogs, status chips and banners;
+  - prerequisite notes and acknowledgments.
+- **Wrapper location:** all wrappers live in `app.pumping.ui.foundation`.
+- **Colors:**
+  - Components read colors only through `MaterialTheme.colorScheme` and `LocalAppRoles`, and sizes only through `LocalAppTokens`.
+  - No component names a product color (pink, blue).
+- **Accessibility floor:** every wrapper keeps semantics (role, selected/checked state, labels), touch targets of at least 48 dp, and contrast of at least 4.5:1 for normal text (with headroom). Motion follows the system's animation scale.
+- **Gallery:** the development gallery (GUI builds only) renders the **actual** shared wrappers. It contains no imitations.
+
+**Migration strategy.** Migrate one screen at a time:
+1. Replace its private composables with foundation wrappers.
+2. Keep its live bindings.
+3. Add or refresh its visual baselines (goal 4).
+4. Remove the private code it replaced.
+
+Never keep two production implementations of one role.
+
+**Status (Phase 1/2):**
+- The foundation package and shell exist.
+- Settings and Appearance are built entirely from foundation wrappers.
+- The tracking, Stash, Stats and Profile screens still use their existing composables; they migrate in Phase 4.
+
+### Goal 2: Adaptive layouts based on available window space
+
+Layout decisions come from the space the window actually has. They never come from the device model.
+
+**Acceptance criteria**
+- **Window classes:** layouts read `WindowSpace` (computed from measured constraints, inside system bars and the keyboard).
+  - **COMPACT:** below 600 dp wide.
+  - **MEDIUM:** 600 dp to under 840 dp.
+  - **EXPANDED:** 840 dp and wider.
+  - **short:** a separate flag for windows below 480 dp tall.
+- **Font scale:** fallbacks consider the font scale through measured text. Fixed thresholds alone are not enough.
+- **Content width:** readable content is capped (`AdaptivePane`, 640 dp by default). Small controls are never stretched edge to edge on wide windows.
+- **List/detail:** wide windows use list/detail where it helps (`ListDetail`; Settings is the first user). Selection, Back and focus stay coherent when the window resizes, rotates or enters split screen.
+- **Narrow fallbacks:** narrow and short windows always have a working fallback:
+  - two-row headers;
+  - grid or list choice groups;
+  - compact preview bars.
+  - Reading order stays logical.
+- **Tracking header:** at ordinary phone widths, "Last pump"/"Last feed", the sync pill and the Settings gear share one row. There is never a row holding only the gear.
+
+**Migration strategy.** New and migrated screens use `WindowSpace`, `AdaptivePane` and `ListDetail`. Legacy screens keep their layouts until they migrate.
+
+**Status:**
+- The containers exist.
+- Settings uses list/detail on wide windows.
+- The choice groups adapt to measured text.
+- The tracking screens keep their existing responsive behavior.
+
+### Goal 3: Standardized form behavior and interruption-safe drafts
+
+Every form follows one contract.
+
+**Acceptance criteria**
+- **Draft separate from committed values:** `FormDraft<T>` holds the initial value and the draft. `dirty` means draft ≠ initial.
+- **Validation:** `validate(draft)` returns field-keyed messages.
+  - Required and invalid messages appear on the field, after a save attempt or once the field has been edited.
+  - Save stays reachable and explains what is missing. It is never silently disabled without a reason.
+- **Input:**
+  - numeric fields use a decimal keyboard with IME Next/Done;
+  - dates and times use the shared pickers;
+  - units come from the user's setting.
+- **Cancel and Back:**
+  - on a dirty form, they ask "Discard changes?";
+  - on a clean form, they close immediately.
+- **Single save:** a save runs once. `SaveGuard` ignores repeated taps until the save finishes.
+- **Interruptions:**
+  - The draft survives rotation, resizing, visits to auxiliary pickers and temporary backgrounding, through `rememberSaveable` with an explicit `Saver`.
+  - **Process death:** the draft is restored from saved instance state when the system recreates the task (the same Bundle Android uses for rotation). No new durable store is written.
+  - Unfinished health data is never written to disk by the form layer.
+  - The existing real editors keep their own ViewModel drafts until they migrate.
+
+**Migration strategy.**
+1. New forms use `FormDraft` + `FormScaffold` from the start.
+2. Existing editors (`SessionEditor`, `FeedingEditor`, Stash editors) adopt them one at a time in Phase 4, keeping their current behavior and tests.
+
+**Status:**
+- The contract and helpers exist and are tested.
+- The gallery has a representative demo form, and the lab's demo log forms use the shared discard dialog and save guard.
+- The real log editors are unchanged.
+- Appearance settings apply immediately and reversibly, so they need no draft (by design).
+
+### Goal 4: Automated visual regression testing
+
+Visual regressions are caught automatically against reviewed reference images.
+
+**Acceptance criteria**
+- **Rendering:** JVM rendering with Robolectric native graphics (`@GraphicsMode(NATIVE)`, Robolectric 4.16.1, SDK 35), with no device or emulator needed.
+- **Deterministic fixtures:**
+  - fixed clock and time zone (`LabClock.fixed`, UTC);
+  - fixed locale (en-US);
+  - explicit theme, light surface, group layout, font scale and window size per case;
+  - synthetic records only.
+- **The check:** `./gradlew :app:testDebugUnitTest --tests 'app.pumping.ui.visual.*'` (GUI wrapper) compares each capture with its reference under `app/src/guiLabTest/visual-baselines/`.
+  - It fails on meaningful differences: per-pixel channel delta above a tolerance over more than a small pixel fraction, or any size change.
+  - It writes `actual`, `reference` and highlighted `diff` PNGs to `app/build/visual-regression/`.
+- **No auto-refresh:** references are never refreshed by the check. Recording requires the explicit Gradle property `-PvisualRecord=true`, and the resulting PNG changes must be reviewed and committed deliberately.
+- **Baselines:** the initial references are *candidate* baselines. They become approved when the owner approves the corresponding build.
+
+**Migration strategy.** Every migrated screen adds a small set of cases: default, narrow at large font, light and dark, and wide where relevant. Avoid combinatorial explosion; cover distinct layouts and states.
+
+**Status:** the infrastructure, the cases and the candidate references exist. See `docs/gui/VISUAL_REGRESSION.md`.
+
+---
+
+## 2. Component standard (adopted)
+
+| Role | Wrapper (`app.pumping.ui.foundation`) | Implementation |
+|---|---|---|
+| Primary / secondary / text / destructive buttons | `PrimaryButton`, `SecondaryButton`, `AppTextButton`, `DestructiveButton` | Native M3 buttons with Expressive `ButtonDefaults.shapes()` |
+| Icon button | `AppIconButton` | Native `IconButton` with `IconButtonDefaults.shapes()` |
+| Single choice (2–6 options) | `ChoiceGroup` | Native connected `ToggleButton`s; adaptive measured layout (§3) |
+| Multi-select | `MultiChoice` | Native `ToggleButton`s in a flow |
+| Text input | `AppTextField` | Native filled `TextField` |
+| Progress | `AppProgress` | Native `LinearWavyProgressIndicator` |
+| Switch / radio rows / checkbox | `SwitchRow`, `RadioRows`, `AckRow` | Native controls inside custom rows |
+| Groups and rows | `AppGroup`, `NavRow`, `ChoiceRow`, `InfoRow`, `ContentRow` | **Custom** (owner preference): Flow / Mosaic / Harmony |
+| Dialogs | `AppDialog` + `DialogAction` | **Custom** hierarchy (owner preference): stacked full-width actions |
+| Status | `StatusChip`, `StatusBanner`, `PrerequisiteNote` | Custom, using fixed semantic status roles |
+| Page scaffold | `AppPage` | Custom top bar, inside an `AdaptivePane` |
+| Forms | `FormDraft`, `rememberFormDraft`, `FormScaffold`, `DiscardDialog`, `SaveGuard` | Shared contract (goal 3) |
+| Adaptive containers | `WindowSpace`, `rememberWindowSpace`, `AdaptivePane`, `ListDetail` | Plain Compose constraints (no new dependency) |
+
+**Native versus custom.**
+- Use native Material 3 Expressive wherever practical.
+- Custom is limited to the owner-preferred grouped rows, the dialog hierarchy, the status/prerequisite/acknowledgment patterns and the synchronization design.
+- Do not force native `SegmentedListItem` for groups.
+- Do not add a second implementation for comparison. Old exact APKs serve as the visual history.
+
+## 3. Choice group rules (adopted)
+
+Connected choices must never break a word in the middle, clip, truncate, hyphenate, shrink text, hide options or give one segment a different height from the others. `ChoiceGroup` measures the labels with the current style and font scale, then uses the first layout that fits:
+1. **One row, single-line labels:** equal segment widths. Space for the selection check is reserved in every segment, so selecting never resizes anything.
+2. **One row, labels wrapped only at word boundaries:** at most two lines, equal widths and equal heights. Used when every whole word fits.
+3. **Equal grid:** when n is divisible by a column count of 2 or more that fits, for example 2×2. Rows have equal heights and each row is connected.
+4. **Vertical list:** one option per full-width row, with connected outer corners.
+
+Selection is shown by the filled container, the check icon and bold label weight together, never by color alone. Semantics: `selectableGroup` with `Role.RadioButton` on each option.
+
+## 4. Theme and contrast (adopted)
+
+- **Palette:** a product palette is chosen at composition time. Pumping uses pink.
+- **Status colors:** the status roles (success, warning, info, destructive) are fixed across palettes.
+- **Accent text:** small accent text on group and page surfaces uses the role `accentText`, not `primary`. `accentText` is at least 4.5:1 on every supported surface; target ≥4.7:1 for headroom.
+- **Large text and icons:** they may use `primary` at 3:1 or more.
+- **Verification:** contrast is tested for every palette × {dark, light × 4 surfaces}.
+
+## 5. Provisional visual choices (owner review pending)
+
+Every option stays available, and none is a final default:
+- **Group styles:** Flow, Mosaic and Harmony.
+- **Light surfaces:** Standard, Linen, Mist and Paper.
+- **Theme:** dark remains the baseline. The theme mode defaults to the user's existing setting, and is Dark for new installations, as before.
+- **Palette:** pink is the build-time product default. The palette and density options are exposed only in the development gallery.
+- **Settings gear on Stash, Stats and Profile:** see `DESIGN_LAB.md` for the current placement.
+
+## 6. Future gates (not authorized by Phase 1/2)
+
+- **Phase 3:**
+  1. Relocate the existing synchronization into the new Settings, intact, and qualify it.
+  2. Then, in separate checkpoints, apply the approved design, availability, diagnostics and authorization refinements.
+  - No silent engine fixes.
+- **Phase 4:** migrate the remaining features, one at a time.
+- **Separate release blockers:** PT-0032, F-Droid source-build provenance, legal finalization and release qualification.
+- **Out of scope here:**
+  - merging into `main`;
+  - public releases and production signing;
+  - the Elimination Tracker product, and cross-product synchronization.
+
+## 7. Future products (design sketch)
+
+A second product, for example Elimination Tracker, reuses `ui.foundation` and `ui.shell` unchanged. It supplies:
+- its own `ProductShell`: name, palette, destination descriptors with its own stable IDs, and Settings categories;
+- its own application ID, signing identity, storage (Room/DataStore) and synchronization domain.
+
+Pumping-specific entities never enter the foundation or shell packages. Configurable tab visibility and order will be a local setting keyed by destination ID. **Hiding a destination never stops synchronization and never deletes data.**

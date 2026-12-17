@@ -2,11 +2,13 @@
 
 | Document | Purpose |
 |---|---|
+| [GUI_STANDARD.md](GUI_STANDARD.md) | **Permanent GUI architecture and design standard**: the four adopted goals, component roles, choice-group and contrast rules, provisional choices and phase gates. Read first. |
+| [VISUAL_REGRESSION.md](VISUAL_REGRESSION.md) | Visual regression check, fixtures, baselines and the explicit approval workflow |
 | [DESIGN_LAB.md](DESIGN_LAB.md) | Candidate design standard, the recorded owner review, provenance and the native-versus-custom component mapping |
 | [EXPRESSIVE_MIGRATION.md](EXPRESSIVE_MIGRATION.md) | Compose / Material 3 Expressive dependency migration, licences, F-Droid notes, native-vs-custom mapping |
 | [NEXT_PROTOTYPE_BACKLOG.md](NEXT_PROTOTYPE_BACKLOG.md) | Owner-requested scope for the next design prototype (not yet authorized) |
 | [../VERSIONING.md](../VERSIONING.md) | GUI identity, `-gui` versions, staging and retention |
 
-**Reviewed baseline:** 1.6.29-gui / code 56 (source `086e709`, SHA-256 `9dd06d75…cd7512`).
+**Latest owner-reviewed build:** 1.6.32-gui / code 59 (source `8406c95`, SHA-256 `9129169c…7108d`). Recorded in DESIGN_LAB.md.
 
 **Integration:** carry `docs/gui/` forward with the GUI branch; do not merge the lab into main without owner approval.

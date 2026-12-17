@@ -118,6 +118,40 @@ Source: Agent Exchange `followups/14-interactive-tracking-and-component-comparis
 - **Approved next step:** a lab-wide **Current / Native Expressive** component comparison with one shared selection — not a blanket replacement and not a final choice.
 - **Still in force:** the three grouping styles, the dark-theme baseline, the synchronization demo, the compact dialog actions, and the rejection of a general Delete records action.
 
+## Owner review of 1.6.32-gui (2026-12-17)
+
+Source: Agent Exchange `followups/15-gui-foundation-and-application-shell.md` §2. The owner installed and reviewed 1.6.32-gui/59.
+
+**Decisions**
+- **Native Expressive:** provisionally approved wherever practical. The owner liked the visible native differences and has no objection to native implementation for most components.
+- **Keep custom:**
+  - the grouped rows (Flow, Mosaic, Harmony);
+  - the dialog hierarchy;
+  - the synchronization demo design.
+- **Liked:** the Pump and Feeding previews, including the test logging workflows.
+- **Not yet decided:**
+  - no new default layout, light treatment or density was chosen;
+  - which appearance options will finally ship is still open.
+- **Keep for now:**
+  - all three group styles and all four light surfaces (Standard, Linen, Mist, Paper);
+  - the dark baseline and the pink build-time default.
+- **Comparison switch:** the Current/Native switch is temporary tooling. Do not make it a user preference, and do not duplicate every component.
+- **Mock vs real:** real and mock functionality must stay clearly distinct.
+
+**Defects reported**
+- **Light surface selector:** it is broken at phone width in both component styles, and the owner judged this unacceptable.
+  - "Standard" wraps in the middle of the word.
+  - In Current, the selected or unselected segment can grow taller, distorting the group's shape and alignment.
+  - Native is less visibly broken but still wraps mid-word.
+  - This is a systemic component defect, not a string problem. Claude had seen it at 360 dp / font 1.3.
+- **Dark Pink accent text on group cards:** it measures 4.48:1, below the 4.5:1 minimum for normal text. It must be fixed with headroom, and palette roles must stay separate.
+
+**Owner-approved permanent goals:** see [GUI_STANDARD.md](GUI_STANDARD.md):
+1. a shared shell and component library;
+2. adaptive layouts based on window space;
+3. standardized forms with interruption-safe drafts;
+4. automated visual regression.
+
 ## Prototype 1.6.32-gui: interactive tracking and component comparison
 
 Source: Agent Exchange `followups/14-interactive-tracking-and-component-comparison.md`. Design tooling only; production GUI migration has not started.
