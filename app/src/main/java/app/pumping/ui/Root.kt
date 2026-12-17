@@ -56,6 +56,7 @@ fun PumpingRoot(vm: PumpViewModel) {
     val reviewRecord: (String) -> Unit = { reviewFocus = it; sheet = "sync" }
     fun closeRecord(){sheet=if(resolutionId!=null)"sync" else "";resolutionId=null}
     var bagId by rememberSaveable { mutableStateOf<String?>(null) }
+    var designLab by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(openFeeding) { if(openFeeding) {tab=4;vm.openFeeding.value=false} }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -126,6 +127,12 @@ fun PumpingRoot(vm: PumpViewModel) {
         ) { padding ->
             Box(Modifier.padding(padding)) {
                 Column {
+                    // GUI development build only: entry to the simulated Settings design laboratory.
+                    if (designLabAvailable) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        IconButton({ designLab = true }, Modifier.testTag("design-lab-entry")) {
+                            Icon(Icons.Outlined.Settings, "Settings (design lab)")
+                        }
+                    }
                     val showSync = BuildConfig.TRACKING_SYNC && (syncStatus.enabled || syncStatus.paired)
                     val controls: (@Composable () -> Unit)? =
                         if (showSync || conflicts.isNotEmpty()) {
@@ -257,6 +264,11 @@ fun PumpingRoot(vm: PumpViewModel) {
                     }
                 }
             }
+        if (designLabAvailable && designLab)
+            Dialog(
+                onDismissRequest = { designLab = false },
+                properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+            ) { DesignLabScreen(s.dark) { designLab = false } }
         if (error != null)
             AlertDialog(
                 onDismissRequest = { vm.error.value = null },

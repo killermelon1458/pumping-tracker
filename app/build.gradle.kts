@@ -133,6 +133,9 @@ android {
             applicationIdSuffix = if (guiDevelopment) ".gui" else ".debug"
             versionNameSuffix = if (guiDevelopment) "-gui" else "-dev"
             if (guiDevelopment) buildConfigField("String", "BUILD_TRACK", "\"GUI development build\"")
+            // GUI design laboratory: build-time product palette (pink, blue or teal). GUI identity only.
+            if (guiDevelopment) buildConfigField("String", "LAB_PRODUCT_PALETTE",
+                "\"${providers.gradleProperty("pumpingGuiPalette").orElse("pink").get()}\"")
             buildConfigField("boolean", "CONNECTION_ANALYTICS", "true")
             buildConfigField("boolean", "SYNTHETIC_SYNC", (securePreviewRepo != null).toString())
             isDebuggable = true
@@ -154,6 +157,14 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     testOptions { unitTests.isIncludeAndroidResources = true }
+    // The GUI design laboratory exists only in the GUI identity's debug build. Every other debug and every
+    // release build compiles a stub that reports it unavailable, so no route, gear or lab code is present.
+    sourceSets.getByName("debug").kotlin.directories += if (guiDevelopment) "src/guiLab/java" else "src/noGuiLab/java"
+    sourceSets.getByName("release").kotlin.directories += "src/noGuiLab/java"
+    if (guiDevelopment) {
+        sourceSets.getByName("testDebug").kotlin.directories += "src/guiLabTest/java"
+        sourceSets.getByName("androidTest").kotlin.directories += "src/guiLabAndroidTest/java"
+    }
     if (securePreviewRepo != null) {
         sourceSets.getByName("debug").kotlin.directories += listOf("src/securePreview/java", "src/syncRuntime/java")
         sourceSets.getByName("debug").manifest.srcFile("src/securePreview/AndroidManifest.xml")
@@ -196,6 +207,10 @@ dependencies {
     ksp("androidx.room:room-compiler:2.7.2")
     implementation("androidx.datastore:datastore-preferences:1.1.7")
     testImplementation("junit:junit:4.13.2")
+    if (guiDevelopment) {
+        add("testDebugImplementation", platform("androidx.compose:compose-bom:2025.08.01"))
+        add("testDebugImplementation", "androidx.compose.ui:ui-test-junit4")
+    }
     testImplementation("org.robolectric:robolectric:4.16.1")
     testImplementation("androidx.test:core:1.7.0")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
