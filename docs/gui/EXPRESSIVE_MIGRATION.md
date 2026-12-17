@@ -73,16 +73,28 @@ The project uses no blanket opt-in.
 
 ## Native versus custom component mapping
 
-| Lab component | Native Expressive candidate (1.5.0, stable) | Plan |
-|---|---|---|
-| `SegmentedChoice` (SegmentedButton row) | connected `ToggleButton` row (`ButtonGroupDefaults.connected*`) | Candidate for the next prototype. Keep `SegmentedChoice` until owner review. |
-| `LabGroup` segmented (layout B) + `NavRow` | `SegmentedListItem` + `ListItemDefaults.segmentedShapes` | The native version covers B's shapes but not A/C continuous groups with inset dividers or the lab's leading icon roles. Keep the custom group; consider the native item for B rows only. |
-| `LabPrimaryButton` / `LabSecondaryButton` | `Button` / `OutlinedButton` with `ButtonDefaults.shapes()` | Low-risk swap inside the existing wrappers (keeps tags, busy state and 48dp). |
-| `LabProgress` | `LinearWavyProgressIndicator` | Owner choice (wavy is decorative); keep linear until review. |
-| `LabTheme` (MaterialTheme + roles) | `MaterialExpressiveTheme` (same scheme, `MotionScheme.expressive()`) | Can wrap `LabTheme` without changing palettes or roles. Decide together with the softer light themes (backlog L1). |
-| `LabDialog`, `AckRow`, `SwitchRow`, `StatusChip`/`Banner` | none better than current | Keep custom (owner-approved dialog behavior). |
+Updated for 1.6.31-gui. The lab now has one **Component style: Current / Native Expressive** selection (Settings → Compare styles, Appearance, the Component comparison page, every preview and every demo form). Both modes use material3 1.5.0; **Current** keeps the 1.6.30-gui lab components.
 
-**In the lab:** Design lab → **Material 3 Expressive** shows each pair side by side, with a switch for the `MaterialExpressiveTheme` wrapper. Production screens and the A/B/C lab components are unchanged by the migration.
+| Role | Current | Native Expressive | Class |
+|---|---|---|---|
+| Filled / outlined / text buttons (`LabPrimaryButton`, `LabSecondaryButton`, `LabTextButton`, `LabDestructiveButton`) | Material buttons, fixed pill shape | Same buttons with `ButtonDefaults.shapes()` (press shape morph) | customized-native, shared wrapper |
+| Icon buttons (`LabIconButton`) | `IconButton` | `IconButton` with `IconButtonDefaults.shapes()` | customized-native |
+| Connected single choice (`SegmentedChoice`) | `SingleChoiceSegmentedButtonRow` | connected `ToggleButton`s (`ButtonGroupDefaults.connected*ButtonShapes`), check on selection, radio semantics | native |
+| Several selections (`LabChoiceChips`) | `FilterChip`s | separate `ToggleButton`s | native |
+| Text fields (`LabTextField`) | `OutlinedTextField`, 16dp corners | `TextField` (filled), default shape | native |
+| Progress (`LabProgress`) | `LinearProgressIndicator` | `LinearWavyProgressIndicator` | native |
+| Theme | `MaterialTheme`, standard motion | `MaterialTheme` with `MotionScheme.expressive()` (same colors, type, shapes) | native |
+| Switches, radio rows, checkboxes | Material controls | **identical** | shared |
+| Grouped rows (`LabGroup`, `NavRow`, `SwitchRow`, …) | lab groups (Flow / Mosaic / Harmony) | **identical** (owner prefers the lab groups) | custom |
+| Dialogs (`LabDialog`), `AckRow`, status chips and banners | lab wrappers | **identical**; buttons inside follow the selection | custom, shared |
+| Tracking history (Pump / Feeding previews) | the app's real `PumpScreen` / `FeedingScreen` | **identical** (they contain no style-dependent component) | shared (production composables) |
+| Date/time controls in forms (`SessionTimestamp`, picker) | the app's real composables | **identical** | shared (production composables) |
+
+**Why one `MaterialTheme` call:** swapping to `MaterialExpressiveTheme` changes the composition structure, which discarded local state such as a selected option or a half-entered field. The motion scheme is now switched inside the one theme call, so changing style never rebuilds the tree. `MaterialExpressiveTheme` with the same arguments differs only by the motion scheme; nothing visible is lost.
+
+**Native `SegmentedListItem` for grouped rows:** shown on the comparison page twice (default, and configured with lab colors, icons and gaps) beside the lab group. Not adopted in Native mode. It fixes its own corner radii, minimum height and padding, supports only the segmented arrangement, and has no continuous variant with inset dividers (Flow, Harmony). Matching the preferred look would mean overriding most of it.
+
+**Removed:** the old per-page "Expressive theme" switch. It had no visible effect on components and did not persist, and has been replaced by the lab-wide selection.
 
 ## Qualification of 1.6.30-gui (code 57, source 6c5b297)
 

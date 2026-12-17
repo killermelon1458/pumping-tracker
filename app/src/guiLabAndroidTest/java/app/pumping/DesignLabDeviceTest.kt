@@ -3,6 +3,9 @@ package app.pumping
 import android.graphics.Bitmap
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
@@ -56,6 +59,18 @@ class DesignLabDeviceTest {
         if (width) assertTrue("touch width $w", w >= min)
     }
 
+    /** Real GUI shell: the gear shares the "Last pump" / "Last feed" row; Stats and Profile keep their own row. */
+    @Test fun headerKeepsGearOnTheLastEventRow() {
+        for ((tab, label) in listOf("tab-pump" to "Last pump", "tab-feeding" to "Last feed")) {
+            if (compose.onAllNodesWithTag(tab, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) continue
+            node(tab).performClick(); compose.waitForIdle()
+            val text = compose.onNodeWithText(label).getBoundsInRoot()
+            val gear = node("design-lab-entry").getBoundsInRoot()
+            assertTrue("$label gear row", gear.top < text.bottom && text.top < gear.bottom)
+            shot("header-$tab")
+        }
+    }
+
     @Test fun labTour() {
         node("design-lab-entry").assertIsDisplayed().minTouch(width = true)
         tap("design-lab-entry")
@@ -100,11 +115,53 @@ class DesignLabDeviceTest {
         shot("dialog-two-action")
         tap("text-Keep editing")
         tap("lab-back")
-        tap("nav-Cohesion preview"); shot("preview"); tap("lab-back")
-        tap("nav-Material 3 Expressive"); shot("expressive")
-        tap("native-toggle-Week"); tap("native-primary")
-        runCatching { node("native-wavy").performScrollTo() }; shot("expressive-lower")
-        tap("switch-Expressive theme"); shot("expressive-theme-off"); tap("lab-back")
+
+        // Component style: the same areas in both modes; the selection persists across pages and dialogs.
+        for (style in listOf("NATIVE", "CURRENT")) {
+            tap("components-$style"); shot("root-$style")
+            tap("nav-Synchronization"); shot("sync-$style"); tap("lab-back")
+            tap("nav-Component gallery"); shot("gallery-$style"); tap("lab-back")
+            tap("nav-Component comparison"); shot("compare-$style")
+            runCatching { node("progress-${if (style == "NATIVE") "native" else "current"}").performScrollTo() }; shot("compare-lower-$style")
+            tap("lab-back")
+            tap("nav-Backup & data"); tap("destructive-Restore and replace…"); shot("backup-dialog-$style"); tap("text-Cancel"); tap("lab-back")
+        }
+
+        // Light surfaces (independent of palette and style).
+        tap("more-styles"); tap("mode-Light")
+        for (light in listOf("Standard", "Linen", "Mist", "Paper")) {
+            tap("light-$light"); compose.onNodeWithTag("nav-Appearance", useUnmergedTree = true).performScrollTo(); shot("light-$light")
+        }
+        tap("nav-Pump preview"); shot("pump-preview-light-paper"); tap("lab-back")
+        tap("light-Standard"); tap("mode-Dark"); tap("more-styles")
+
+        // Pump: preview, create, edit, layout editor, delete (demo records only).
+        for (style in listOf("CURRENT", "NATIVE")) {
+            tap("components-$style")
+            tap("nav-Pump preview"); shot("pump-preview-$style")
+            compose.onNodeWithText("Quick Log").performClick(); compose.waitForIdle(); shot("pump-form-$style")
+            compose.onNodeWithTag("pump-volume").performTextInput("6.25"); compose.waitForIdle()
+            node("form-footer").performScrollTo(); shot("pump-form-footer-$style")
+            tap("primary-Save"); shot("pump-saved-$style")
+            tap("lab-back")
+        }
+        tap("nav-Pump preview")
+        val created = LabState.get(false).tracking.sessions.first()
+        tap("session-${created.id}"); shot("pump-edit")
+        tap("secondary-Edit layout"); shot("pump-layout-editing")
+        tap("layout-show-notes"); tap("layout-up-milk"); tap("primary-Done"); shot("pump-layout-done")
+        tap("secondary-Edit layout"); tap("text-Reset to default"); tap("primary-Done")
+        tap("destructive-Delete session"); shot("pump-delete-dialog")
+        tap("destructive-Delete"); shot("pump-after-delete")
+        compose.onNodeWithText("Timer Start").performClick(); compose.waitForIdle()
+        tap("primary-Start"); shot("timer-running"); tap("primary-Pause"); tap("secondary-Reset"); tap("destructive-Reset"); tap("lab-back")
+        compose.onNodeWithText("Set Reminder").performClick(); compose.waitForIdle(); shot("pump-reminder"); tap("lab-back")
+        tap("preview-tab-feeding"); shot("feeding-preview")
+        tap("log-feeding"); tap("primary-Save"); shot("feeding-validation")
+        tap("feeding-source-Breast milk"); compose.onNodeWithTag("feeding-total").performTextInput("3.5"); compose.waitForIdle()
+        shot("feeding-form"); tap("primary-Save"); shot("feeding-saved")
+        tap("lab-back")
+        tap("nav-Component comparison"); tap("compare-components-CURRENT"); tap("lab-back")
 
         // Back from the root closes the lab and the ordinary tabs remain usable.
         tap("lab-back")

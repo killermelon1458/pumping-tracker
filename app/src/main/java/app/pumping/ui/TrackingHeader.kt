@@ -90,8 +90,9 @@ internal fun CompactSyncControls(
 @Composable
 internal fun TrackingHeaderRow(
     label: String,
-    controls: (@Composable () -> Unit)?,
+    // Before [controls] so existing `TrackingHeaderRow(label) { controls }` calls keep their meaning.
     trailing: (@Composable () -> Unit)? = null,
+    controls: (@Composable () -> Unit)?,
 ) {
     if (controls == null && trailing == null) {
         Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant)

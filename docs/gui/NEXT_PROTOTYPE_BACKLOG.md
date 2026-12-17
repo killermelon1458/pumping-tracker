@@ -1,6 +1,8 @@
 # Next GUI design prototype — backlog (owner review 2026-12-17)
 
-Source: Agent Exchange `followups/13-expressive-migration-and-design-review.md` §2. **Status (2026-12-17):** P1–P3, G1–G4, L1–L2, N1, S1–S3 and C1 are **authorized** for the interactive prototype by Agent Exchange `followups/14-interactive-tracking-and-component-comparison.md`, within that assignment's scope (lab only; GUI-only header placement in the real shell). Production migration is still not authorized. Implementation status is tracked in `DESIGN_LAB.md` ("Prototype 1.6.31-gui"). Every item stays inside the isolated lab (`src/guiLab`): process-local synthetic data, and no Room, sync, identity, reminders, notifications, backup, authorization or network effects. Where a live operation is unsafe, simulate it faithfully and document the boundary.
+Source: Agent Exchange `followups/13-expressive-migration-and-design-review.md` §2. **Delivered in 1.6.31-gui (pending owner review):** P1, P2, P3, G1, G2, G3, G4, L1, L2, N1, S1 and C1 (as a lab-wide Current/Native comparison). S3 was carried forward unchanged. S2 is waiting for the real disclosure copy. Details and coverage: `DESIGN_LAB.md` → "Prototype 1.6.31-gui".
+
+**Status (2026-12-17):** P1–P3, G1–G4, L1–L2, N1, S1–S3 and C1 are **authorized** for the interactive prototype by Agent Exchange `followups/14-interactive-tracking-and-component-comparison.md`, within that assignment's scope (lab only; GUI-only header placement in the real shell). Production migration is still not authorized. Implementation status is tracked in `DESIGN_LAB.md` ("Prototype 1.6.31-gui"). Every item stays inside the isolated lab (`src/guiLab`): process-local synthetic data, and no Room, sync, identity, reminders, notifications, backup, authorization or network effects. Where a live operation is unsafe, simulate it faithfully and document the boundary.
 
 ## Pump and Feeding previews
 

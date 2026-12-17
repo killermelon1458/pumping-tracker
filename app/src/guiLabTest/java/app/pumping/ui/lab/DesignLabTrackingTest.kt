@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import app.pumping.domain.EditorKind
 import app.pumping.domain.Volume
+import androidx.compose.ui.unit.dp
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -151,6 +152,19 @@ class DesignLabTrackingTest {
         tap("destructive-Delete feeding")
         tapAny("destructive-Delete")
         assertEquals(before, t.feedings.size)
+    }
+
+    @Config(qualifiers = "w1280dp-h800dp-land")
+    @Test fun tabletLandscapeCapsFormAndPreviewWidths() {
+        tap("nav-Pump preview")
+        val list = compose.onNodeWithText("Last pump").getBoundsInRoot()
+        assertTrue(list.right - list.left <= 840.dp)
+        compose.onNodeWithText("Quick Log").performClick()
+        val form = node("form-scroll").getBoundsInRoot()
+        assertTrue(form.right - form.left <= 720.dp)
+        type("pump-volume", "2")
+        tapAny("primary-Save")
+        assertEquals(LabRoute.PUMP_PREVIEW, lab.route)
     }
 
     @Test fun emptyStateAndResetRestoreDemoRecords() {

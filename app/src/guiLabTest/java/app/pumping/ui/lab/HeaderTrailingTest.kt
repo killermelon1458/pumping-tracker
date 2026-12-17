@@ -32,8 +32,8 @@ class HeaderTrailingTest {
         CompositionLocalProvider(LocalDensity provides Density(d.density, fontScale)) {
             Box(Modifier.width(width.dp)) {
                 TrackingHeaderRow("Last pump",
-                    if (controls) { { Text("Synced", Modifier.testTag("sync-pill")) } } else null,
-                    { Text("⚙", Modifier.testTag("gear")) })
+                    trailing = { Text("⚙", Modifier.testTag("gear")) },
+                    controls = if (controls) { { Text("Synced", Modifier.testTag("sync-pill")) } } else null)
             }
         }
     }

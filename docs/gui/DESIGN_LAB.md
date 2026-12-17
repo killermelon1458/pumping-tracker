@@ -19,9 +19,9 @@ Status: **owner-reviewed prototype** (1.6.29-gui / code 56, source `086e709`; re
 
 | | Groups | Category icons | Headings | Row dividers |
 |---|---|---|---|---|
-| **A · Continuous** (Samsung / current Pumping) | one rounded surface per group | plain icons | neutral | inset |
-| **B · Segmented** (K Archiver-inspired, no copied code or assets) | separate rows, 2–3dp gaps, outer corners only | circular tinted | accent | none |
-| **C · Hybrid** (default) | continuous | circular tinted | accent | inset |
+| **A · Flow** (`CONTINUOUS`) | one rounded surface per group | plain icons | neutral | inset |
+| **B · Mosaic** (`SEGMENTED`) | separate rows, 2–3dp gaps, outer corners only | circular tinted | accent | none |
+| **C · Harmony** (`HYBRID`, default) | continuous | circular tinted | accent | inset |
 
 Density: comfortable (row min 64dp, outer corner 24dp) or compact (52dp, 20dp). Touch targets stay ≥48dp in both.
 
@@ -118,7 +118,112 @@ Source: Agent Exchange `followups/14-interactive-tracking-and-component-comparis
 - **Approved next step:** a lab-wide **Current / Native Expressive** component comparison with one shared selection — not a blanket replacement and not a final choice.
 - **Still in force:** the three grouping styles, the dark-theme baseline, the synchronization demo, the compact dialog actions, and the rejection of a general Delete records action.
 
+## Prototype 1.6.31-gui: interactive tracking and component comparison
+
+Source: Agent Exchange `followups/14-interactive-tracking-and-component-comparison.md`. Design tooling only; production GUI migration has not started.
+
+### Where to find it
+
+Gear (on the Pump or Feeding header row) → Settings:
+- **Compare styles:** Component style, Layout, then palette/theme/light surface/density, and Reset demo.
+- **Design lab group:**
+  - Component gallery;
+  - **Pump preview** and **Feeding preview**;
+  - **Component comparison** (replaces the "Material 3 Expressive" page);
+  - each preview opens the demo forms, timer and reminder pages.
+- **Appearance:** Light surface and Component style groups.
+
+### Component style (Current / Native Expressive)
+
+- **One shared value:** `LabState.components`. A compact selector sits at the top of every preview and timer/reminder page and in every form footer, and Settings and Appearance show it too.
+- **Lifetime:** the app process. It survives navigation, dialogs, document return, other style changes, rotation, and closing and reopening the lab. Process death returns it to Current. Nothing is written to storage, real or isolated.
+- **State is preserved across switches:** demo records, drafts, consent choices, tile order, layout, palette and density. Tested in `DesignLabTest` and `DesignLabTrackingTest`.
+- **Mapping:** what is native, customized-native, shared or custom is listed in `EXPRESSIVE_MIGRATION.md`.
+
+### Light surfaces
+
+Light surfaces are independent of palette, layout, density and component style. Dark mode is unchanged.
+
+| Surface | Page | Card / group | Card variant | Divider | Text | Supporting text |
+|---|---|---|---|---|---|---|
+| Standard | palette light background | `#FFFFFF` | palette variant | `#E3D7DD` | `#1F1A1D` | `#4F4449` |
+| Linen (warm ivory) | `#F3EEE5` | `#FBF8F2` | `#E9E2D5` | `#DCD3C3` | `#2B2620` | `#5A5145` |
+| Mist (soft neutral gray) | `#E9EBEE` | `#F6F7F8` | `#DFE2E6` | `#D2D6DB` | `#1E2124` | `#4A4F55` |
+| Paper (muted, accent-tinted) | warm paper + 22% accent container | paper + 10% | paper + 25% | paper + 20% | `#29242A` | `#544B52` |
+
+Minimum measured WCAG contrast across the Pink, Blue and Teal palettes (`LabThemeTest`; full table in `dev-builds/gui-work/contrast-1.6.31.txt`, local):
+
+| Surface | Text on card | Supporting on card | Supporting on page | Text on card variant | Accent on card | Accent on page | Destructive on card |
+|---|---|---|---|---|---|---|---|
+| Standard | 17.16 | 9.31 | 8.86 | 7.53 | 6.44 | 6.13 | 6.46 |
+| Linen | 14.14 | 7.34 | 6.74 | 6.04 | 6.07 | 5.57 | 6.09 |
+| Mist | 15.08 | 7.71 | 6.92 | 6.36 | 6.00 | 5.39 | 6.02 |
+| Paper | 13.82 | 7.61 | 6.90 | 6.38 | 5.86 | 5.30 | 5.87 |
+| Dark (unchanged) | 10.48 | 7.58 | 9.57 | 7.58 | **4.48** | 5.66 | 8.11 |
+
+**Finding (pre-existing, not changed):** dark Pink accent text on a dark card measures 4.48:1, just under 4.5:1. It passes for large text (3:1). Dark was kept as is by direction; owner decision below.
+
+### Header (real GUI shell)
+
+- **Pump and Feeding:** the gear sits at the end of the **Last pump / Last feed** row, with the sync pill between them. The elapsed summary stays underneath, and there is no separate gear row.
+- **Narrow or large-font fallback:** the label and gear stay together, and the sync controls move to a centered line below. The threshold is 320dp of width per font scale (280dp without a gear).
+- **Other tabs:** Stash, Stats and Profile keep the gear in its own row, as before.
+- **Non-GUI builds:** unchanged. `designLabAvailable` is false, the trailing slot is null, and rendering is identical (`CompactTrackingHeaderTest` compiles unchanged).
+- **Scrolling:** the gear now scrolls with the Pump/Feeding list header, as the Last pump text always has.
+
+### Tracking previews and demo logging: coverage against source
+
+The previews render the app's **real** `PumpScreen` and `FeedingScreen`. Row content, markers, day summaries, last-event text, action cards and the empty state are therefore the production code, fed by the lab's synthetic records (`LabTracking`). The forms are lab ports of `SessionEditor` / `FeedingEditor`. They use the real record classes, pure domain helpers and validators (`validateSession`, `validateSessionPhases`, `validateFeeding`, `QuickLogTiming`, `FeedingTiming`, `BottleAmounts`, `FeedingSelection`, `phaseTotals`, `Volume`), the real `SessionTimestamp` time/date controls and the real `EditorSections` layout editor.
+
+| Source feature | Status in the lab |
+|---|---|
+| Pump/Feeding header, elapsed summary, sync pill, gear | real screen; demo sync pill opens the lab Sync page; gear opens lab Settings (Back returns) |
+| Action cards (Set Reminder, Timer Start/Resume, Quick Log, Log feed) | real cards; open the lab timer, reminder and form pages |
+| Day summaries, rows, markers (breastfed, power, stashed), interval text, notes, conflict marker | real screen. The conflict marker appears on one record while demo sync has conflicts, and opens the lab Sync page |
+| Empty state | real screen; lab toggle shows it without deleting records |
+| Quick Log / Edit Pump: duration, Start/End with real pickers, power pump, intervals (preset, add, reorder, remove), breastfed, pump selector, no milk / volume / per-breast, Stash It with bags and expiry, Next Pump reminder (+15/30/60), notes, unit switch, validation, discard, future-time, delete | implemented (demo) |
+| Timer: start, pause, resume, target, bottle fill, reset (confirm), Done → editor | implemented in the foreground; no service, notification or persistence |
+| Log/Edit Feeding: time and end, consumed source chips, mixed amounts reconciliation, measured breastfeeding, formula selector and recorded label, stash withdrawals, automatic reminder, notes, unit switch, validation, discard, future, delete, remove-formula confirm | implemented (demo) |
+| Layout editor: reorder (drag or Up/Down), hide/unhide, Reset to default, Cancel/Done, hidden summary, time-picker style | real `EditorSections` over an in-memory layout per form (Pump and Feeding independent) |
+| Pump/Feeding reminder pages (Skip This Time, Skip Tonight, automatic feeding reminder) | configured only. No alarm, job, notification or permission request |
+| **Simulated:** Manage Pumps, Manage formulas | outcome message. The demo has two synthetic pumps and two formulas |
+| **Omitted:** Unlink / Reverse withdrawal on existing links | noted in the form; withdrawals made in the demo stay recorded after feeding deletion, as in the app |
+| **Omitted:** exact-alarm notices, notification permission prompts, timer recovery after process death, sync resolution in forms | outside a lab with no real capabilities |
+
+**Isolation:** no database, repository, real preferences, sync journal, relay, network, pairing, authorization, backups, alarms, jobs or notifications. `LabThemeTest.labSourcesStayIsolatedFromRealFunctionality` enforces this. It allows only pure record classes from `app.pumping.data` and bans the VM-bound editors and store-bound layout persistence.
+
+**Record lifetime:** process. Reset demo restores the seed and clears drafts, timer and reminders; style choices and form layouts are kept.
+
+### Backup & data
+
+The general **Delete all records** action and its dialogs are gone. The Danger Zone now holds only **Restore and replace all records** (Replace-all import semantics, safety backup first), with two-step confirmation (demo). Relay-data deletion rights remain in Synchronization.
+
+### Unresolved owner choices
+
+1. Component style per role: which native substitutions to keep (buttons, connected choice, toggle-button multi-select, filled fields, wavy progress, expressive motion).
+2. Light surface: Standard, Linen, Mist or Paper (names provisional), and whether more than one ships.
+3. Layout names: Flow / Mosaic / Harmony, or others.
+4. Dark Pink accent text on dark cards at 4.48:1: accept, or lighten the dark accent slightly.
+5. Header fallback threshold, and whether Stash/Stats/Profile should also take the gear into their own headers.
+
+### Owner evaluation sequence (1.6.31-gui)
+
+1. On the **Pump** tab, check the gear sits on the "Last pump" row (repeat on Feeding). Repeat at the largest font size and in landscape.
+2. Open the gear → Settings, then switch **Component style** Current ↔ Native several times. Visit Synchronization, the Component gallery and Component comparison; the choice should hold everywhere.
+3. **Pump preview:** Quick Log a session with volume, Stash It and a reminder, then Save. Check the new row, the day total and "Last pump".
+4. Open that row, change the time and volume, and Save; the order and totals should update. Open it again, edit, press Cancel → Discard; nothing should change.
+5. Open it once more → **Delete session** → Cancel, then Delete.
+6. In a form footer, use **Edit layout**: hide Notes, move Milk output up, Done, then Reset to default. Check that Feeding keeps its own layout.
+7. Switch component style inside a half-filled form; the entries should stay.
+8. Run the **Timer**: Start, Pause, Done → the form opens prefilled.
+9. **Feeding preview:** Log feed → Save with nothing (validation shows). Then try Breast milk 3.5, a Mixed feeding, and a breastfeeding-only entry. Edit one, then delete it.
+10. **Appearance → Light surface:** compare Standard, Linen, Mist and Paper with each palette in both component styles, then check a preview in light mode.
+11. **Backup & data:** confirm there is no Delete all records, and walk through Restore and replace.
+12. **Reset demo:** records return; your styles and layouts stay.
+
 ## Provenance (internal; keep)
+
+- **Names (1.6.31-gui):** user-facing labels are the provisional neutral names Flow / Mosaic / Harmony. Stable IDs are unchanged: `CONTINUOUS` = A = Flow, `SEGMENTED` = B = Mosaic, `HYBRID` = C = Harmony. Test keys still use A/B/C.
 
 - **Layout B (segmented groups):** visually inspired by K Archiver (`/home/obtuse/git/karchiver/upstream` @ 49e69a4, GPL-3.0-only). Implemented independently; no code, resources, icons or brand assets were copied.
 - **Layout A (continuous groups):** follows the existing Pumping and Samsung One UI settings convention.

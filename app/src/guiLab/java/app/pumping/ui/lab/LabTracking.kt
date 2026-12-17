@@ -2,6 +2,7 @@ package app.pumping.ui.lab
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.pumping.data.BreastfeedingStatus
@@ -255,7 +256,7 @@ class PumpDraft private constructor(val tracking: LabTracking, val editId: Strin
     var stash by mutableStateOf(false)
     var allocations by mutableStateOf(listOf(LabAllocation()))
     var reminder by mutableStateOf(false)
-    var remindAt by mutableStateOf(0L)
+    var remindAt by mutableLongStateOf(0L)
     var customReminder by mutableStateOf(false)
     var notes by mutableStateOf("")
     var error by mutableStateOf<String?>(null)
