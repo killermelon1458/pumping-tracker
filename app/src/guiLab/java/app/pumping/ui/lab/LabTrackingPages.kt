@@ -87,12 +87,27 @@ internal fun TrackingPreviewPage(lab: LabState, feeding: Boolean, back: () -> Un
     val gear: @Composable () -> Unit = {
         IconButton({ lab.open(LabRoute.ROOT) }, Modifier.testTag("preview-settings")) { Icon(Icons.Outlined.Settings, "Settings (design lab)") }
     }
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding().testTag(if (feeding) "feeding-preview" else "pump-preview")) {
-        PreviewTopBar(if (feeding) "Feeding preview" else "Pump preview", back, "Synthetic records · the app's real screen")
-        PreviewControls(lab) {
-            IconButton({ lab.previewEmpty = !lab.previewEmpty }, Modifier.testTag("preview-empty")) {
-                Icon(if (empty) Icons.Outlined.ListAlt else Icons.Outlined.Inbox, if (empty) "Show demo records" else "Show empty state")
-            }
+    val emptyToggle: @Composable () -> Unit = {
+        IconButton({ lab.previewEmpty = !lab.previewEmpty }, Modifier.testTag("preview-empty")) {
+            Icon(if (empty) Icons.Outlined.ListAlt else Icons.Outlined.Inbox, if (empty) "Show demo records" else "Show empty state")
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding()) {
+    // Short windows (landscape phones, large fonts): one compact bar so the screen itself keeps most of the height.
+    val compact = maxHeight / LocalDensity.current.fontScale < 420.dp
+    Column(Modifier.fillMaxSize().testTag(if (feeding) "feeding-preview" else "pump-preview")) {
+        if (compact) Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(back, Modifier.testTag("lab-back")) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+            Text(if (feeding) "Feeding preview" else "Pump preview", Modifier.weight(1f).semantics { heading() },
+                style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            LabTextButton(lab.components.label, { lab.components = if (lab.components == LabComponentStyle.CURRENT) LabComponentStyle.NATIVE
+                else LabComponentStyle.CURRENT }, icon = Icons.Outlined.SwapHoriz, modifier = Modifier.testTag("preview-components-toggle")
+                .semantics { contentDescription = "Component style: ${lab.components.label}. Switch" })
+            emptyToggle()
+            DemoBadge(Modifier.padding(end = 8.dp))
+        } else {
+            PreviewTopBar(if (feeding) "Feeding preview" else "Pump preview", back, "Synthetic records · the app's real screen")
+            PreviewControls(lab) { emptyToggle() }
         }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             Box(Modifier.widthIn(max = 840.dp).fillMaxWidth()) {
@@ -122,6 +137,7 @@ internal fun TrackingPreviewPage(lab: LabState, feeding: Boolean, back: () -> Un
             NavigationBarItem(feeding, { if (!feeding) lab.replace(LabRoute.FEEDING_PREVIEW) }, { Icon(Icons.Outlined.ChildCare, null) },
                 label = { Text("Feeding") }, modifier = Modifier.testTag("preview-tab-feeding"))
         }
+    }
     }
 }
 

@@ -79,7 +79,7 @@ Updated for 1.6.31-gui. The lab now has one **Component style: Current / Native 
 |---|---|---|---|
 | Filled / outlined / text buttons (`LabPrimaryButton`, `LabSecondaryButton`, `LabTextButton`, `LabDestructiveButton`) | Material buttons, fixed pill shape | Same buttons with `ButtonDefaults.shapes()` (press shape morph) | customized-native, shared wrapper |
 | Icon buttons (`LabIconButton`) | `IconButton` | `IconButton` with `IconButtonDefaults.shapes()` | customized-native |
-| Connected single choice (`SegmentedChoice`) | `SingleChoiceSegmentedButtonRow` | connected `ToggleButton`s (`ButtonGroupDefaults.connected*ButtonShapes`), check on selection, radio semantics | native |
+| Connected single choice (`SegmentedChoice`) | `SingleChoiceSegmentedButtonRow` | connected `ToggleButton`s (`ButtonGroupDefaults.connected*ButtonShapes`), check on short selected labels, labels wrap to two lines, radio semantics | native |
 | Several selections (`LabChoiceChips`) | `FilterChip`s | separate `ToggleButton`s | native |
 | Text fields (`LabTextField`) | `OutlinedTextField`, 16dp corners | `TextField` (filled), default shape | native |
 | Progress (`LabProgress`) | `LinearProgressIndicator` | `LinearWavyProgressIndicator` | native |

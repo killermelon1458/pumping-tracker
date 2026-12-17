@@ -135,7 +135,7 @@ Gear (on the Pump or Feeding header row) → Settings:
 
 ### Component style (Current / Native Expressive)
 
-- **One shared value:** `LabState.components`. A compact selector sits at the top of every preview and timer/reminder page and in every form footer, and Settings and Appearance show it too.
+- **One shared value:** `LabState.components`. A compact selector sits at the top of every preview and timer/reminder page and in every form footer, and Settings and Appearance show it too. On short windows (landscape phone, large font) the preview collapses its bar to one line with a small style toggle.
 - **Lifetime:** the app process. It survives navigation, dialogs, document return, other style changes, rotation, and closing and reopening the lab. Process death returns it to Current. Nothing is written to storage, real or isolated.
 - **State is preserved across switches:** demo records, drafts, consent choices, tile order, layout, palette and density. Tested in `DesignLabTest` and `DesignLabTrackingTest`.
 - **Mapping:** what is native, customized-native, shared or custom is listed in `EXPRESSIVE_MIGRATION.md`.

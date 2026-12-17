@@ -115,11 +115,11 @@ private val SAMPLE_ACCENTS = listOf(Accent.INFO, Accent.SUCCESS, Accent.NEUTRAL)
 internal val COMPARISON = listOf(
     Triple("Filled, outlined and text buttons", "Material buttons with fixed pill shapes", "Same buttons with Expressive shape morphing (ButtonDefaults.shapes) and motion"),
     Triple("Icon buttons", "Material IconButton", "IconButton with Expressive press shapes (IconButtonDefaults.shapes)"),
-    Triple("Connected single choice", "SegmentedButton row", "Connected ToggleButtons (button group shapes) with a check on the selection"),
+    Triple("Connected single choice", "SegmentedButton row", "Connected ToggleButtons (button group shapes); short labels show a check when selected"),
     Triple("Several selections", "FilterChips", "Separate ToggleButtons"),
     Triple("Text fields", "Outlined field, 16dp corners", "Filled TextField, Material default shape"),
     Triple("Progress", "LinearProgressIndicator", "LinearWavyProgressIndicator"),
-    Triple("Theme and motion", "MaterialTheme, standard motion", "MaterialExpressiveTheme with the expressive motion scheme (same colors and type)"),
+    Triple("Theme and motion", "MaterialTheme, standard motion", "Same MaterialTheme with the expressive motion scheme (MotionScheme.expressive); same colors, type and shapes"),
     Triple("Switches, radio rows, checkboxes", "Material controls", "Same in both"),
     Triple("Grouped rows and settings rows", "Lab groups (Flow, Mosaic, Harmony)", "Same in both (owner preference; see below)"),
     Triple("Dialogs, acknowledgments, status chips and banners", "Shared lab wrappers", "Same wrappers; buttons inside them follow the selection"),
