@@ -4,7 +4,10 @@ import android.os.SystemClock
 import android.view.WindowManager
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.isRoot
+import androidx.test.espresso.Espresso
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
@@ -45,7 +48,22 @@ class GuiBenchmarkTest {
         }
         compose.runOnUiThread { compose.activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
         compose.waitForIdle()
+        // A first-run prompt (fresh installs) is a second root; record what it was and dismiss it with Back so every
+        // build and device runs the same workload.
+        repeat(3) {
+            val roots = compose.onAllNodes(isRoot()).fetchSemanticsNodes()
+            if (roots.size > 1) {
+                val texts = roots.drop(1).joinToString(" | ") { r ->
+                    r.children.flatMap { c -> c.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } } .joinToString(" ")
+                }
+                android.util.Log.i("GuiBenchmark", "extra root dismissed: ${texts.take(120)}")
+                dismissed++
+                Espresso.pressBack(); compose.waitForIdle()
+            }
+        }
     }
+
+    private var dismissed = 0
 
     private fun shell(cmd: String): String = instrumentation.uiAutomation.executeShellCommand(cmd).use {
         android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes().decodeToString()
@@ -73,9 +91,12 @@ class GuiBenchmarkTest {
             """"p95":${num("95th percentile")},"p99":${num("99th percentile")}}""").append('\n')
     }
 
+    // The window holding the content being measured: the last root (a dialog, when open, sits above the activity).
+    private fun target() = compose.onAllNodes(isRoot()).let { it[it.fetchSemanticsNodes().size - 1] }
+
     private fun swipes(n: Int) {
-        repeat(n) { compose.onRoot().performTouchInput { swipeUp(durationMillis = 350) }; compose.waitForIdle() }
-        repeat(n) { compose.onRoot().performTouchInput { swipeDown(durationMillis = 350) }; compose.waitForIdle() }
+        repeat(n) { target().performTouchInput { swipeUp(durationMillis = 350) }; compose.waitForIdle() }
+        repeat(n) { target().performTouchInput { swipeDown(durationMillis = 350) }; compose.waitForIdle() }
     }
 
     private fun tap(tag: String) {
@@ -97,7 +118,7 @@ class GuiBenchmarkTest {
         }
         val mem = Regex("TOTAL PSS: *([0-9]+)").find(shell("dumpsys meminfo $pkg"))?.groupValues?.get(1)
             ?: Regex("TOTAL +([0-9]+)").find(shell("dumpsys meminfo $pkg"))?.groupValues?.get(1)
-        out.append("""{"label":"$label","phase":"memory","totalPssKb":${mem ?: "null"}}""").append('\n')
+        out.append("""{"label":"$label","phase":"memory","totalPssKb":${mem ?: "null"},"dismissedPrompts":$dismissed}""").append('\n')
         val dir = File(instrumentation.targetContext.getExternalFilesDir(null), "bench").apply { mkdirs() }
         File(dir, "$label.jsonl").appendText(out.toString())
         android.util.Log.i("GuiBenchmark", out.toString())
