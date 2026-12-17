@@ -7,6 +7,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
@@ -41,7 +42,8 @@ internal fun SettingsHost(
     val pages = all.flatMap { it.entries }.filter { it.page != null }.associateBy { it.id }
     ShellBackHandler(state, rememberWindowSpace().twoPane)
     AppTheme(identity.palette, dark, v.layout, light = v.light) {
-        Box(Modifier.fillMaxSize().testTag("settings")) {
+        // A Surface supplies the page's content color (onBackground) to titles and icons outside group cards.
+        Surface(Modifier.fillMaxSize().testTag("settings"), color = MaterialTheme.colorScheme.background) {
             ListDetail(
                 showDetail = state.settingsPage != null,
                 list = { twoPane ->

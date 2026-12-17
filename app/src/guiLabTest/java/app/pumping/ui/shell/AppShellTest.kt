@@ -124,6 +124,32 @@ class AppShellTest {
 }
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w411dp-h891dp")
+class SettingsContentColorTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    /** 1.6.33-gui defect: page titles and the Back arrow outside group cards were black on the dark background. */
+    @Test fun settingsPagesGetTheThemesContentColorInDark() {
+        run { val mode = ThemeMode.DARK
+            var seen: androidx.compose.ui.graphics.Color? = null
+            var expected: androidx.compose.ui.graphics.Color? = null
+            compose.setContent {
+                val state = androidx.compose.runtime.remember { ShellState("only", settingsOpen = true, page = "probe") }
+                AppShell(ShellIdentity("Synthetic", ProductPalette.PINK),
+                    listOf(ShellDestination("only", "Only", { Icon(Icons.Outlined.Star, "Only") }) {}),
+                    state, AppearanceController(AppearanceChoice(mode = mode), {}, {}, {}),
+                    listOf(SettingsSection("Probe", listOf(SettingsEntry("probe", "Probe", null, Icons.Outlined.Info, page = {
+                        seen = androidx.compose.material3.LocalContentColor.current
+                        expected = androidx.compose.material3.MaterialTheme.colorScheme.onBackground
+                    })))))
+            }
+            compose.waitForIdle()
+            assertEquals("content color in $mode", expected, seen)
+        }
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w1138dp-h712dp")
 class AppShellExpandedTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
