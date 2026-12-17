@@ -21,7 +21,13 @@ enum class LabRoute(val title: String) {
     DOC_HEALTH("Consumer Health Data Privacy Policy"),
     ABOUT("About"),
     GALLERY("Component gallery"),
-    PREVIEW("Cohesion preview"),
+    PUMP_PREVIEW("Pump preview"),
+    FEEDING_PREVIEW("Feeding preview"),
+    PUMP_LOG("Log pump"),
+    FEEDING_LOG("Log feeding"),
+    PUMP_TIMER("Pump timer"),
+    PUMP_REMINDER("Next pump reminder"),
+    FEEDING_REMINDER("Next feeding reminder"),
     EXPRESSIVE("Component comparison"),
 }
 
@@ -102,6 +108,10 @@ class LabState(initialDark: Boolean) {
     var moreStyles by mutableStateOf(false)
     var demo by mutableStateOf(LabDemo())
         private set
+    /** Synthetic tracking records, drafts and form layouts shared by every preview, form and style. */
+    val tracking = LabTracking()
+    /** Lab-only preview option: show the tracking screens' empty state without deleting demo records. */
+    var previewEmpty by mutableStateOf(false)
     var resets by mutableLongStateOf(0L)
         private set
     val stack = mutableStateListOf(LabRoute.ROOT)
@@ -121,8 +131,14 @@ class LabState(initialDark: Boolean) {
 
     fun scroll(route: LabRoute) = scrolls.getOrPut(route) { ScrollState(0) }
 
-    /** Restores every demo example. Style choices (layout, palette, mode, density) are kept. */
-    fun resetDemo() { demo = LabDemo(); resets++ }
+    /**
+     * Restores every demo example, including the synthetic tracking records, drafts, timer and reminders. Style
+     * choices (component style, layout, palette, mode, light surface, density) and form layouts are kept.
+     */
+    fun resetDemo() { demo = LabDemo(); tracking.resetRecords(LabClock.now()); previewEmpty = false; resets++ }
+
+    /** Replaces the top route (used when one flow hands over to another, such as Timer → Log pump). */
+    fun replace(route: LabRoute) { stack[stack.lastIndex] = route }
 
     companion object {
         val DOCUMENTS = setOf(LabRoute.DOC_TERMS, LabRoute.DOC_PRIVACY, LabRoute.DOC_HEALTH)

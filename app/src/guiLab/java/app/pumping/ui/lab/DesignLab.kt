@@ -46,7 +46,7 @@ fun DesignLab(appDark: Boolean, close: () -> Unit) {
             BackHandler { if (!lab.back()) close() }
             val back = { if (!lab.back()) close() }
             when (lab.route) {
-                LabRoute.ROOT -> RootPage(lab, close)
+                LabRoute.ROOT -> RootPage(lab, back)
                 LabRoute.APPEARANCE -> AppearancePage(lab, back)
                 LabRoute.TRACKING -> TrackingPage(lab, back)
                 LabRoute.REMINDERS -> RemindersPage(lab, back)
@@ -56,7 +56,13 @@ fun DesignLab(appDark: Boolean, close: () -> Unit) {
                 LabRoute.DOC_TERMS, LabRoute.DOC_PRIVACY, LabRoute.DOC_HEALTH -> DocumentPage(lab, lab.route, back)
                 LabRoute.ABOUT -> AboutPage(lab, back)
                 LabRoute.GALLERY -> GalleryPage(lab, back)
-                LabRoute.PREVIEW -> PreviewPage(lab, back)
+                LabRoute.PUMP_PREVIEW -> TrackingPreviewPage(lab, feeding = false, back)
+                LabRoute.FEEDING_PREVIEW -> TrackingPreviewPage(lab, feeding = true, back)
+                LabRoute.PUMP_LOG -> PumpLogPage(lab, back)
+                LabRoute.FEEDING_LOG -> FeedingLogPage(lab, back)
+                LabRoute.PUMP_TIMER -> PumpTimerPage(lab, back)
+                LabRoute.PUMP_REMINDER -> PumpReminderPage(lab, back)
+                LabRoute.FEEDING_REMINDER -> FeedingReminderPage(lab, back)
                 LabRoute.EXPRESSIVE -> ExpressivePage(lab, back)
             }
             RemoteDisclosure(lab)
@@ -106,7 +112,8 @@ private fun RootPage(lab: LabState, close: () -> Unit) {
         }
         LabGroup("Design lab", footer = "Not part of the future Settings screen.") {
             row { NavRow("Component gallery", "Buttons, switches, fields, status and dialogs in every state", Icons.Outlined.Widgets, Accent.ALT) { lab.open(LabRoute.GALLERY) } }
-            row { NavRow("Cohesion preview", "The same components in a tracking-style screen", Icons.Outlined.ViewAgenda, Accent.ALT) { lab.open(LabRoute.PREVIEW) } }
+            row { NavRow("Pump preview", "Real Pump screen with synthetic records and working demo forms", Icons.Outlined.WaterDrop, Accent.PRIMARY, tag = "nav-Pump preview") { lab.open(LabRoute.PUMP_PREVIEW) } }
+            row { NavRow("Feeding preview", "Real Feeding screen with synthetic records and working demo forms", Icons.Outlined.ChildCare, Accent.PRIMARY, tag = "nav-Feeding preview") { lab.open(LabRoute.FEEDING_PREVIEW) } }
             row { NavRow("Component comparison", "Current versus Native Expressive components", Icons.Outlined.AutoAwesome, Accent.ALT, tag = "nav-Component comparison") { lab.open(LabRoute.EXPRESSIVE) } }
         }
     }

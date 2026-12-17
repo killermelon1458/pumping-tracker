@@ -165,30 +165,3 @@ private fun ConflictPreview() {
     } } }
 }
 
-/** The same tokens and components in a tracking-style layout, to judge cross-screen cohesion. Synthetic values. */
-@Composable
-internal fun PreviewPage(lab: LabState, back: () -> Unit) {
-    LabPage("Cohesion preview", lab.scroll(LabRoute.PREVIEW), back, subtitle = "Synthetic tracking screen") {
-        Surface(shape = RoundedCornerShape(LocalLabTokens.current.outerCorner), color = LocalLabRoles.current.group, modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Last pump", Modifier.weight(1f), color = LocalLabRoles.current.supporting)
-                    StatusChip(StatusKind.SUCCESS, "Synced")
-                }
-                Text("2h 15m ago", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LabPrimaryButton("Start timer", { lab.demo.lastOutcome = "Timer start simulated." }, Modifier.weight(1f), Icons.Outlined.PlayArrow)
-                    LabSecondaryButton("Log", { lab.demo.lastOutcome = "Manual log simulated." }, Modifier.weight(1f), Icons.Outlined.Add)
-                }
-            }
-        }
-        LabGroup("Today") {
-            row { InfoRow("9:05 AM · 18 min", "4.5 oz", Icons.Outlined.WaterDrop, Accent.PRIMARY) }
-            row { InfoRow("6:40 AM · 20 min", "5.0 oz", Icons.Outlined.WaterDrop, Accent.PRIMARY) }
-        }
-        LabGroup("Yesterday") {
-            row { InfoRow("10:10 PM · 15 min", "3.5 oz", Icons.Outlined.WaterDrop, Accent.PRIMARY) }
-            row { InfoRow("6:30 PM · Feeding", "4.0 oz", Icons.Outlined.ChildCare, Accent.ALT) }
-        }
-    }
-}
