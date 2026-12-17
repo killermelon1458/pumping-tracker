@@ -195,10 +195,16 @@ androidComponents.beforeVariants(androidComponents.selector().withBuildType("rel
 
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 
+val composeBom = "2026.09.00"
+val material3 = "1.5.0"
+
 dependencies {
-    implementation(platform("androidx.compose:compose-bom:2025.08.01"))
+    // Compose 1.12.1 (BOM 2026.09.00) with stable Material 3 1.5.0 (Expressive components). Compose 1.13 (BOM
+    // 2026.11.01+) is not used: its AARs require compileSdk 37.1, which is not installed. material3 1.5.0 itself
+    // requires compileSdk 37 / AGP 9.1 and declares foundation >= 1.12.0. Library minSdk is 23-24 (app keeps 26).
+    implementation(platform("androidx.compose:compose-bom:$composeBom"))
     implementation("androidx.activity:activity-compose:1.10.1")
-    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material3:material3:$material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.2")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.2")
@@ -208,7 +214,7 @@ dependencies {
     implementation("androidx.datastore:datastore-preferences:1.1.7")
     testImplementation("junit:junit:4.13.2")
     if (guiDevelopment) {
-        add("testDebugImplementation", platform("androidx.compose:compose-bom:2025.08.01"))
+        add("testDebugImplementation", platform("androidx.compose:compose-bom:$composeBom"))
         add("testDebugImplementation", "androidx.compose.ui:ui-test-junit4")
         // Align with the versions the instrumented tests already use (offline cache; no new downloads).
         add("testDebugImplementation", "androidx.test.ext:junit:1.3.0")
@@ -220,7 +226,7 @@ dependencies {
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
-    androidTestImplementation(platform("androidx.compose:compose-bom:2025.08.01"))
+    androidTestImplementation(platform("androidx.compose:compose-bom:$composeBom"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     if (securePreviewRepo != null) {
