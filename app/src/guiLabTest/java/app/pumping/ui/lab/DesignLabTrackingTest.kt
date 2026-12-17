@@ -1,5 +1,6 @@
 package app.pumping.ui.lab
 
+import app.pumping.ui.foundation.*
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -103,15 +104,14 @@ class DesignLabTrackingTest {
         assertEquals(before, t.sessions.size)
     }
 
-    @Test fun switchingComponentStyleInAFormKeepsTheDraft() {
+    @Test fun switchingAppearanceInAFormKeepsTheDraft() {
         tap("nav-Pump preview")
         compose.onNodeWithText("Quick Log").performClick()
         type("pump-volume", "3.5")
-        tap("form-components-NATIVE")
-        assertEquals(LabComponentStyle.NATIVE, lab.components)
+        lab.layout = GroupLayout.SEGMENTED; lab.palette = ProductPalette.TEAL; lab.mode = ThemeMode.LIGHT; compose.waitForIdle()
         assertEquals("3.5", t.pumpDraft!!.total)
         compose.onNodeWithTag("pump-volume").assertExists()
-        tap("form-components-CURRENT")
+        lab.mode = ThemeMode.DARK; compose.waitForIdle()
         assertEquals("3.5", t.pumpDraft!!.total)
     }
 
@@ -175,9 +175,9 @@ class DesignLabTrackingTest {
         val seeded = t.sessions.size
         t.deletePump(t.sessions.first().id)
         tapAny("lab-back")
-        lab.components = LabComponentStyle.NATIVE
+        lab.layout = GroupLayout.SEGMENTED
         tap("text-Reset demo")
         assertEquals(seeded, t.sessions.size)
-        assertEquals(LabComponentStyle.NATIVE, lab.components)
+        assertEquals(GroupLayout.SEGMENTED, lab.layout)
     }
 }

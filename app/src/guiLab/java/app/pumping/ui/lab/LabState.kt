@@ -1,5 +1,6 @@
 package app.pumping.ui.lab
 
+import app.pumping.ui.foundation.*
 import androidx.compose.foundation.ScrollState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -28,7 +29,8 @@ enum class LabRoute(val title: String) {
     PUMP_TIMER("Pump timer"),
     PUMP_REMINDER("Next pump reminder"),
     FEEDING_REMINDER("Next feeding reminder"),
-    EXPRESSIVE("Component comparison"),
+    EXPRESSIVE("Component standard"),
+    FORM_DEMO("Form pattern"),
 }
 
 enum class Authorization { NONE, PENDING, GRANTED }
@@ -39,6 +41,8 @@ enum class CheckResult { IDLE, BUSY, PASSED, FAILED }
  * and every action on it is a demonstration.
  */
 class LabDemo {
+    /** Synthetic pump profiles saved through the form-pattern demonstration. */
+    val formSaves = mutableStateListOf<DemoProfile>()
     // Tracking & units
     var displayUnit by mutableStateOf("oz")
     var pumpingInput by mutableStateOf("oz")
@@ -98,13 +102,12 @@ class LabDemo {
 
 /** Laboratory state. In memory for the process only; never persisted, never shared with the real app. */
 class LabState(initialDark: Boolean) {
-    var layout by mutableStateOf(LabLayout.HYBRID)
+    var layout by mutableStateOf(GroupLayout.HYBRID)
     var palette by mutableStateOf(LabProductTheme.DEFAULT)
-    var mode by mutableStateOf(if (initialDark) LabMode.DARK else LabMode.LIGHT)
-    var density by mutableStateOf(LabDensity.COMFORTABLE)
+    var mode by mutableStateOf(if (initialDark) ThemeMode.DARK else ThemeMode.LIGHT)
+    var density by mutableStateOf(UiDensity.COMFORTABLE)
     /** One shared value for the whole lab; process lifetime (survives navigation, rotation and closing the lab). */
-    var components by mutableStateOf(LabComponentStyle.CURRENT)
-    var lightSurface by mutableStateOf(LabLightSurface.STANDARD)
+    var lightSurface by mutableStateOf(LightSurface.STANDARD)
     var moreStyles by mutableStateOf(false)
     var demo by mutableStateOf(LabDemo())
         private set

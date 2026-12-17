@@ -152,6 +152,26 @@ Source: Agent Exchange `followups/15-gui-foundation-and-application-shell.md` §
 3. standardized forms with interruption-safe drafts;
 4. automated visual regression.
 
+## Phase 1 foundation (followup 15)
+
+**Promoted to shared code:**
+- The lab's theme, tokens and component wrappers moved to the shared production-intended package `app.pumping.ui.foundation` (main source set).
+- The lab now renders the **actual** shared wrappers.
+- The Current/Native Expressive comparison mode is removed. The "Component comparison" page became a read-only **Component standard** page.
+
+**Selector defect:**
+- It was reproduced in both 1.6.32 renderers before the change (evidence: `dev-builds/gui-work/foundation-evidence/selector-reproduction-fd81a56.txt`, local):
+  - **Current:** "Stand|ard" and "Standar|d" breaks; the selected segment was 70 dp tall against 48 dp neighbors, and misaligned.
+  - **Native:** "Sta|ndard" plus a selection-dependent "Line|n" break, caused by the check icon taking width from the label; segments 54 dp against 48 dp.
+- The root cause is that neither renderer measured its labels: both squeezed the text into equal weights.
+- Fixed in the measured `ChoiceGroup` (GUI_STANDARD.md §3).
+
+**Dark Pink accent text** on group cards: 4.48:1, corrected with the role `accentText` (F07AB4, 5.34:1). The primary fill is unchanged.
+
+**New lab pages:**
+- **Form pattern**: the shared form contract.
+- **Component standard**: includes four-option, long translated and six-option choice samples.
+
 ## Prototype 1.6.32-gui: interactive tracking and component comparison
 
 Source: Agent Exchange `followups/14-interactive-tracking-and-component-comparison.md`. Design tooling only; production GUI migration has not started.

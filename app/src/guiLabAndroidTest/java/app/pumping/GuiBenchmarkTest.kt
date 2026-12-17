@@ -1,5 +1,6 @@
 package app.pumping
 
+import app.pumping.ui.foundation.*
 import android.os.SystemClock
 import android.view.WindowManager
 import androidx.compose.ui.test.junit4.createAndroidComposeRule

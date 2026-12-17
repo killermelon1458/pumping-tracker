@@ -1,5 +1,6 @@
 package app.pumping
 
+import app.pumping.ui.foundation.*
 import android.graphics.Bitmap
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -129,16 +130,19 @@ class DesignLabDeviceTest {
         tap("text-Keep editing")
         tap("lab-back")
 
-        // Component style: the same areas in both modes; the selection persists across pages and dialogs.
-        for (style in listOf("NATIVE", "CURRENT")) {
-            tap("components-$style"); shot("root-$style")
-            tap("nav-Synchronization"); shot("sync-$style"); tap("lab-back")
-            tap("nav-Component gallery"); shot("gallery-$style"); tap("lab-back")
-            tap("nav-Component comparison"); shot("compare-$style")
-            runCatching { node("progress-${if (style == "NATIVE") "native" else "current"}").performScrollTo() }; shot("compare-lower-$style")
-            tap("lab-back")
-            tap("nav-Backup & data"); tap("destructive-Restore and replace…"); shot("backup-dialog-$style"); tap("text-Cancel"); tap("lab-back")
+        // Layout treatments across the same areas (one shared component implementation).
+        for (layout in listOf("A", "B", "C")) {
+            tap("layout-$layout"); shot("root-layout-$layout")
+            tap("nav-Synchronization"); shot("sync-layout-$layout"); tap("lab-back")
         }
+        tap("nav-Component standard"); shot("standard")
+        runCatching { node("standard-light-STANDARD").performScrollTo() }; shot("standard-choices")
+        runCatching { node("progress").performScrollTo() }; shot("standard-lower")
+        tap("lab-back")
+        tap("nav-Form pattern"); shot("form-pattern")
+        compose.onNodeWithTag("demo-capacity").performTextInput("x"); compose.waitForIdle(); shot("form-pattern-invalid")
+        tap("text-Cancel"); shot("form-pattern-discard"); tap("destructive-Discard")
+        tap("nav-Backup & data"); tap("destructive-Restore and replace…"); shot("backup-dialog"); tap("text-Cancel"); tap("lab-back")
 
         // Light surfaces (independent of palette and style).
         tap("more-styles"); tap("mode-Light")
@@ -149,15 +153,12 @@ class DesignLabDeviceTest {
         tap("light-Standard"); tap("mode-Dark"); tap("more-styles")
 
         // Pump: preview, create, edit, layout editor, delete (demo records only).
-        for (style in listOf("CURRENT", "NATIVE")) {
-            tap("components-$style")
-            tap("nav-Pump preview"); shot("pump-preview-$style")
-            labText("Quick Log").performClick(); compose.waitForIdle(); shot("pump-form-$style")
-            compose.onNodeWithTag("pump-volume").performTextInput("6.25"); compose.waitForIdle()
-            node("form-footer").performScrollTo(); shot("pump-form-footer-$style")
-            tap("primary-Save"); shot("pump-saved-$style")
-            tap("lab-back")
-        }
+        tap("nav-Pump preview"); shot("pump-preview")
+        labText("Quick Log").performClick(); compose.waitForIdle(); shot("pump-form")
+        compose.onNodeWithTag("pump-volume").performTextInput("6.25"); compose.waitForIdle()
+        node("form-footer").performScrollTo(); shot("pump-form-footer")
+        tap("primary-Save"); shot("pump-saved")
+        tap("lab-back")
         tap("nav-Pump preview")
         val created = LabState.get(false).tracking.sessions.first()
         tapRow("session-${created.id}"); shot("pump-edit")
@@ -174,7 +175,6 @@ class DesignLabDeviceTest {
         tap("feeding-source-Breast milk"); compose.onNodeWithTag("feeding-total").performTextInput("3.5"); compose.waitForIdle()
         shot("feeding-form"); tap("primary-Save"); shot("feeding-saved")
         tap("lab-back")
-        tap("nav-Component comparison"); tap("compare-components-CURRENT"); tap("lab-back")
 
         // Back from the root closes the lab and the ordinary tabs remain usable.
         tap("lab-back")

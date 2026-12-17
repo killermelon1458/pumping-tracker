@@ -73,7 +73,7 @@ The project uses no blanket opt-in.
 
 ## Native versus custom component mapping
 
-Updated for 1.6.31-gui and delivered in 1.6.32-gui. The lab now has one **Component style: Current / Native Expressive** selection (Settings → Compare styles, Appearance, the Component comparison page, every preview and every demo form). Both modes use material3 1.5.0; **Current** keeps the 1.6.30-gui lab components.
+Updated for 1.6.31-gui and delivered in 1.6.32-gui. **Superseded by followup 15 (Phase 1):** the Current/Native comparison mode is removed. Each role now has one native-where-practical implementation in `app.pumping.ui.foundation`; see [GUI_STANDARD.md](GUI_STANDARD.md) §2. The table below is kept as history. The lab now has one **Component style: Current / Native Expressive** selection (Settings → Compare styles, Appearance, the Component comparison page, every preview and every demo form). Both modes use material3 1.5.0; **Current** keeps the 1.6.30-gui lab components.
 
 | Role | Current | Native Expressive | Class |
 |---|---|---|---|

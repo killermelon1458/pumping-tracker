@@ -1,5 +1,6 @@
 package app.pumping.ui.lab
 
+import app.pumping.ui.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.CompareArrows
@@ -21,7 +22,7 @@ internal fun SyncPage(lab: LabState, back: () -> Unit) {
     SimulatedWork(d)
     LabPage("Synchronization", lab.scroll(LabRoute.SYNC), back, subtitle = "Simulated — no device or relay is contacted") {
         // Status: a stable summary, separate from controls.
-        LabGroup("Status") {
+        AppGroup("Status") {
             row(leading = false) { ContentRow {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     when {
@@ -35,8 +36,8 @@ internal fun SyncPage(lab: LabState, back: () -> Unit) {
                     if (d.pending > 0) StatusChip(StatusKind.PENDING, "${d.pending} waiting to send")
                     if (d.conflicts > 0) StatusChip(StatusKind.WARNING, "${d.conflicts} to review")
                 }
-                if (d.syncing) LabProgress("Sending changes: ${d.syncProgress} of 3", d.syncProgress, 3)
-                LabPrimaryButton("Sync now", { d.syncing = true; d.syncProgress = 0 }, icon = Icons.Outlined.Sync,
+                if (d.syncing) AppProgress("Sending changes: ${d.syncProgress} of 3", d.syncProgress, 3)
+                PrimaryButton("Sync now", { d.syncing = true; d.syncProgress = 0 }, icon = Icons.Outlined.Sync,
                     enabled = d.syncEnabled && !d.paused && !d.unpaired, busy = d.syncing, busyText = "Syncing…")
                 if (d.paused) PrerequisiteNote("Synchronization is paused.", "Resume", { d.paused = false }, indented = false)
                 else if (!d.syncEnabled) PrerequisiteNote("Synchronization is off.", "Turn on", { d.syncEnabled = true }, indented = false)
@@ -45,7 +46,7 @@ internal fun SyncPage(lab: LabState, back: () -> Unit) {
                 Accent.WARNING) { lab.open(LabRoute.GALLERY) } }
         }
 
-        LabGroup("Connections") {
+        AppGroup("Connections") {
             row { SwitchRow("Synchronization", d.syncEnabled, { d.syncEnabled = it; if (!it) d.syncing = false },
                 if (d.syncEnabled) "On for this device" else "Off. Pairing and records are kept", Icons.Outlined.Sync, Accent.INFO,
                 enabled = !d.unpaired, reason = "Pair a device first.", resolveLabel = "Pair (demo)", resolve = { d.unpaired = false }) }
@@ -73,41 +74,41 @@ internal fun SyncPage(lab: LabState, back: () -> Unit) {
                 }) }
         }
 
-        LabGroup("Diagnostics", footer = "Simulated checks alternate between success and failure so both can be judged.") {
+        AppGroup("Diagnostics", footer = "Simulated checks alternate between success and failure so both can be judged.") {
             row(leading = false) { ContentRow {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LabSecondaryButton("Test local connection", { d.localCheck = CheckResult.BUSY }, icon = Icons.Outlined.Wifi,
+                    SecondaryButton("Test local connection", { d.localCheck = CheckResult.BUSY }, icon = Icons.Outlined.Wifi,
                         enabled = d.ip && d.syncEnabled, busy = d.localCheck == CheckResult.BUSY, busyText = "Testing…")
-                    LabSecondaryButton("Test remote connection", { d.remoteCheck = CheckResult.BUSY }, icon = Icons.Outlined.Cloud,
+                    SecondaryButton("Test remote connection", { d.remoteCheck = CheckResult.BUSY }, icon = Icons.Outlined.Cloud,
                         enabled = d.remote && d.syncEnabled, busy = d.remoteCheck == CheckResult.BUSY, busyText = "Testing…")
                 }
                 CheckResultBanner("Local connection", d.localCheck)
                 CheckResultBanner("Remote connection", d.remoteCheck)
                 if (!d.remote) Text("Remote test needs Remote synchronization on.", style = MaterialTheme.typography.bodySmall,
-                    color = LocalLabRoles.current.supporting)
+                    color = LocalAppRoles.current.supporting)
             } }
         }
 
-        LabGroup("Relay server") {
+        AppGroup("Relay server") {
             row(leading = false) { ContentRow {
                 val valid = d.serverDraft.startsWith("https://") && d.serverDraft.length > 8 && ' ' !in d.serverDraft
-                LabTextField("Server address", d.serverDraft, { d.serverDraft = it.trim(); d.serverCheck = CheckResult.IDLE },
+                AppTextField("Server address", d.serverDraft, { d.serverDraft = it.trim(); d.serverCheck = CheckResult.IDLE },
                     helper = if (d.serverDraft == d.server) "Saved" else "Not saved yet",
                     error = if (valid) null else "Use an https:// address",
                     busy = d.serverCheck == CheckResult.BUSY)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LabPrimaryButton("Save", { d.server = d.serverDraft }, enabled = valid && d.serverDraft != d.server)
-                    LabSecondaryButton("Test server", { d.serverCheck = CheckResult.BUSY }, enabled = valid,
+                    PrimaryButton("Save", { d.server = d.serverDraft }, enabled = valid && d.serverDraft != d.server)
+                    SecondaryButton("Test server", { d.serverCheck = CheckResult.BUSY }, enabled = valid,
                         busy = d.serverCheck == CheckResult.BUSY, busyText = "Testing…")
-                    LabTextButton("Restore default", { d.serverDraft = LabDemo.DEFAULT_SERVER }, enabled = d.serverDraft != LabDemo.DEFAULT_SERVER)
+                    AppTextButton("Restore default", { d.serverDraft = LabDemo.DEFAULT_SERVER }, enabled = d.serverDraft != LabDemo.DEFAULT_SERVER)
                 }
                 CheckResultBanner("Relay server", d.serverCheck)
                 Text("Checks only that the server answers. It does not register this device or test the paired device.",
-                    style = MaterialTheme.typography.bodySmall, color = LocalLabRoles.current.supporting)
+                    style = MaterialTheme.typography.bodySmall, color = LocalAppRoles.current.supporting)
             } }
         }
 
-        LabGroup("Manage") {
+        AppGroup("Manage") {
             row { SwitchRow("Pause synchronization", d.paused, { d.paused = it; if (it) d.syncing = false },
                 if (d.paused) "Paused. Nothing is sent or received" else "Temporarily stop without changing settings",
                 Icons.Outlined.PauseCircle, enabled = d.syncEnabled && !d.unpaired,
@@ -119,30 +120,30 @@ internal fun SyncPage(lab: LabState, back: () -> Unit) {
             row(leading = false) { ContentRow {
                 Text("Unpair device", style = MaterialTheme.typography.bodyLarge)
                 Text("Stops synchronization with Nursery phone. Records stay on both devices.", style = MaterialTheme.typography.bodyMedium,
-                    color = LocalLabRoles.current.supporting)
-                LabDestructiveButton("Unpair…", { unpair = true }, enabled = !d.unpaired)
-                if (d.unpaired) Text("Already unpaired (demo).", style = MaterialTheme.typography.bodySmall, color = LocalLabRoles.current.supporting)
+                    color = LocalAppRoles.current.supporting)
+                DestructiveButton("Unpair…", { unpair = true }, enabled = !d.unpaired)
+                if (d.unpaired) Text("Already unpaired (demo).", style = MaterialTheme.typography.bodySmall, color = LocalAppRoles.current.supporting)
             } }
             row(leading = false) { ContentRow {
                 Text("Reset synchronization identity", style = MaterialTheme.typography.bodyLarge)
                 Text("Creates a new identity. Every pairing must be set up again. Records are kept.",
-                    style = MaterialTheme.typography.bodyMedium, color = LocalLabRoles.current.supporting)
-                LabDestructiveButton("Reset identity…", { reset = true })
+                    style = MaterialTheme.typography.bodyMedium, color = LocalAppRoles.current.supporting)
+                DestructiveButton("Reset identity…", { reset = true })
             } }
         }
     }
-    if (unpair) LabDialog("Unpair Nursery phone?", { unpair = false }, listOf(
+    if (unpair) AppDialog("Unpair Nursery phone?", { unpair = false }, listOf(
         DialogAction("Cancel", ActionKind.TEXT) { unpair = false },
         DialogAction("Unpair", ActionKind.DESTRUCTIVE) { unpair = false; d.unpaired = true; d.syncing = false
             d.lastOutcome = "Unpairing simulated. The real pairing is unchanged." },
-    ), icon = Icons.Outlined.LinkOff, iconTint = LocalLabRoles.current.destructive, tag = "unpair-dialog") {
+    ), icon = Icons.Outlined.LinkOff, iconTint = LocalAppRoles.current.destructive, tag = "unpair-dialog") {
         Text("Changes will no longer sync between the devices. You can pair again later.")
     }
-    if (reset) LabDialog("Reset synchronization identity?", { reset = false }, listOf(
+    if (reset) AppDialog("Reset synchronization identity?", { reset = false }, listOf(
         DialogAction("Cancel", ActionKind.TEXT) { reset = false },
         DialogAction("Reset identity", ActionKind.DESTRUCTIVE) { reset = false; d.identityResets++
             d.lastOutcome = "Identity reset simulated. No keys or registrations were changed." },
-    ), icon = Icons.Outlined.WarningAmber, iconTint = LocalLabRoles.current.destructive, tag = "reset-dialog") {
+    ), icon = Icons.Outlined.WarningAmber, iconTint = LocalAppRoles.current.destructive, tag = "reset-dialog") {
         Text("This device gets a new identity. Nursery phone must be paired again, and unsent changes wait until then.")
     }
 }
@@ -181,7 +182,7 @@ internal fun RemoteDisclosure(lab: LabState) {
     if (!d.disclosureOpen) return
     fun doc(route: LabRoute) { d.disclosureOpen = false; d.reopenDisclosure = true; lab.open(route) }
     fun close() { d.disclosureOpen = false; d.ackDocuments = false; d.ackHosted = false }
-    LabDialog("Enable remote synchronization", { close() }, listOf(
+    AppDialog("Enable remote synchronization", { close() }, listOf(
         DialogAction("Accept and continue", ActionKind.PRIMARY, enabled = d.ackDocuments && d.ackHosted) {
             close(); d.authorization = Authorization.PENDING
         },
@@ -195,7 +196,7 @@ internal fun RemoteDisclosure(lab: LabState) {
         LinkText("", "Privacy Policy", " and", { doc(LabRoute.DOC_PRIVACY) })
         LinkText("", "Consumer Health Data Privacy Policy", ".", { doc(LabRoute.DOC_HEALTH) })
         Text("To accept, check both statements. Local only needs neither.",
-            style = MaterialTheme.typography.bodySmall, color = LocalLabRoles.current.supporting)
+            style = MaterialTheme.typography.bodySmall, color = LocalAppRoles.current.supporting)
         AckRow("I have read the documents above", d.ackDocuments, { d.ackDocuments = it }, "ack-documents")
         AckRow("I agree to hosted relay delivery", d.ackHosted, { d.ackHosted = it }, "ack-hosted")
     }

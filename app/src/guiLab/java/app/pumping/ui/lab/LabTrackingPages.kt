@@ -1,5 +1,6 @@
 package app.pumping.ui.lab
 
+import app.pumping.ui.foundation.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -43,14 +44,12 @@ internal fun rememberLabNow(periodMs: Long = 30_000L): Long {
     return now
 }
 
-/** Compact strip at the top of previews and forms: the shared component style, reachable without leaving. */
+/** Compact strip under the preview title for preview-only controls (for example the empty-state toggle). */
 @Composable
 internal fun PreviewControls(lab: LabState, extra: (@Composable () -> Unit)? = null) {
+    if (extra == null) return
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.weight(1f)) { ComponentStyleChoice(lab, tag = "preview-components") }
-        extra?.invoke()
-    }
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) { extra() }
 }
 
 /** Top bar shared by previews and tracking tools: Back, title, Demo marker. */
@@ -61,7 +60,7 @@ internal fun PreviewTopBar(title: String, back: () -> Unit, subtitle: String? = 
         IconButton(back, Modifier.testTag("lab-back")) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
-            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = LocalLabRoles.current.supporting)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = LocalAppRoles.current.supporting)
             if (largeText) DemoBadge(Modifier.padding(top = 4.dp))
         }
         if (!largeText) DemoBadge(Modifier.padding(end = 12.dp))
@@ -100,9 +99,6 @@ internal fun TrackingPreviewPage(lab: LabState, feeding: Boolean, back: () -> Un
             IconButton(back, Modifier.testTag("lab-back")) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
             Text(if (feeding) "Feeding preview" else "Pump preview", Modifier.weight(1f).semantics { heading() },
                 style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            LabTextButton(lab.components.label, { lab.components = if (lab.components == LabComponentStyle.CURRENT) LabComponentStyle.NATIVE
-                else LabComponentStyle.CURRENT }, icon = Icons.Outlined.SwapHoriz, modifier = Modifier.testTag("preview-components-toggle")
-                .semantics { contentDescription = "Component style: ${lab.components.label}. Switch" })
             emptyToggle()
             DemoBadge(Modifier.padding(end = 8.dp))
         } else {
@@ -151,7 +147,7 @@ private fun DemoSyncPill(lab: LabState) {
         d.pending > 0 -> "${d.pending} waiting"
         else -> "Synced ${d.lastSyncedAgoMinutes}m ago"
     }
-    Surface(shape = CircleShape, color = LocalLabRoles.current.infoContainer, contentColor = LocalLabRoles.current.onInfoContainer,
+    Surface(shape = CircleShape, color = LocalAppRoles.current.infoContainer, contentColor = LocalAppRoles.current.onInfoContainer,
         modifier = Modifier.heightIn(min = 48.dp).padding(vertical = 4.dp)
             .semantics(mergeDescendants = true) { contentDescription = "Demo synchronization: $text" }
             .clickable { lab.open(LabRoute.SYNC) }.testTag("preview-sync-pill")) {
@@ -175,10 +171,10 @@ internal fun PumpTimerPage(lab: LabState, back: () -> Unit) {
     val elapsed = timer.elapsed(now)
     LabPage("Pump timer", lab.scroll(LabRoute.PUMP_TIMER), back, subtitle = "Foreground simulation; no notification or service") {
         PreviewControls(lab)
-        LabGroup { row(leading = false) { ContentRow {
+        AppGroup { row(leading = false) { ContentRow {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Target", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                LabSecondaryButton("◷ ${timer.targetMinutes} min", { target = true }, icon = null)
+                SecondaryButton("◷ ${timer.targetMinutes} min", { target = true }, icon = null)
             }
             if (timer.started) Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
                 Bottle((elapsed / 60_000f / timer.targetMinutes).coerceIn(0f, 1f), Modifier.size(120.dp, 170.dp))
@@ -186,17 +182,17 @@ internal fun PumpTimerPage(lab: LabState, back: () -> Unit) {
             Text("%02d:%02d".format(elapsed / 60_000, elapsed / 1000 % 60), Modifier.fillMaxWidth().testTag("timer-display"),
                 style = MaterialTheme.typography.displayMedium, textAlign = TextAlign.Center, fontWeight = FontWeight.Bold)
             Text(when { !timer.started -> "Not started"; timer.running -> "Running"; else -> "Paused · paused time is not counted" },
-                Modifier.fillMaxWidth(), textAlign = TextAlign.Center, color = LocalLabRoles.current.supporting)
+                Modifier.fillMaxWidth(), textAlign = TextAlign.Center, color = LocalAppRoles.current.supporting)
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 when {
-                    !timer.started -> LabPrimaryButton("Start", { val n = LabClock.now(); t.timer = timer.copy(startedAt = n, runningSince = n) }, icon = Icons.Outlined.PlayArrow)
-                    timer.running -> LabPrimaryButton("Pause", { val n = LabClock.now(); t.timer = timer.copy(accumulated = timer.elapsed(n), runningSince = 0) }, icon = Icons.Outlined.Pause)
-                    else -> LabPrimaryButton("Resume", { t.timer = timer.copy(runningSince = LabClock.now()) }, icon = Icons.Outlined.PlayArrow)
+                    !timer.started -> PrimaryButton("Start", { val n = LabClock.now(); t.timer = timer.copy(startedAt = n, runningSince = n) }, icon = Icons.Outlined.PlayArrow)
+                    timer.running -> PrimaryButton("Pause", { val n = LabClock.now(); t.timer = timer.copy(accumulated = timer.elapsed(n), runningSince = 0) }, icon = Icons.Outlined.Pause)
+                    else -> PrimaryButton("Resume", { t.timer = timer.copy(runningSince = LabClock.now()) }, icon = Icons.Outlined.PlayArrow)
                 }
                 if (timer.started) {
-                    LabSecondaryButton("Reset", { reset = true })
-                    LabSecondaryButton("Done", {
+                    SecondaryButton("Reset", { reset = true })
+                    SecondaryButton("Done", {
                         val n = LabClock.now()
                         val stopped = timer.copy(accumulated = timer.elapsed(n), runningSince = 0)
                         t.beginPump(t.settings(lab.demo), n, timed = stopped)
@@ -207,23 +203,23 @@ internal fun PumpTimerPage(lab: LabState, back: () -> Unit) {
             }
         } } }
         Text("The real timer survives backgrounding, process death and reboot through persisted state; this demo keeps time only while the app process lives.",
-            style = MaterialTheme.typography.bodySmall, color = LocalLabRoles.current.supporting)
+            style = MaterialTheme.typography.bodySmall, color = LocalAppRoles.current.supporting)
     }
     if (target) {
         var text by remember { mutableStateOf(timer.targetMinutes.toString()) }
         val value = text.toIntOrNull()?.takeIf { it in 1..240 }
-        LabDialog("Target time", { target = false }, listOf(
+        AppDialog("Target time", { target = false }, listOf(
             DialogAction("Cancel", ActionKind.TEXT) { target = false },
             DialogAction("Set", ActionKind.PRIMARY, enabled = value != null) { t.timer = timer.copy(targetMinutes = value!!); target = false },
         ), tag = "timer-target") {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(5, 10, 15, 20, 25, 30).forEach { m -> LabTextButton("$m min", { text = m.toString() }) }
+                listOf(5, 10, 15, 20, 25, 30).forEach { m -> AppTextButton("$m min", { text = m.toString() }) }
             }
-            LabTextField("Minutes (1–240)", text, { text = it.filter(Char::isDigit).take(3) }, null,
+            AppTextField("Minutes (1–240)", text, { text = it.filter(Char::isDigit).take(3) }, null,
                 error = if (value == null) "Enter 1 to 240 minutes" else null, keyboard = androidx.compose.ui.text.input.KeyboardType.Number)
         }
     }
-    if (reset) LabDialog("Reset timer?", { reset = false }, listOf(
+    if (reset) AppDialog("Reset timer?", { reset = false }, listOf(
         DialogAction("Cancel", ActionKind.TEXT) { reset = false },
         DialogAction("Reset", ActionKind.DESTRUCTIVE) { t.timer = LabTimer(targetMinutes = timer.targetMinutes); reset = false },
     ), tag = "timer-reset") { Text("The elapsed time is discarded. No session is saved.") }
@@ -245,22 +241,22 @@ internal fun PumpReminderPage(lab: LabState, back: () -> Unit) {
         PreviewControls(lab)
         StatusBanner(StatusKind.INFO, if (t.pumpReminderAt != null) "Demo reminder set for ${dateTime(t.pumpReminderAt!!, s)}" else "No demo reminder set",
             "No alarm, job or notification is created, and no permission is requested.")
-        LabGroup { row(leading = false) { ContentRow {
+        AppGroup { row(leading = false) { ContentRow {
             SessionTimestamp("Remind at", at, s, expanded, true, openDate = { expanded = false },
                 openTime = { expanded = !expanded }, cancelTime = { expanded = false }) { at = it }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf(15, 30, 60).forEach { m -> LabTextButton("+$m min", { at += m * 60_000L }) }
+                listOf(15, 30, 60).forEach { m -> AppTextButton("+$m min", { at += m * 60_000L }) }
             }
-            LabPrimaryButton("Set reminder", { t.pumpReminderAt = at; back() }, Modifier.fillMaxWidth())
+            PrimaryButton("Set reminder", { t.pumpReminderAt = at; back() }, Modifier.fillMaxWidth())
         } } }
-        LabGroup {
+        AppGroup {
             row { NavRow("Skip This Time", "Next: ${clock(nextReminder(maxOf(at, now), s.reminderMinutes), s)}", Icons.Outlined.SkipNext, Accent.PRIMARY) {
                 t.pumpReminderAt = nextReminder(maxOf(at, now), s.reminderMinutes); back() } }
             row { NavRow("Skip Tonight", "Next: ${dateTime(nextMorning(now, s.morningHour), s)}", Icons.Outlined.Bedtime, Accent.ALT) {
                 t.pumpReminderAt = nextMorning(now, s.morningHour); back() } }
             row { NavRow("Reminder Settings", "Interval and quiet hours", Icons.Outlined.Tune, Accent.NEUTRAL) { lab.open(LabRoute.REMINDERS) } }
         }
-        if (t.pumpReminderAt != null) LabDestructiveButton("Turn reminders off", { t.pumpReminderAt = null })
+        if (t.pumpReminderAt != null) DestructiveButton("Turn reminders off", { t.pumpReminderAt = null })
     }
 }
 
@@ -277,25 +273,25 @@ internal fun FeedingReminderPage(lab: LabState, back: () -> Unit) {
         PreviewControls(lab)
         StatusBanner(StatusKind.INFO, t.feedingReminderAt?.let { "Demo reminder set for ${dateTime(it, s)}" } ?: "No demo reminder set",
             "No alarm, job or notification is created, and no permission is requested.")
-        LabGroup {
+        AppGroup {
             row { SwitchRow("Remind after each feeding", t.feedingAutomatic, { t.feedingAutomatic = it },
                 "Counts from the start of the latest feeding", Icons.Outlined.Autorenew) }
             if (t.feedingAutomatic) row(leading = false) { ContentRow {
-                LabTextField("Minutes after a feeding (1–10080)", minutes, { minutes = it.filter(Char::isDigit).take(5) }, null,
+                AppTextField("Minutes after a feeding (1–10080)", minutes, { minutes = it.filter(Char::isDigit).take(5) }, null,
                     error = if (minutesValue == null) "Enter 1 to 10080 minutes" else null,
                     keyboard = androidx.compose.ui.text.input.KeyboardType.Number,
                     onCommit = { minutesValue?.let { t.feedingMinutes = it } })
             } }
         }
-        LabGroup { row(leading = false) { ContentRow {
+        AppGroup { row(leading = false) { ContentRow {
             SessionTimestamp("Remind at", at, s, expanded, true, openDate = { expanded = false },
                 openTime = { expanded = !expanded }, cancelTime = { expanded = false }) { at = it }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf(15, 30, 60).forEach { m -> LabTextButton("+$m min", { at += m * 60_000L }) }
+                listOf(15, 30, 60).forEach { m -> AppTextButton("+$m min", { at += m * 60_000L }) }
             }
-            LabPrimaryButton("Set reminder", { minutesValue?.let { t.feedingMinutes = it }; t.feedingReminderAt = at; back() }, Modifier.fillMaxWidth())
+            PrimaryButton("Set reminder", { minutesValue?.let { t.feedingMinutes = it }; t.feedingReminderAt = at; back() }, Modifier.fillMaxWidth())
         } } }
-        if (t.feedingReminderAt != null) LabDestructiveButton("Turn reminder off", { t.feedingReminderAt = null })
+        if (t.feedingReminderAt != null) DestructiveButton("Turn reminder off", { t.feedingReminderAt = null })
     }
 }
 

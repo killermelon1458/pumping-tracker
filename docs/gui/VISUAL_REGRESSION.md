@@ -1,0 +1,77 @@
+# Visual regression testing (GUI goal 4)
+
+**Status:** working. Adopted 2026-12-17 (followup 15). The current references are **candidate** baselines. They become approved when the owner approves the build that introduced them.
+
+## What it is
+
+- **Rendering:** JVM screenshot tests with Robolectric native graphics (`@GraphicsMode(NATIVE)`, Robolectric 4.16.1, SDK 35). They render real text (Roboto) and real Compose drawing. No device, emulator or extra dependency is needed.
+- **Code:** the cases live in `app/src/guiLabTest/java/app/pumping/ui/visual/`, and the comparison in `VisualCheck.kt`.
+- **References:** reviewed PNGs in `app/src/guiLabTest/visual-baselines/<case>.png`.
+
+## Run the check
+
+```
+dev-builds/gui-work/gradle-gui :app:testDebugUnitTest --tests 'app.pumping.ui.visual.*'
+```
+
+(`gradle-gui` is the GUI-identity Gradle wrapper; its equivalent is `./gradlew -PpumpingGuiDevelopment=true … :app:testDebugUnitTest`.) The cases also run as part of the full GUI unit test task.
+
+**Results:**
+- For every case, the run writes `<case>-actual.png` to `app/build/visual-regression/`.
+- When a case fails, it also writes `<case>-reference.png` and `<case>-diff.png`. The diff shows differing pixels in red over a dimmed copy of the reference.
+
+**Failure rules:**
+- A pixel differs when any ARGB channel differs by more than **3**.
+- A case fails when the image size changes, or when more than **0.01 %** of its pixels differ.
+
+**Why these thresholds:**
+- Unchanged reruns on the reference environment are pixel-identical: 0 differing pixels in every case (2026-12-17).
+- A deliberate 2 dp change to the selection-check size changed 1,439 to 4,586 pixels (0.10 % to 0.32 %) in three cases and failed them.
+- Changes that do not alter rendering are correctly not reported. Example: 1 dp more padding inside equal-width, centered choice cells.
+- Evidence: `dev-builds/gui-work/foundation-evidence/intentional-change.txt` (local).
+
+**Environment variation:**
+- The references belong to the JVM renderer with its bundled fonts at the pinned Robolectric and SDK versions.
+- After upgrading Robolectric, Compose or the JDK, an all-cases failure with uniform anti-aliasing differences is environmental.
+- In that case, re-record the full set in one reviewed commit that names the upgrade. Never mix it with design changes.
+
+## Fixtures (deterministic)
+
+- **Time, locale and clock:**
+  - time zone UTC and locale en-US are set per test and restored afterwards;
+  - the lab clock is fixed (`LabClock.fixed`), so elapsed-time text is stable.
+- **Appearance per case:** theme, light surface, group layout, palette, font scale (through `LocalDensity`) and window size (Robolectric qualifiers, xhdpi) are explicit.
+- **Data:** synthetic lab records only. No owner data, screenshots or health records are used.
+- **Rendering stability:** capture happens after the composition is idle. The cases avoid indeterminate (infinite) animations.
+
+## Cases
+
+Cases cover distinct layouts and states rather than every combination:
+
+| Case | What it covers |
+|---|---|
+| `choice-groups-w296-font13-dark`, `choice-groups-w296-font20-light` | Connected choices at the phone width that failed in 1.6.32 (Light surface, Theme, Layout, Unit) |
+| `component-standard-w360-font13-dark` | Component standard page, narrow window, large font |
+| `gallery-dark` | Development gallery (actual shared wrappers) |
+| `lab-root-dark`, `lab-appearance-light-linen-mosaic` | Lab Settings (Harmony, dark) and Appearance (Mosaic, Linen light) |
+| `pump-preview-dark`, `pump-log-dark` | Real Pump screen over synthetic records; demo log form |
+| `dialog-discard-dark` | Standard discard dialog (custom dialog hierarchy) |
+| `settings-*` | Real Settings shell: compact and expanded, Appearance light and dark, narrow at large font (Phase 2) |
+
+## Updating references (explicit approval only)
+
+The check never writes references. A missing reference fails, with instructions. To change a reference deliberately:
+
+1. Make the intended visual change and run the check. Review every `-actual.png` and `-diff.png` in `app/build/visual-regression/`.
+2. Record:
+   ```
+   dev-builds/gui-work/gradle-gui :app:testDebugUnitTest --tests 'app.pumping.ui.visual.*' -PvisualRecord=true
+   ```
+   Restrict `--tests` to the affected cases where possible.
+3. Inspect the changed PNGs (`git diff --stat app/src/guiLabTest/visual-baselines`). Commit them with the code change, saying why the appearance changed.
+4. References that follow an owner-reviewed design change are approved with that build. Until then they are candidates.
+
+## Repository policy
+
+- **Committed:** the reference PNGs are small, synthetic and sanitized test fixtures (about 1–2 MB in total), so they are committed.
+- **Not committed:** generated outputs under `app/build/` are never committed.

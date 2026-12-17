@@ -109,9 +109,12 @@ Every form follows one contract.
 2. Existing editors (`SessionEditor`, `FeedingEditor`, Stash editors) adopt them one at a time in Phase 4, keeping their current behavior and tests.
 
 **Status:**
-- The contract and helpers exist and are tested.
-- The gallery has a representative demo form, and the lab's demo log forms use the shared discard dialog and save guard.
-- The real log editors are unchanged.
+- The contract and helpers (`ui/foundation/Forms.kt`) exist and are tested (`FormContractTest`): draft rules, Cancel/Discard, single save under repeated taps, and restoration after recreation.
+- The gallery's **Form pattern** page is the representative synthetic form.
+- Not yet on the contract:
+  - the lab's demo log forms keep their own model-level duplicate guard and discard dialog;
+  - the real log editors are unchanged.
+  Both migrate in Phase 4.
 - Appearance settings apply immediately and reversibly, so they need no draft (by design).
 
 ### Goal 4: Automated visual regression testing
@@ -133,7 +136,7 @@ Visual regressions are caught automatically against reviewed reference images.
 
 **Migration strategy.** Every migrated screen adds a small set of cases: default, narrow at large font, light and dark, and wide where relevant. Avoid combinatorial explosion; cover distinct layouts and states.
 
-**Status:** the infrastructure, the cases and the candidate references exist. See `docs/gui/VISUAL_REGRESSION.md`.
+**Status:** the infrastructure, the cases and the candidate references exist and are working. An unchanged rerun differs by 0 pixels, and a deliberate 2 dp change fails with diff images. See [VISUAL_REGRESSION.md](VISUAL_REGRESSION.md).
 
 ---
 
@@ -169,7 +172,7 @@ Connected choices must never break a word in the middle, clip, truncate, hyphena
 3. **Equal grid:** when n is divisible by a column count of 2 or more that fits, for example 2×2. Rows have equal heights and each row is connected.
 4. **Vertical list:** one option per full-width row, with connected outer corners.
 
-Selection is shown by the filled container, the check icon and bold label weight together, never by color alone. Semantics: `selectableGroup` with `Role.RadioButton` on each option.
+Each arrangement is tried first with the selection check reserved in every cell, then without it, before falling back to the next arrangement. Selection is shown by the filled container (plus the check where reserved) and by radio semantics, never by text color alone. Semantics: `selectableGroup` with `Role.RadioButton` on each option.
 
 ## 4. Theme and contrast (adopted)
 

@@ -156,7 +156,12 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    testOptions { unitTests.isIncludeAndroidResources = true }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        // Visual regression (docs/gui/VISUAL_REGRESSION.md): references are recorded only on explicit request,
+        // `-PvisualRecord=true`; the normal check never rewrites them.
+        unitTests.all { it.systemProperty("visual.record", providers.gradleProperty("visualRecord").orElse("false").get()) }
+    }
     // The GUI design laboratory exists only in the GUI identity's debug build. Every other debug and every
     // release build compiles a stub that reports it unavailable, so no route, gear or lab code is present.
     sourceSets.getByName("debug").kotlin.directories += if (guiDevelopment) "src/guiLab/java" else "src/noGuiLab/java"

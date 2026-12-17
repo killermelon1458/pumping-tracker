@@ -1,5 +1,6 @@
 package app.pumping.ui.lab
 
+import app.pumping.ui.foundation.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -71,13 +72,13 @@ private fun FormHeader(title: String, unit: String?, toggleUnit: (() -> Unit)?, 
         }
         if (narrow) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                LabTextButton("Cancel", cancel); Spacer(Modifier.weight(1f)); LabPrimaryButton("Save", save, enabled = enabled)
+                AppTextButton("Cancel", cancel); Spacer(Modifier.weight(1f)); PrimaryButton("Save", save, enabled = enabled)
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 titleText(Modifier.weight(1f)); unitButton()
             }
         } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            LabTextButton("Cancel", cancel); unitButton(); titleText(Modifier.weight(1f)); LabPrimaryButton("Save", save, enabled = enabled)
+            AppTextButton("Cancel", cancel); unitButton(); titleText(Modifier.weight(1f)); PrimaryButton("Save", save, enabled = enabled)
         }
     }
 }
@@ -92,7 +93,7 @@ private fun FormScaffold(
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding().imePadding().testTag(tag)) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Design lab form · records are synthetic", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
-                color = LocalLabRoles.current.supporting)
+                color = LocalAppRoles.current.supporting)
             DemoBadge()
         }
         FormHeader(title, unit, toggleUnit, { if (layout.editing) layout.cancel() else cancel() }, save, saveEnabled && !layout.editing, !layout.editing)
@@ -102,12 +103,10 @@ private fun FormScaffold(
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 content()
                 if (!layout.editing) Column(Modifier.fillMaxWidth().testTag("form-footer"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    HorizontalDivider(color = LocalLabRoles.current.divider)
+                    HorizontalDivider(color = LocalAppRoles.current.divider)
                     LayoutToolbar(layout)
                     Selector("Time picker", app.pumping.domain.TimePickerStyle.entries, lab.tracking.pickerStyle, { it.label }, "form-picker-style") {
                         lab.tracking.pickerStyle = it }
-                    Text("Component style", style = MaterialTheme.typography.labelLarge)
-                    ComponentStyleChoice(lab, tag = "form-components")
                 }
             }
         }
@@ -123,23 +122,23 @@ private fun LayoutToolbar(layout: EditorLayoutState) {
             Text("Form layout", style = MaterialTheme.typography.labelLarge)
             Text(if (hidden.isEmpty()) "All sections shown" else "${hidden.size} hidden: " +
                 hidden.joinToString { id -> layout.kind.sections.first { it.id == id }.title },
-                style = MaterialTheme.typography.bodySmall, color = LocalLabRoles.current.supporting, modifier = Modifier.testTag("layout-hidden-summary"))
+                style = MaterialTheme.typography.bodySmall, color = LocalAppRoles.current.supporting, modifier = Modifier.testTag("layout-hidden-summary"))
         }
-        LabSecondaryButton("Edit layout", { layout.begin() }, icon = Icons.Outlined.DashboardCustomize)
+        SecondaryButton("Edit layout", { layout.begin() }, icon = Icons.Outlined.DashboardCustomize)
     } else Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("layout-toolbar"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("Drag a section by its handle, or use Up and Down. Untick to hide a section; required sections stay visible.",
-            style = MaterialTheme.typography.bodySmall, color = LocalLabRoles.current.supporting)
+            style = MaterialTheme.typography.bodySmall, color = LocalAppRoles.current.supporting)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            LabTextButton("Reset to default", { layout.reset() })
-            LabTextButton("Cancel", { layout.cancel() })
-            LabPrimaryButton("Done", { layout.done() })
+            AppTextButton("Reset to default", { layout.reset() })
+            AppTextButton("Cancel", { layout.cancel() })
+            PrimaryButton("Done", { layout.done() })
         }
     }
 }
 
 @Composable
 private fun FormCard(content: @Composable ColumnScope.() -> Unit) {
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(LocalLabTokens.current.outerCorner), color = LocalLabRoles.current.group) {
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(LocalAppTokens.current.outerCorner), color = LocalAppRoles.current.group) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
     }
 }
@@ -151,7 +150,7 @@ private fun FormSwitch(label: String, checked: Boolean, change: (Boolean) -> Uni
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(label, style = MaterialTheme.typography.bodyLarge)
-            if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = LocalLabRoles.current.supporting)
+            if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = LocalAppRoles.current.supporting)
         }
         Switch(checked, null, enabled = interactive)
     }
@@ -162,7 +161,7 @@ private fun Heading(text: String) = Text(text, style = MaterialTheme.typography.
 
 @Composable
 private fun Note(text: String, tag: String? = null) = Text(text, style = MaterialTheme.typography.bodySmall,
-    color = LocalLabRoles.current.supporting, modifier = if (tag != null) Modifier.testTag(tag) else Modifier)
+    color = LocalAppRoles.current.supporting, modifier = if (tag != null) Modifier.testTag(tag) else Modifier)
 
 @Composable
 private fun ErrorText(text: String, tag: String) = Text(text, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag(tag))
@@ -173,7 +172,7 @@ private fun <T> Selector(label: String, options: List<T>, selected: T, name: (T)
     var open by remember { mutableStateOf(false) }
     Text(label, style = MaterialTheme.typography.labelLarge)
     Box {
-        LabSecondaryButton(name(selected), { open = true }, Modifier.fillMaxWidth().testTag(tag), enabled = LocalEditorInteraction.current)
+        SecondaryButton(name(selected), { open = true }, Modifier.fillMaxWidth().testTag(tag), enabled = LocalEditorInteraction.current)
         DropdownMenu(open, { open = false }) {
             options.forEach { o -> DropdownMenuItem(text = { Text(name(o)) }, onClick = { change(o); open = false }, modifier = Modifier.testTag("$tag-${name(o)}")) }
         }
@@ -183,7 +182,7 @@ private fun <T> Selector(label: String, options: List<T>, selected: T, name: (T)
 /** Simple decimal input with the field's commit rule. */
 @Composable
 private fun Amount(label: String, value: String, change: (String) -> Unit, tag: String = "field-$label", error: String? = null) =
-    LabTextField(label, Volume.editorDisplay(value), change, null, error = error, keyboard = KeyboardType.Decimal, tag = tag)
+    AppTextField(label, Volume.editorDisplay(value), change, null, error = error, keyboard = KeyboardType.Decimal, tag = tag)
 
 /* ---------- Log pump ---------- */
 
@@ -228,7 +227,7 @@ internal fun PumpLogPage(lab: LabState, back: () -> Unit) {
                             Text("Total elapsed time: ${pumpElapsedText(records.sumOf { it.second } * 1000)}")
                         }
                         Note("Pumping time excludes rests; total elapsed time includes them.")
-                    } else LabTextField("Duration (minutes)", d.duration, { v -> d.duration = v; d.timingError = null
+                    } else AppTextField("Duration (minutes)", d.duration, { v -> d.duration = v; d.timingError = null
                         runCatching { durationSeconds(v) }.getOrNull()?.let { if (it != d.timing.seconds) d.editTime(TimeField.DURATION, it, s); d.duration = v } },
                         null, keyboard = KeyboardType.Decimal, onCommit = { d.commitDuration(s) }, tag = "pump-duration")
                     if (!d.hasDetails && (!d.elapsedKnown || (d.power == PowerPumpStatus.POWER && !d.timed)))
@@ -245,21 +244,21 @@ internal fun PumpLogPage(lab: LabState, back: () -> Unit) {
                         val next = if (on) PowerPumpStatus.POWER else PowerPumpStatus.NORMAL
                         if (!on && d.phases.isNotEmpty()) removePhases = next else d.power = next
                     }, if (d.power == PowerPumpStatus.UNKNOWN) "Not specified for this historical record" else null)
-                    if (existing != null && d.power != PowerPumpStatus.UNKNOWN) LabTextButton("Mode not specified", {
+                    if (existing != null && d.power != PowerPumpStatus.UNKNOWN) AppTextButton("Mode not specified", {
                         if (d.phases.isNotEmpty()) removePhases = PowerPumpStatus.UNKNOWN else d.power = PowerPumpStatus.UNKNOWN })
                     if (d.power == PowerPumpStatus.POWER) {
-                        LabTextButton(if (timingExpanded) "Hide timing details" else "Timing details (optional)", { timingExpanded = !timingExpanded })
+                        AppTextButton(if (timingExpanded) "Hide timing details" else "Timing details (optional)", { timingExpanded = !timingExpanded })
                         if (timingExpanded) PhaseEditor(d)
                     }
                 }
                 "breastfeeding" -> FormCard {
                     Heading("Breastfed before pumping?")
-                    SegmentedChoice(BreastfeedingStatus.entries, d.breastfed, { it.displayLabel() }, { d.breastfed = it }, tag = "pump-breastfed")
+                    ChoiceGroup(BreastfeedingStatus.entries, d.breastfed, { it.displayLabel() }, { d.breastfed = it }, tag = "pump-breastfed")
                 }
                 "pump" -> FormCard {
                     Selector("Pump", listOf(null) + t.pumps.map { it.id }, d.pumpId, { id -> t.pumps.firstOrNull { it.id == id }?.nickname ?: "Unspecified" },
                         "pump-selector") { d.pumpId = it }
-                    LabTextButton("Manage Pumps", { lab.demo.lastOutcome = "Pump management is not part of this preview. The demo has two synthetic pumps." },
+                    AppTextButton("Manage Pumps", { lab.demo.lastOutcome = "Pump management is not part of this preview. The demo has two synthetic pumps." },
                         enabled = LocalEditorInteraction.current)
                 }
                 "milk" -> FormCard {
@@ -285,13 +284,13 @@ internal fun PumpLogPage(lab: LabState, back: () -> Unit) {
                             Text("Bag allocation ${i + 1}", color = MaterialTheme.colorScheme.secondary)
                             Amount("Quantity (${d.unit})", a.amount, { v -> d.allocations = d.allocations.toMutableList().also { it[i] = a.copy(amount = v) } },
                                 tag = "pump-bag-$i")
-                            SegmentedChoice(if (s.deep) listOf("Fridge", "Freezer", "Deep Freezer") else listOf("Fridge", "Freezer"), a.location, { it },
+                            ChoiceGroup(if (s.deep) listOf("Fridge", "Freezer", "Deep Freezer") else listOf("Fridge", "Freezer"), a.location, { it },
                                 { v -> d.allocations = d.allocations.toMutableList().also { it[i] = a.copy(location = v) } }, tag = "pump-bag-$i-location")
                             Note("Estimated expiry: ${dayOf(expiry(d.timing.end, s.days(a.location)))}")
                         }
                         Row {
-                            LabTextButton("+ Add bag", { d.allocations = d.allocations + LabAllocation() })
-                            if (d.allocations.size > 1) LabTextButton("Remove last", { d.allocations = d.allocations.dropLast(1) })
+                            AppTextButton("+ Add bag", { d.allocations = d.allocations + LabAllocation() })
+                            if (d.allocations.size > 1) AppTextButton("Remove last", { d.allocations = d.allocations.dropLast(1) })
                         }
                     }
                 }
@@ -301,33 +300,33 @@ internal fun PumpLogPage(lab: LabState, back: () -> Unit) {
                         SessionTimestamp("Remind at", d.remindAt, s, expanded == LabTimeTarget.REMIND, true, { expanded = null },
                             { expanded = if (expanded == LabTimeTarget.REMIND) null else LabTimeTarget.REMIND }, { expanded = null }) {
                             d.remindAt = it; d.customReminder = true }
-                        Row { listOf(15, 30, 60).forEach { m -> LabTextButton("+$m min", { d.remindAt += m * 60_000L; d.customReminder = true }) } }
+                        Row { listOf(15, 30, 60).forEach { m -> AppTextButton("+$m min", { d.remindAt += m * 60_000L; d.customReminder = true }) } }
                     }
                 }
-                "notes" -> LabTextField("Notes (optional)", d.notes, { d.notes = it }, null, lines = 3, tag = "pump-notes")
+                "notes" -> AppTextField("Notes (optional)", d.notes, { d.notes = it }, null, lines = 3, tag = "pump-notes")
             }
         }
         d.error?.let { ErrorText(it, "pump-validation") }
-        if (existing != null) LabDestructiveButton("Delete session", { deleting = true }, enabled = !layout.editing)
+        if (existing != null) DestructiveButton("Delete session", { deleting = true }, enabled = !layout.editing)
         Note(if (d.elapsedKnown) "Daily statistics use the session’s local start date."
             else "Daily grouping uses the saved Start time; actual total elapsed time is not recorded.")
     }
-    if (discard) LabDialog("Discard changes?", { discard = false }, listOf(
+    if (discard) AppDialog("Discard changes?", { discard = false }, listOf(
         DialogAction("Keep editing", ActionKind.TEXT) { discard = false },
         DialogAction("Discard", ActionKind.DESTRUCTIVE) { discard = false; close() },
     ), tag = "pump-discard") { Text("Your unsaved session changes will be lost.") }
-    if (future) LabDialog("Ends in the future", { future = false }, listOf(
+    if (future) AppDialog("Ends in the future", { future = false }, listOf(
         DialogAction("Review", ActionKind.TEXT) { future = false },
         DialogAction("Save anyway", ActionKind.PRIMARY) { save() },
     ), tag = "pump-future") { Text("This session ends in the future. Did you mean to save it this way?") }
-    if (deleting && existing != null) LabDialog("Delete pump session permanently?", { deleting = false }, listOf(
+    if (deleting && existing != null) AppDialog("Delete pump session permanently?", { deleting = false }, listOf(
         DialogAction("Cancel", ActionKind.TEXT) { deleting = false },
         DialogAction("Delete", ActionKind.DESTRUCTIVE) { deleting = false; t.deletePump(existing.id); back() },
-    ), icon = Icons.Outlined.DeleteOutline, iconTint = LocalLabRoles.current.destructive, tag = "pump-delete") {
+    ), icon = Icons.Outlined.DeleteOutline, iconTint = LocalAppRoles.current.destructive, tag = "pump-delete") {
         Text("${dateTime(existing.start, s)} · ${quantity(existing.volume, s)}")
         Text("Bags made from this session stay in the stash. Demo records only.")
     }
-    removePhases?.let { next -> LabDialog("Remove timing intervals?", { removePhases = null }, listOf(
+    removePhases?.let { next -> AppDialog("Remove timing intervals?", { removePhases = null }, listOf(
         DialogAction("Cancel", ActionKind.TEXT) { removePhases = null },
         DialogAction("Remove", ActionKind.DESTRUCTIVE) { d.phases = emptyList(); d.power = next; removePhases = null },
     ), tag = "pump-remove-phases") { Text("This removes interval information. Duration and your last edited time are kept.") } }
@@ -338,27 +337,27 @@ private fun dateTime(time: Long, s: Settings) = app.pumping.ui.dateTime(time, s)
 @Composable
 private fun PhaseEditor(d: PumpDraft) {
     Note("Intervals run consecutively in the order shown.")
-    LabTextButton("Use 20 / 10 / 10 / 10 / 10 preset", { d.applyPreset() }, modifier = Modifier.testTag("power-preset"))
+    AppTextButton("Use 20 / 10 / 10 / 10 / 10 preset", { d.applyPreset() }, modifier = Modifier.testTag("power-preset"))
     d.phases.forEachIndexed { index, p ->
         Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
             Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Interval ${index + 1}", style = MaterialTheme.typography.labelLarge)
-                SegmentedChoice(listOf(PhaseKind.PUMP, PhaseKind.REST), p.kind, { if (it == PhaseKind.PUMP) "Pump" else "Rest" },
+                ChoiceGroup(listOf(PhaseKind.PUMP, PhaseKind.REST), p.kind, { if (it == PhaseKind.PUMP) "Pump" else "Rest" },
                     { k -> d.phases = d.phases.map { if (it.id == p.id) it.copy(kind = k) else it } }, tag = "phase-$index-kind")
-                LabTextField("Interval ${index + 1} minutes", p.minutes, { v -> d.phases = d.phases.map { if (it.id == p.id) it.copy(minutes = v) else it } },
+                AppTextField("Interval ${index + 1} minutes", p.minutes, { v -> d.phases = d.phases.map { if (it.id == p.id) it.copy(minutes = v) else it } },
                     null, keyboard = KeyboardType.Decimal, error = if (runCatching { p.seconds() }.isFailure) "Enter minutes, such as 10" else null,
                     tag = "phase-$index-minutes")
                 FlowRow {
-                    LabTextButton("Up", { d.phases = d.phases.toMutableList().apply { add(index - 1, removeAt(index)) } }, enabled = index > 0)
-                    LabTextButton("Down", { d.phases = d.phases.toMutableList().apply { add(index + 1, removeAt(index)) } }, enabled = index < d.phases.lastIndex)
-                    LabTextButton("Remove", { d.phases = d.phases.filterNot { it.id == p.id } })
+                    AppTextButton("Up", { d.phases = d.phases.toMutableList().apply { add(index - 1, removeAt(index)) } }, enabled = index > 0)
+                    AppTextButton("Down", { d.phases = d.phases.toMutableList().apply { add(index + 1, removeAt(index)) } }, enabled = index < d.phases.lastIndex)
+                    AppTextButton("Remove", { d.phases = d.phases.filterNot { it.id == p.id } })
                 }
             }
         }
     }
     FlowRow {
-        LabTextButton("Add pump interval", { d.phases = d.phases + LabPhase("lab-phase-${System.nanoTime()}", PhaseKind.PUMP, if (d.phases.isEmpty()) d.duration.ifBlank { "10" } else "10") })
-        LabTextButton("Add rest interval", { d.phases = d.phases + LabPhase("lab-phase-${System.nanoTime()}", PhaseKind.REST, "5") })
+        AppTextButton("Add pump interval", { d.phases = d.phases + LabPhase("lab-phase-${System.nanoTime()}", PhaseKind.PUMP, if (d.phases.isEmpty()) d.duration.ifBlank { "10" } else "10") })
+        AppTextButton("Add rest interval", { d.phases = d.phases + LabPhase("lab-phase-${System.nanoTime()}", PhaseKind.REST, "5") })
     }
     if (d.phases.isEmpty()) Note("No intervals saved. Enabling Power Pump does not assume a routine.")
 }
@@ -403,7 +402,7 @@ internal fun FeedingLogPage(lab: LabState, back: () -> Unit) {
             when (section) {
                 "details" -> FormCard {
                     Heading("Time")
-                    if (d.hasEnd) LabTextField("Duration (minutes)", d.duration, { v -> d.duration = v
+                    if (d.hasEnd) AppTextField("Duration (minutes)", d.duration, { v -> d.duration = v
                         runCatching { durationSeconds(v) }.getOrNull()?.let { d.editTime(TimeField.DURATION, it); d.duration = v } },
                         null, keyboard = KeyboardType.Decimal, tag = "feeding-duration")
                     SessionTimestamp("Start", d.timing.start, s, expanded == LabTimeTarget.START, true, { expanded = null },
@@ -416,7 +415,7 @@ internal fun FeedingLogPage(lab: LabState, back: () -> Unit) {
                 "source" -> FormCard {
                     Heading("Consumed")
                     val labels = listOf("Not specified", "Breast milk", "Breastfeeding", "Formula")
-                    LabChoiceChips(labels, { when (it) { "Not specified" -> sel.unspecified; "Breast milk" -> sel.milk; "Formula" -> sel.formula; else -> sel.nursing } },
+                    MultiChoice(labels, { when (it) { "Not specified" -> sel.unspecified; "Breast milk" -> sel.milk; "Formula" -> sel.formula; else -> sel.nursing } },
                         { label ->
                             val removesFormula = sel.formula && (label == "Formula" || label == "Not specified") && (d.formulaId != null || d.recordedLabel.isNotEmpty())
                             if (removesFormula) pendingSource = label else d.choose(label)
@@ -440,10 +439,10 @@ internal fun FeedingLogPage(lab: LabState, back: () -> Unit) {
                         Selector("Formula", listOf(null) + t.formulas.map { it.id }, d.formulaId,
                             { id -> t.formulas.firstOrNull { it.id == id }?.name ?: "Not recorded" }, "formula-selector") { d.formulaId = it }
                         if (d.recordedLabel.isNotEmpty()) Text("Recorded formula: ${d.recordedLabel}")
-                        if (d.formulaId == null && d.recordedLabel.isNotEmpty()) LabTextButton("Clear recorded formula label", { d.recordedLabel = "" })
+                        if (d.formulaId == null && d.recordedLabel.isNotEmpty()) AppTextButton("Clear recorded formula label", { d.recordedLabel = "" })
                     } else if (layout.editing) Text("Shown when Formula is selected")
                     else { Text("Recorded formula: ${existing?.formulaName.orEmpty()}"); Text("Formula removed on Save") }
-                    if (sel.formula || layout.editing) LabTextButton("Manage formulas", {
+                    if (sel.formula || layout.editing) AppTextButton("Manage formulas", {
                         lab.demo.lastOutcome = "Formula management is not part of this preview. The demo has two synthetic formulas." },
                         enabled = LocalEditorInteraction.current)
                 }
@@ -459,10 +458,10 @@ internal fun FeedingLogPage(lab: LabState, back: () -> Unit) {
                         val bag = t.bags.first { it.id == bagId }
                         Amount("Withdraw bag #${bag.number} (${d.unit})", amount, { v -> d.withdrawals = d.withdrawals.toMutableList().also { it[i] = bagId to v } },
                             tag = "withdraw-$i")
-                        LabTextButton("Remove planned withdrawal", { d.withdrawals = d.withdrawals.filterIndexed { j, _ -> j != i } })
+                        AppTextButton("Remove planned withdrawal", { d.withdrawals = d.withdrawals.filterIndexed { j, _ -> j != i } })
                     }
                     Box {
-                        LabTextButton("Add bag withdrawal", { bagMenu = true }, enabled = LocalEditorInteraction.current && !sel.nursingOnly)
+                        AppTextButton("Add bag withdrawal", { bagMenu = true }, enabled = LocalEditorInteraction.current && !sel.nursingOnly)
                         DropdownMenu(bagMenu, { bagMenu = false }) {
                             val available = t.bags.filter { b -> b.remaining > 0 && d.withdrawals.none { it.first == b.id } }
                             if (available.isEmpty()) DropdownMenuItem(text = { Text("No available bags; feeding can be saved without Stash") }, onClick = { bagMenu = false })
@@ -471,7 +470,7 @@ internal fun FeedingLogPage(lab: LabState, back: () -> Unit) {
                         }
                     }
                 }
-                "notes" -> LabTextField("Feeding notes", d.notes, { d.notes = it }, null, lines = 3, tag = "feeding-notes")
+                "notes" -> AppTextField("Feeding notes", d.notes, { d.notes = it }, null, lines = 3, tag = "feeding-notes")
                 "reminder" -> FormCard {
                     FormSwitch("Remind after each feeding", t.feedingAutomatic, { t.feedingAutomatic = it },
                         "Demo: ${t.feedingMinutes} min after the latest feeding · nothing is scheduled")
@@ -480,24 +479,24 @@ internal fun FeedingLogPage(lab: LabState, back: () -> Unit) {
             }
         }
         d.error?.let { ErrorText(it, "feeding-validation") }
-        if (existing != null) LabDestructiveButton("Delete feeding", { deleting = true }, enabled = !layout.editing)
+        if (existing != null) DestructiveButton("Delete feeding", { deleting = true }, enabled = !layout.editing)
     }
-    if (discard) LabDialog("Discard feeding changes?", { discard = false }, listOf(
+    if (discard) AppDialog("Discard feeding changes?", { discard = false }, listOf(
         DialogAction("Keep editing", ActionKind.TEXT) { discard = false },
         DialogAction("Discard", ActionKind.DESTRUCTIVE) { discard = false; close() },
     ), tag = "feeding-discard") { Text("Unsaved feeding details will be lost.") }
-    if (future) LabDialog("In the future", { future = false }, listOf(
+    if (future) AppDialog("In the future", { future = false }, listOf(
         DialogAction("Review", ActionKind.TEXT) { future = false },
         DialogAction("Save anyway", ActionKind.PRIMARY) { save() },
     ), tag = "feeding-future") { Text("This feeding is in the future. Did you mean to save it this way?") }
-    if (deleting && existing != null) LabDialog("Delete feeding permanently?", { deleting = false }, listOf(
+    if (deleting && existing != null) AppDialog("Delete feeding permanently?", { deleting = false }, listOf(
         DialogAction("Cancel", ActionKind.TEXT) { deleting = false },
         DialogAction("Delete", ActionKind.DESTRUCTIVE) { deleting = false; t.deleteFeeding(existing.id); back() },
-    ), icon = Icons.Outlined.DeleteOutline, iconTint = LocalLabRoles.current.destructive, tag = "feeding-delete") {
+    ), icon = Icons.Outlined.DeleteOutline, iconTint = LocalAppRoles.current.destructive, tag = "feeding-delete") {
         Text("${dateTime(existing.start, s)} · ${quantity(existing.total, s)}")
         if (links.isNotEmpty()) Text("Stash withdrawals stay recorded; milk is not returned automatically.")
     }
-    pendingSource?.let { label -> LabDialog("Remove formula from feeding?", { pendingSource = null }, listOf(
+    pendingSource?.let { label -> AppDialog("Remove formula from feeding?", { pendingSource = null }, listOf(
         DialogAction("Cancel", ActionKind.TEXT) { pendingSource = null },
         DialogAction("Remove", ActionKind.PRIMARY) { d.choose(label); d.recordedLabel = ""; pendingSource = null },
     ), tag = "feeding-remove-formula") { Text("The selected formula is removed from this feeding when you save.") } }

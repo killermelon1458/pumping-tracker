@@ -1,5 +1,6 @@
 package app.pumping.ui.lab
 
+import app.pumping.ui.foundation.*
 import android.content.Context
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -55,7 +56,7 @@ class DesignLabTest {
         press("lab-back")
         assertEquals(LabRoute.ROOT, lab.route)
         tap("layout-B")
-        assertEquals(LabLayout.SEGMENTED, lab.layout)
+        assertEquals(GroupLayout.SEGMENTED, lab.layout)
         tap("more-styles")
         tap("palette-Blue")
         tap("nav-Synchronization")
@@ -65,32 +66,20 @@ class DesignLabTest {
         assertTrue(closed)
     }
 
-    @Test fun componentStyleIsOneSharedSelectionThatPersistsAndKeepsOtherState() {
-        val layout = lab.layout; val palette = lab.palette
-        tap("components-NATIVE")
-        assertEquals(LabComponentStyle.NATIVE, lab.components)
-        tap("nav-Synchronization")
-        lab.demo.pending = 7
-        compose.onAllNodesWithTag("progress-current", useUnmergedTree = true).assertCountEquals(0)
-        press("lab-back")
-        tap("nav-Component comparison")
+    @Test fun componentStandardReplacesTheComparisonModeAndUsesTheSharedWrappers() {
+        // The temporary Current/Native switch is gone everywhere.
+        compose.onAllNodesWithTag("components-NATIVE", useUnmergedTree = true).assertCountEquals(0)
+        compose.onAllNodesWithTag("components-CURRENT", useUnmergedTree = true).assertCountEquals(0)
+        tap("nav-Component standard")
         assertEquals(LabRoute.EXPRESSIVE, lab.route)
-        compose.onNodeWithTag("compare-components-NATIVE", useUnmergedTree = true).performScrollTo().assertIsSelected()
-        compose.onNodeWithTag("progress-native", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
-        tap("compare-components-CURRENT")
-        compose.onNodeWithTag("progress-current", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
-        tap("compare-choice-Month")
-        compose.onNodeWithTag("compare-choice-Month", useUnmergedTree = true).performScrollTo().assertIsSelected()
-        tap("compare-components-NATIVE")
-        compose.onNodeWithTag("compare-choice-Month", useUnmergedTree = true).performScrollTo().assertIsSelected()
-        tap("native-row-0")
-        tapDialog("primary-OK")
-        assertEquals(LabComponentStyle.NATIVE, lab.components)
-        assertEquals(layout, lab.layout); assertEquals(palette, lab.palette); assertEquals(7, lab.demo.pending)
+        tap("standard-choice-Month")
+        compose.onNodeWithTag("standard-choice-Month", useUnmergedTree = true).performScrollTo().assertIsSelected()
+        compose.onNodeWithTag("progress", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        // Theme changes keep page state (one MaterialTheme call; nothing is rebuilt).
+        lab.palette = ProductPalette.BLUE; compose.waitForIdle()
+        compose.onNodeWithTag("standard-choice-Month", useUnmergedTree = true).performScrollTo().assertIsSelected()
         press("lab-back")
         assertEquals(LabRoute.ROOT, lab.route)
-        tap("text-Reset demo")
-        assertEquals(LabComponentStyle.NATIVE, lab.components)
     }
 
     @Test fun backupOffersNoGeneralDeleteRecordsAction() {
@@ -106,7 +95,7 @@ class DesignLabTest {
         lab.demo.pending = 0
         tap("text-Reset demo")
         assertEquals(3, lab.demo.pending)
-        assertEquals(LabLayout.CONTINUOUS, lab.layout)
+        assertEquals(GroupLayout.CONTINUOUS, lab.layout)
     }
 
     @Test fun disabledSwitchExplainsAndResolvesItsPrerequisite() {
