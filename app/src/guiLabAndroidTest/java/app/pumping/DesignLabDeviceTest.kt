@@ -46,10 +46,14 @@ class DesignLabDeviceTest {
 
     /** Touch target (not only the drawn size) is at least 48dp. */
     private fun SemanticsNodeInteraction.minTouch(width: Boolean = false) {
+        // Larger of the unclipped layout size (touch bounds clip to zero off screen) and the touch bounds, which
+        // include Material's minimum interactive padding around 40dp icon buttons.
         val n = fetchSemanticsNode()
         val min = with(n.layoutInfo.density) { 48.dp.toPx() } - 1f
-        assertTrue("touch height ${n.touchBoundsInRoot.height} for ${n.config}", n.touchBoundsInRoot.height >= min)
-        if (width) assertTrue("touch width", n.touchBoundsInRoot.width >= min)
+        val h = maxOf(n.size.height.toFloat(), n.touchBoundsInRoot.height)
+        val w = maxOf(n.size.width.toFloat(), n.touchBoundsInRoot.width)
+        assertTrue("touch height $h for ${n.config}", h >= min)
+        if (width) assertTrue("touch width $w", w >= min)
     }
 
     @Test fun labTour() {
@@ -58,7 +62,7 @@ class DesignLabDeviceTest {
         node("design-lab").assertIsDisplayed()
         shot("root")
 
-        for (layout in listOf("A · Continuous", "B · Segmented", "C · Hybrid")) {
+        for (layout in listOf("A", "B", "C")) {
             tap("layout-$layout")
             compose.onNodeWithTag("nav-Synchronization", useUnmergedTree = true).performScrollTo()
             shot("root-${layout.first()}")
@@ -66,12 +70,13 @@ class DesignLabDeviceTest {
             shot("sync-${layout.first()}")
             tap("lab-back")
         }
+        tap("more-styles")
         for (palette in listOf("Blue", "Teal", "Pink")) for (mode in listOf("Light", "Dark")) {
             tap("palette-$palette"); tap("mode-$mode")
             compose.onNodeWithTag("nav-Appearance", useUnmergedTree = true).performScrollTo()
             shot("palette-$palette-$mode")
         }
-        tap("density-Compact"); shot("compact"); tap("density-Comfortable")
+        tap("density-Compact"); shot("compact"); tap("density-Comfortable"); tap("more-styles")
 
         // Every clickable element on the root page keeps a 48dp target.
         val inLab = hasClickAction() and hasAnyAncestor(hasTestTag("design-lab"))

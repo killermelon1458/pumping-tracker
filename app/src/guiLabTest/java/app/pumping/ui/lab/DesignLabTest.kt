@@ -51,8 +51,9 @@ class DesignLabTest {
         assertTrue(lab.demo.paused)
         press("lab-back")
         assertEquals(LabRoute.ROOT, lab.route)
-        tap("layout-B · Segmented")
+        tap("layout-B")
         assertEquals(LabLayout.SEGMENTED, lab.layout)
+        tap("more-styles")
         tap("palette-Blue")
         tap("nav-Synchronization")
         assertTrue("demo state survives a variant switch", lab.demo.paused)
@@ -62,7 +63,7 @@ class DesignLabTest {
     }
 
     @Test fun resetDemoRestoresExamplesButKeepsStyle() {
-        tap("layout-A · Continuous")
+        tap("layout-A")
         lab.demo.pending = 0
         tap("text-Reset demo")
         assertEquals(3, lab.demo.pending)

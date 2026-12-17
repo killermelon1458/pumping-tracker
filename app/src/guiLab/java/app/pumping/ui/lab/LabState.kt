@@ -95,6 +95,7 @@ class LabState(initialDark: Boolean) {
     var palette by mutableStateOf(LabProductTheme.DEFAULT)
     var mode by mutableStateOf(if (initialDark) LabMode.DARK else LabMode.LIGHT)
     var density by mutableStateOf(LabDensity.COMFORTABLE)
+    var moreStyles by mutableStateOf(false)
     var demo by mutableStateOf(LabDemo())
         private set
     var resets by mutableLongStateOf(0L)

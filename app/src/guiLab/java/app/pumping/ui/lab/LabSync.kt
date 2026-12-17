@@ -194,9 +194,9 @@ internal fun RemoteDisclosure(lab: LabState) {
         LinkText("Read the ", "Terms of Service", ",", { doc(LabRoute.DOC_TERMS) })
         LinkText("", "Privacy Policy", " and", { doc(LabRoute.DOC_PRIVACY) })
         LinkText("", "Consumer Health Data Privacy Policy", ".", { doc(LabRoute.DOC_HEALTH) })
+        Text("To accept, check both statements. Local only needs neither.",
+            style = MaterialTheme.typography.bodySmall, color = LocalLabRoles.current.supporting)
         AckRow("I have read the documents above", d.ackDocuments, { d.ackDocuments = it }, "ack-documents")
         AckRow("I agree to hosted relay delivery", d.ackHosted, { d.ackHosted = it }, "ack-hosted")
-        if (!(d.ackDocuments && d.ackHosted)) Text("Check both to accept. Local only needs neither.",
-            style = MaterialTheme.typography.bodySmall, color = LocalLabRoles.current.supporting)
     }
 }

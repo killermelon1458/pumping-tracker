@@ -52,14 +52,17 @@ fun LabPage(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val t = LocalLabTokens.current
+    // At large font scales the badge moves under the title, so long titles are never broken mid-word.
+    val largeText = LocalDensity.current.fontScale >= 1.3f
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onBack, Modifier.testTag("lab-back")) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f).padding(end = if (largeText) 12.dp else 0.dp)) {
                 Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
                 if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = LocalLabRoles.current.supporting)
+                if (largeText) DemoBadge(Modifier.padding(top = 4.dp))
             }
-            DemoBadge(Modifier.padding(end = 12.dp))
+            if (!largeText) DemoBadge(Modifier.padding(end = 12.dp))
         }
         Box(Modifier.fillMaxSize().verticalScroll(scroll), contentAlignment = Alignment.TopCenter) {
             Column(
@@ -306,7 +309,7 @@ fun <T> SegmentedChoice(options: List<T>, selected: T, label: (T) -> String, onS
                 onClick = { onSelect(option) },
                 shape = SegmentedButtonDefaults.itemShape(i, options.size),
                 modifier = Modifier.heightIn(min = 48.dp).testTag("$tag-${label(option)}"),
-                label = { Text(label(option), maxLines = 1) },
+                label = { Text(label(option), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
             )
         }
     }
@@ -530,25 +533,41 @@ fun LabDialog(
             Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(16.dp).testTag(tag),
             shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 6.dp,
         ) {
-            Column(Modifier.padding(top = 20.dp, bottom = 16.dp)) {
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (icon != null) Icon(icon, null, Modifier.align(Alignment.CenterHorizontally).size(28.dp),
-                        tint = iconTint ?: MaterialTheme.colorScheme.primary)
-                    Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
-                    body()
-                }
-                Spacer(Modifier.height(16.dp))
-                BoxWithConstraints(Modifier.padding(horizontal = 24.dp)) {
-                    val scale = LocalDensity.current.fontScale
-                    val side = actions.size <= 2 && maxWidth.value / scale >= 300f && actions.all { it.label.length <= 16 }
-                    if (side) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                        actions.forEach { DialogButton(it, Modifier) }
-                    } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        actions.forEach { DialogButton(it, Modifier.fillMaxWidth()) }
+            // On short windows (landscape phones) the whole dialog scrolls so the body is never squeezed out by
+            // stacked actions; otherwise only the body scrolls and the actions stay visible.
+            BoxWithConstraints {
+                val short = maxHeight < 480.dp
+                val outer = rememberScrollState()
+                val scroll = rememberScrollState()
+                Column(Modifier.then(if (short) Modifier.verticalScroll(outer) else Modifier).padding(top = 20.dp, bottom = 16.dp)) {
+                    Column((if (short) Modifier else Modifier.weight(1f, fill = false).verticalScroll(scroll)).padding(horizontal = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (icon != null) Icon(icon, null, Modifier.align(Alignment.CenterHorizontally).size(28.dp),
+                            tint = iconTint ?: MaterialTheme.colorScheme.primary)
+                        Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
+                        body()
                     }
+                    // A divider marks a body that continues below the fold, so no choice is hidden unnoticed.
+                    val more = if (short) outer.canScrollForward else scroll.canScrollForward
+                    if (more && !short) HorizontalDivider(Modifier.padding(top = 8.dp).testTag("$tag-more"),
+                        color = LocalLabRoles.current.divider)
+                    Spacer(Modifier.height(if (more && !short) 8.dp else 16.dp))
+                    DialogActions(actions)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DialogActions(actions: List<DialogAction>) {
+    BoxWithConstraints(Modifier.padding(horizontal = 24.dp)) {
+        val scale = LocalDensity.current.fontScale
+        val side = actions.size <= 2 && maxWidth.value / scale >= 300f && actions.all { it.label.length <= 16 }
+        if (side) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+            actions.forEach { DialogButton(it, Modifier) }
+        } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            actions.forEach { DialogButton(it, Modifier.fillMaxWidth()) }
         }
     }
 }

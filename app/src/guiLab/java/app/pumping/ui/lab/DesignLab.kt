@@ -16,6 +16,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import app.pumping.BuildConfig
 
 /**
@@ -27,6 +32,16 @@ fun DesignLab(appDark: Boolean, close: () -> Unit) {
     val lab = remember { LabState.get(appDark) }
     val dark = when (lab.mode) { LabMode.SYSTEM -> isSystemInDarkTheme(); LabMode.LIGHT -> false; LabMode.DARK -> true }
     LabTheme(lab.palette, dark, lab.layout, lab.density) {
+        // The lab is a full-screen dialog window: give its system bars icons that contrast with the lab theme.
+        val view = LocalView.current
+        SideEffect {
+            (view.parent as? DialogWindowProvider)?.window?.let { window ->
+                WindowCompat.getInsetsController(window, view).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
+        }
         Surface(Modifier.fillMaxSize().testTag("design-lab"), color = MaterialTheme.colorScheme.background) {
             BackHandler { if (!lab.back()) close() }
             val back = { if (!lab.back()) close() }
@@ -111,22 +126,40 @@ private fun LabControls(lab: LabState) {
         color = MaterialTheme.colorScheme.background,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Tune, null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(8.dp))
-                Text("Compare styles", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).semantics { heading() })
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Tune, null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Compare styles", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+                }
                 LabTextButton("Reset demo", { lab.resetDemo() }, Icons.Outlined.RestartAlt)
             }
             Text("Layout", style = MaterialTheme.typography.labelLarge)
-            SegmentedChoice(LabLayout.entries, lab.layout, { "${it.short} · ${it.label}" }, { lab.layout = it }, tag = "layout")
-            Text("${lab.layout.short}: ${lab.layout.summary}", style = MaterialTheme.typography.bodySmall,
+            SegmentedChoice(LabLayout.entries, lab.layout, { it.short }, { lab.layout = it }, tag = "layout")
+            Text("${lab.layout.short} · ${lab.layout.label}: ${lab.layout.summary}", style = MaterialTheme.typography.bodySmall,
                 color = LocalLabRoles.current.supporting, modifier = Modifier.testTag("layout-summary"))
-            Text("Palette", style = MaterialTheme.typography.labelLarge)
-            SegmentedChoice(LabPalette.entries, lab.palette, { it.label }, { lab.palette = it }, tag = "palette")
-            Text("Theme", style = MaterialTheme.typography.labelLarge)
-            SegmentedChoice(LabMode.entries, lab.mode, { it.label }, { lab.mode = it }, tag = "mode")
-            Text("Density", style = MaterialTheme.typography.labelLarge)
-            SegmentedChoice(LabDensity.entries, lab.density, { it.label }, { lab.density = it }, tag = "density")
+            // Palette, theme and density stay one tap away so the simulated settings remain visible below.
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                .clickable(onClickLabel = if (lab.moreStyles) "Hide" else "Show") { lab.moreStyles = !lab.moreStyles }
+                .padding(vertical = 6.dp).testTag("more-styles"), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(if (lab.moreStyles) "Hide palette, theme and density" else "Palette, theme and density",
+                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    if (!lab.moreStyles) Text("${lab.palette.label} · ${lab.mode.label} · ${lab.density.label}",
+                        style = MaterialTheme.typography.bodySmall, color = LocalLabRoles.current.supporting)
+                }
+                Icon(if (lab.moreStyles) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null,
+                    tint = MaterialTheme.colorScheme.primary)
+            }
+            if (lab.moreStyles) {
+                Text("Palette", style = MaterialTheme.typography.labelLarge)
+                SegmentedChoice(LabPalette.entries, lab.palette, { it.label }, { lab.palette = it }, tag = "palette")
+                Text("Theme", style = MaterialTheme.typography.labelLarge)
+                SegmentedChoice(LabMode.entries, lab.mode, { it.label }, { lab.mode = it }, tag = "mode")
+                Text("Density", style = MaterialTheme.typography.labelLarge)
+                SegmentedChoice(LabDensity.entries, lab.density, { it.label }, { lab.density = it }, tag = "density")
+            }
             Text("These choices affect only this lab. The app's own Dark Mode and settings are unchanged.",
                 style = MaterialTheme.typography.bodySmall, color = LocalLabRoles.current.supporting)
         }
@@ -149,7 +182,7 @@ private fun AppearancePage(lab: LabState, back: () -> Unit) {
         }
         LabGroup("Layout") {
             row(leading = false) { ChoiceRow("Settings layout", lab.layout.summary) {
-                SegmentedChoice(LabLayout.entries, lab.layout, { "${it.short} · ${it.label}" }, { lab.layout = it }, tag = "appearance-layout") } }
+                SegmentedChoice(LabLayout.entries, lab.layout, { it.label }, { lab.layout = it }, tag = "appearance-layout") } }
             row(leading = false) { ChoiceRow("Density") {
                 SegmentedChoice(LabDensity.entries, lab.density, { it.label }, { lab.density = it }, tag = "appearance-density") } }
         }
