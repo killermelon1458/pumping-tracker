@@ -1,0 +1,50 @@
+# Next GUI design prototype — backlog (owner review 2026-12-17)
+
+Source: Agent Exchange `followups/13-expressive-migration-and-design-review.md` §2. This backlog is **not authorized for implementation** yet; it starts on a separate owner assignment. Every item stays inside the isolated lab (`src/guiLab`): process-local synthetic data, and no Room, sync, identity, reminders, notifications, backup, authorization or network effects. Where a live operation is unsafe, simulate it faithfully and document the boundary.
+
+## Pump and Feeding previews
+
+| ID | Item |
+|---|---|
+| P1 | Inventory the real Pump and Feeding tabs from current source; that inventory is the checklist, not the abbreviated cohesion demo. Cover: header, freshness/elapsed summary, action cards, grouped daily count/duration/volume totals, all record content and markers, list and edit interactions, empty states, responsive behavior and the relevant features. |
+| P2 | Complete, faithful, interactive previews of Pump and Feeding built on the new component system, without changing the basic information hierarchy. The real tabs stay reachable for side-by-side comparison. |
+| P3 | **Header correction:** Last pump / Last feed + sync status pill + Settings gear in one horizontal header (no standalone gear row), with the elapsed summary underneath. Deliberate responsive fallback at narrow width or large font. |
+
+## Working logging inside the lab
+
+| ID | Item |
+|---|---|
+| G1 | Inventory the real Quick Log, Log Feeding, timer and editing workflows so no feature is dropped. |
+| G2 | **Working pump and feeding logging:**<br>• forms with times, amounts, units, choices and notes;<br>• feed type and formula;<br>• stash-related fields;<br>• power-pump routines and phases;<br>• timing and reminder options as actually supported;<br>• validation;<br>• save, edit and remove individual demo entries;<br>• results shown immediately in the demo tabs (entries, day summaries, last-event calculations). |
+| G3 | Use the real pure domain calculations and validation behind an isolated in-memory demo model. No static fake success messages. |
+| G4 | **Logging-layout customization:**<br>• move/reorder, hide/unhide and reset configurable tiles;<br>• follow the real layout semantics (required fields and actions can't be hidden into an unusable state);<br>• separate pump and feed preferences;<br>• customizations persist for the session only, with no live preference mutation. |
+
+## Appearance
+
+| ID | Item |
+|---|---|
+| L1 | **Softer light themes:** several genuinely distinct options, for example warm ivory/linen, soft neutral gray, and muted tinted paper.<br>• Balanced surface hierarchy, readable text, restrained accents and WCAG contrast; don't just lower text contrast or dim everything.<br>• Compare them on identical content, independent of palette, layout and density.<br>• Keep System/Light/Dark semantics.<br>• Names and colors are not fixed; the owner chooses after seeing them. |
+| L2 | Keep the dark theme as the baseline. |
+| N1 | **Layout names:** neutral, creative user-facing names (provisional: Flow / Mosaic / Harmony). Keep the stable internal IDs (`CONTINUOUS`/`SEGMENTED`/`HYBRID`, `A`/`B`/`C`). Remove the reference-source wording from labels and summaries; provenance stays in internal docs. |
+
+## Settings pages
+
+| ID | Item |
+|---|---|
+| S1 | Remove the general "Delete records" action and its two-step confirmation from the lab's Backup & data page. Keep the Danger Zone pattern for legitimate actions only (see DESIGN_LAB.md). |
+| S2 | **Remote disclosure:** keep the preferred action hierarchy. When real copy and requirements arrive, map in all real states: the Local + Remote proposal, upgrade Pause, and Decline and delete relay data with its separate confirmation. No live authorization changes. |
+| S3 | **Synchronization page:** check coverage against the real controls and states before any migration proposal, and mark mock-only metrics as such. |
+
+## Component system
+
+| ID | Item |
+|---|---|
+| C1 | Adopt native Material 3 (Expressive-capable) components where they match approved behavior, following the native-versus-custom mapping recorded in DESIGN_LAB.md ("Material 3 Expressive"). Keep custom components where native ones would change approved behavior. |
+
+## Outside this backlog (separate assignments)
+
+- Production Settings and Profile migration.
+- Live authorization and diagnostics.
+- PT-0032.
+- Final legal approval.
+- Release qualification.

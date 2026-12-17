@@ -1,6 +1,6 @@
 # Settings design laboratory — candidate standard (GUI track)
 
-Status: **prototype for owner design review** (1.6.29-gui). Nothing here is an approved standard. Production screens are unchanged.
+Status: **owner-reviewed prototype** (1.6.29-gui / code 56, source `086e709`; review recorded 2026-12-17). The direction is provisionally accepted, as listed under "Owner review" below. That is not approval to merge the lab into main, and production screens are unchanged. Next-prototype scope: [NEXT_PROTOTYPE_BACKLOG.md](NEXT_PROTOTYPE_BACKLOG.md).
 
 ## Where it lives
 
@@ -48,6 +48,64 @@ Density: comfortable (row min 64dp, outer corner 24dp) or compact (52dp, 20dp). 
 - **Destructive flows.** Separate confirmation naming the consequence. Backup deletion is two steps.
 - **Large text.** At font scale ≥1.3, badges and header actions move to their own line instead of breaking words.
 
-## Not decided (owner review)
+## Owner review of 1.6.29-gui (2026-12-17)
 
-See the review questions in the Agent Exchange report `responses/2026-12-17-claude-gui-design-laboratory.md`.
+Source: Agent Exchange `followups/13-expressive-migration-and-design-review.md`. The owner reviewed the installed 1.6.29-gui (code 56).
+
+### Accepted direction (provisional; not approval to merge into main)
+
+- **Overall:** the Settings laboratory is liked. Keep a unified, reusable GUI standard: one component system, semantic theme roles, a build-time product palette, and later optional runtime appearance choices. Reuse the approved components across tracking, logging and Settings.
+- **Layouts:** keep all three layouts as selectable options. They share one component system, and palette, density and mode stay independent choices.
+- **Dark mode:** liked; it is the baseline.
+- **Synchronization page:** liked almost wholesale and the leading candidate for the later Settings migration. Before migrating, verify complete real control and state coverage, labels, data, progress, authorization and destructive-action semantics. The mock metrics are not engine capabilities. The approved actionable-prerequisite and minimal explicit health-probe requirements (PT-0034, `docs/sync/`) still apply. The diagnostic exception is not yet implemented in production.
+- **Remote disclosure:** the lab's action hierarchy, compact button spacing and document navigation are the preferred candidate over the current live dialog. Everything the real flow requires stays:
+  - separate affirmative choices where required;
+  - the Local + Remote recommended proposal;
+  - local-only and Cancel;
+  - upgrade Pause with retained-data disclosure;
+  - a separate deletion confirmation (`docs/sync/REMOTE_AUTHORIZATION_AND_LEGAL_ACCESS.md`).
+
+  The lab's placeholder copy and its two acknowledgments do not replace legal, contract, collection or sharing requirements. This is not final legal approval and changes no live authorization.
+- **Danger Zone pattern:** keep it for legitimate consequential actions.
+- **Migration path:** Profile → Settings migration is incremental and happens after review. Profile stays while unmigrated functionality exists.
+
+### Corrections and decisions recorded
+
+- **User-facing layout names:** use neutral, creative product names, not Samsung, K Archiver, Hybrid or other reference-source labels.
+  - Provisional examples: **Flow** (continuous), **Mosaic** (segmented), **Harmony** (hybrid). These are not mandated.
+  - Stable internal IDs stay as they are (`LabLayout.CONTINUOUS` / `SEGMENTED` / `HYBRID`, short IDs `A` / `B` / `C`), so a future saved selection maps by ID, never by display name.
+  - Inspiration provenance stays in internal documents only (see "Provenance" below).
+  - The rename is next-prototype scope; 1.6.29-gui/1.6.30-gui still show the old labels.
+- **Tracking shell header (defect in 1.6.29-gui):** the gear sits alone on a mostly empty row above Last pump and the sync pill.
+  - Required: Last pump / Last feed, the sync status pill and the Settings gear form **one horizontal header** on Pump and Feeding in normal phone layouts, with no standalone gear row.
+  - Keep reading order, ≥48dp targets and font scaling. At constrained width or large font, use a deliberate responsive fallback; no clipping or overlap.
+  - Keep the elapsed-time summary underneath.
+  - Correct it in the next design prototype, not in the dependency-only migration.
+- **No general "Delete records" / "Delete all tracking records" action:** remove it from the lab's Backup & data page in the next prototype, and never introduce it in the production Settings migration. The following remain distinct and must not be removed or weakened:
+  - individual record editing and deletion;
+  - backup import/restore semantics, including the existing "Replace all records" import (safety backup first);
+  - required privacy and relay deletion rights, including the exact **Delete relay data** action.
+
+  Android app-data clearing serves as a local reset; it is not a promise of remote deletion.
+  - Audit 2026-12-17: production has no standalone bulk-delete control. The only bulk removal is backup import replacement (`ui/BackupControls.kt`, `data/Backup.kt` `clearAllRecordsForReplacement`), which saves a safety backup first.
+
+### Outstanding owner decisions (do not decide without review)
+
+- Default layout; whether compact density is user-exposed; whether palette is user-selectable at runtime.
+- Final user-facing layout names.
+- A softer light theme: chosen from several distinct options shown on identical content (backlog L1).
+- Whether Pump/Feeding move to the new component system: decided after complete faithful previews (backlog P1–P3); the cohesion preview is too incomplete to approve.
+- Production Settings entry placement, and how long Profile coexists.
+
+### Still mocked only (no real capability implied)
+
+- **Synchronization:** sync status, counts, progress, diagnostics, relay test, conflict preview, unpair and identity reset.
+- **Remote disclosure:** copy and acknowledgments; legal documents (placeholder text); Remote authorization state.
+- **Other Settings pages:** backup actions, reminders and tracking preferences.
+- **Data:** none of it persists across process death.
+
+## Provenance (internal; keep)
+
+- **Layout B (segmented groups):** visually inspired by K Archiver (`/home/obtuse/git/karchiver/upstream` @ 49e69a4, GPL-3.0-only). Implemented independently; no code, resources, icons or brand assets were copied.
+- **Layout A (continuous groups):** follows the existing Pumping and Samsung One UI settings convention.
+- **Where provenance belongs:** keep it in internal docs and reports, out of user-facing labels.
