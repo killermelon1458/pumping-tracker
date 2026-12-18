@@ -60,8 +60,10 @@ The shell (`AppShell`) contains nothing specific to pumping.
 | About | Privacy & About | Existing sheet |
 | Development (GUI development builds only) | Component gallery · Tracking playground (simulated) | Followup 16 CP3: the permanent gallery and the synthetic tracking playground ([DESIGN_LAB.md](DESIGN_LAB.md)). They change nothing in the app |
 
-**Not in Settings yet:**
-- Synchronization stays on Profile, its existing location (see Phase 3 below).
+**Synchronization (followup 16 CP4):** Settings → Synchronization opens the same `TrackingSynchronizationActivity`
+(via `trackingSyncIntent`, the function Profile uses) and Conflict review opens the same `sync` sheet. The row summary is
+the header pill's real status label. Profile keeps its buttons. `SettingsRouteParityTest` and the opt-in phone-only
+`SettingsSyncRouteDeviceTest` check the route.
 - No general "Delete records" action.
 
 **Profile:**

@@ -153,7 +153,9 @@ fun PumpingRoot(vm: PumpViewModel) {
         },
     )
     val settingsSections = pumpingSettingsSections(s, { sheet = it }, { shell.select(DESTINATION_PROFILE) },
-        if (designLabAvailable) ({ entry: String -> designLab = entry }) else null)
+        if (designLabAvailable) ({ entry: String -> designLab = entry }) else null,
+        // The same activity, controller and authorization as Profile's Synchronization button (followup 16 CP4).
+        SettingsSyncRows(BuildConfig.TRACKING_SYNC, compactSyncLabel(syncStatus, now, s), conflicts.size) { context.startActivity(trackingSyncIntent(context)) })
     AppShell(PUMPING_IDENTITY, destinations, shell, appearance, settingsSections) {
         if (sheet.isNotEmpty())
             Dialog(
@@ -261,10 +263,19 @@ const val DESTINATION_STATS = "stats"
 const val DESTINATION_PROFILE = "profile"
 
 /**
- * Pumping's Settings rows (the shell adds Display → Appearance first). Rows lead only to features that exist today;
- * [open] opens one of the existing sheets. Synchronization stays on Profile until Phase 3 moves it here intact.
+ * Synchronization entry points, shared with Profile: [runtime] is true when the build includes the tracking
+ * synchronization activity ([openActivity] starts it); otherwise only conflict review exists. [status] is the same real
+ * label as the header pill (null before the runtime reports), never an invented metric.
  */
-fun pumpingSettingsSections(s: Settings, open: (String) -> Unit, profile: () -> Unit, designLab: ((String) -> Unit)?) = buildList {
+class SettingsSyncRows(val runtime: Boolean, val status: String?, val conflicts: Int, val openActivity: () -> Unit)
+
+/**
+ * Pumping's Settings rows (the shell adds Display → Appearance first). Rows lead only to features that exist today;
+ * [open] opens one of the existing sheets. Synchronization opens the same activity and sheet as Profile.
+ */
+fun pumpingSettingsSections(
+    s: Settings, open: (String) -> Unit, profile: () -> Unit, designLab: ((String) -> Unit)?, sync: SettingsSyncRows? = null,
+) = buildList {
     add(SettingsSection("Tracking", listOf(
         SettingsEntry("reminders", "Pumping reminders", "Every ${s.reminderMinutes} min", Icons.Outlined.Notifications, action = { open("reminderSettings") }),
         SettingsEntry("feeding-reminders", "Feeding reminders", "Automatic feeding reminder options", Icons.Outlined.Alarm, action = { open("feedingReminder") }),
@@ -275,6 +286,17 @@ fun pumpingSettingsSections(s: Settings, open: (String) -> Unit, profile: () -> 
         SettingsEntry("pumps", "My pumps", null, Icons.Outlined.WaterDrop, action = { open("pumps") }),
         SettingsEntry("formulas", "My formulas", null, Icons.Outlined.LocalDrink, action = { open("formulas") }),
         SettingsEntry("parts", "Pump parts reminder", null, Icons.Outlined.Build, action = { open("parts") }),
+    )))
+    if (sync != null) add(SettingsSection("Synchronization", if (sync.runtime) listOf(
+        SettingsEntry("sync", "Synchronization", sync.status ?: "Pairing, connections and relay", Icons.Outlined.Sync, Accent.INFO,
+            action = sync.openActivity),
+        SettingsEntry("sync-review", "Conflict review",
+            if (sync.conflicts > 0) "${sync.conflicts} to review" else "Recent synchronized changes", Icons.Outlined.RuleFolder,
+            if (sync.conflicts > 0) Accent.WARNING else Accent.INFO, action = { open("sync") }),
+    ) else listOf(
+        SettingsEntry("sync-review", "Synchronization · conflict review",
+            if (sync.conflicts > 0) "${sync.conflicts} to review" else null, Icons.Outlined.RuleFolder,
+            if (sync.conflicts > 0) Accent.WARNING else Accent.INFO, action = { open("sync") }),
     )))
     add(SettingsSection("About", listOf(
         SettingsEntry("privacy", "Privacy & About", null, Icons.Outlined.PrivacyTip, Accent.NEUTRAL, action = { open("privacy") }),

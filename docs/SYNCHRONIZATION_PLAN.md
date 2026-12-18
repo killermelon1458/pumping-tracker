@@ -376,3 +376,6 @@ The 1.6.11-dev owner test confirmed Tailscale connectivity over the existing IP 
 ## GUI relocation note (2026-12-17)
 
 The GUI track's Settings migration ([gui/SETTINGS_MIGRATION.md](gui/SETTINGS_MIGRATION.md)) makes the existing synchronization screen reachable from Settings, and then restyles it. The screen keeps the same activity, runtime, authorization, legal text and protocol. It changes no engine, transport or authorization behavior, and none of the requirements above.
+
+Status (followup 16 CP4): Settings → Synchronization launches the existing activity by the same intent as Profile;
+Settings → Conflict review opens the existing review sheet. No second controller, runtime or store exists.
