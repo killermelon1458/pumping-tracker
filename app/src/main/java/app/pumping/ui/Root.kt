@@ -152,6 +152,9 @@ fun PumpingRoot(vm: PumpViewModel) {
             }
         },
     )
+    // Read the once-a-second clock only through a derived label: reading `now` here directly recomposed the whole root
+    // (shell, tabs and Settings sections) every second, which showed as scroll jank (followup 16 CP7 bisect).
+    val syncLabel by remember { derivedStateOf { compactSyncLabel(syncStatus, now, s) } }
     val prefs = remember(vm) { PreferenceActions(vm.store, vm::launch) }
     val devTools = remember(context) { developmentLaunchers(context).map { (label, intent) -> label to { context.startActivity(intent) } } }
     val settingsSections = pumpingSettingsSections(s, PumpingSettingsHooks(
@@ -165,7 +168,7 @@ fun PumpingRoot(vm: PumpViewModel) {
         devTools = devTools,
         designLab = if (designLabAvailable) ({ entry: String -> designLab = entry }) else null,
         // The same activity, controller and authorization as Profile's Synchronization button (followup 16 CP4).
-        sync = SettingsSyncRows(BuildConfig.TRACKING_SYNC, compactSyncLabel(syncStatus, now, s), conflicts.size) {
+        sync = SettingsSyncRows(BuildConfig.TRACKING_SYNC, syncLabel, conflicts.size) {
             context.startActivity(trackingSyncIntent(context))
         },
     ))
