@@ -119,6 +119,19 @@ class AppearancePreferencesTest {
         appearanceOf(store.settings.first()).let { assertNull(it.palette); assertEquals(IconStyle.COLORFUL, it.icons) }
     }
 
+    @Test fun choicesPersistAcrossARestart() = runBlocking {
+        store.saveThemeMode("light")
+        store.saveAppearance(PALETTE_KEY, "BLUE"); store.saveAppearance(ICON_STYLE_KEY, "MONOCHROME")
+        store.saveAppearance(GROUP_LAYOUT_KEY, "SEGMENTED"); store.saveAppearance(LIGHT_SURFACE_KEY, "LINEN")
+        scope.cancel() // the process ends
+        val restartScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val reopened = SettingsStore(context, isolatedStore = PreferenceDataStoreFactory.create(scope = restartScope) { file })
+            assertEquals(AppearanceChoice(ThemeMode.LIGHT, GroupLayout.SEGMENTED, LightSurface.LINEN, ProductPalette.BLUE, IconStyle.MONOCHROME),
+                appearanceOf(reopened.settings.first()))
+        } finally { restartScope.cancel() }
+    }
+
     @Test fun upgradeFrom1634KeepsEveryStoredChoiceAndWritesNothingNew() = runBlocking {
         // 1.6.34 stored at most these appearance keys.
         data.edit {

@@ -5,7 +5,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AcUnit
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Interests
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.WarningAmber
+import app.pumping.ui.foundation.Accent
+import app.pumping.ui.foundation.ChoiceRow
+import app.pumping.ui.foundation.GroupStyleChoice
+import app.pumping.ui.foundation.InfoRow
+import app.pumping.ui.foundation.LightSurfaceRows
+import app.pumping.ui.foundation.PaletteSwatches
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -86,43 +99,49 @@ private fun appearanceEntry(identity: ShellIdentity, appearance: AppearanceContr
     page = { onBack -> AppearancePage(identity, appearance, dark, onBack) },
 )
 
-/** The real, functional Appearance page. Every choice applies immediately and is reversible. */
+/**
+ * The real, functional Appearance page. Every choice applies immediately and is reversible, and the page demonstrates
+ * itself: its own groups, icons and controls take the chosen mode, palette, surface, group style and icon style. The
+ * Preview group holds example rows only; they do nothing and are labelled as such.
+ */
 @Composable
 fun AppearancePage(identity: ShellIdentity, appearance: AppearanceController, dark: Boolean, onBack: (() -> Unit)?) {
     val v = appearance.value
+    val palette = v.palette(identity)
     AppPage("Appearance", rememberScrollState(), onBack, backTag = "appearance-back") {
         val systemDark = isSystemInDarkTheme()
-        AppGroup("Theme", footer = when (v.mode) {
-            ThemeMode.SYSTEM -> "Follows Android's dark theme setting (now ${if (systemDark) "dark" else "light"})."
-            ThemeMode.LIGHT -> "Always light."
-            ThemeMode.DARK -> "Always dark. The default."
-        }) {
-            row(leading = false) { ContentRow {
+        AppGroup("Display") {
+            row { ChoiceRow("Display mode", when (v.mode) {
+                ThemeMode.SYSTEM -> "Follows Android's dark theme setting (now ${if (systemDark) "dark" else "light"})"
+                ThemeMode.LIGHT -> "Always light"
+                ThemeMode.DARK -> "Always dark"
+            }, Icons.Outlined.DarkMode, Accent.PRIMARY) {
                 ChoiceGroup(ThemeMode.entries, v.mode, { if (it == ThemeMode.SYSTEM) "Follow system" else it.label }, appearance.setMode,
                     tag = "theme", tagKey = { it.name })
             } }
-        }
-        AppGroup("Color palette") {
-            row(leading = false) { ContentRow {
-                ChoiceGroup(ProductPalette.entries, v.palette ?: identity.defaultPalette, { it.label }, appearance.setPalette, tag = "palette", tagKey = { it.name })
+            row { ChoiceRow("Color palette", "Accent colors for the whole app" +
+                if (v.palette == null) " · ${identity.defaultPalette.label} is ${identity.name}'s default" else "",
+                Icons.Outlined.Palette, Accent.ALT) {
+                PaletteSwatches(palette, dark, appearance.setPalette)
             } }
         }
         // Light surfaces only matter while the app is light; the stored choice is kept while dark and returns with light.
-        if (!dark) AppGroup("Light surface", footer = v.light.summary + ".") {
-            row(leading = false) { ContentRow {
-                ChoiceGroup(LightSurface.entries, v.light, { it.label }, appearance.setLight, tag = "light", tagKey = { it.name })
-            } }
+        if (!dark) AppGroup("Light surface", footer = "Shown while the app is light.") {
+            row(leading = false) { ContentRow { LightSurfaceRows(v.light, palette, appearance.setLight) } }
         }
-        AppGroup("Group style", footer = v.layout.summary + ". Used by Settings now; other screens adopt it as they move to the shared components.") {
-            row(leading = false) { ContentRow {
-                ChoiceGroup(GroupLayout.entries, v.layout, { it.label }, appearance.setLayout, tag = "layout", tagKey = { it.name })
+        AppGroup("Layout", footer = v.layout.summary + ". Settings uses it now; other screens adopt it as they move to the shared components.") {
+            row { ChoiceRow("Group style", "How rows are grouped on a page", Icons.Outlined.Dashboard, Accent.INFO) {
+                GroupStyleChoice(v.layout, appearance.setLayout)
             } }
-        }
-        AppGroup("Icon style", footer = v.icons.summary + ".") {
-            row(leading = false) { ContentRow {
+            row { ChoiceRow("Icon style", v.icons.summary, Icons.Outlined.Interests, Accent.SUCCESS) {
                 ChoiceGroup(IconStyle.entries, v.icons, { it.label }, appearance.setIcons, tag = "icons", tagKey = { it.name })
             } }
         }
+        AppGroup("Preview", footer = "Example rows only. They show the current choices and do nothing.") {
+            row { InfoRow("Example · reminder", "Every 3 h", Icons.Outlined.Notifications, Accent.PRIMARY) }
+            row { InfoRow("Example · storage", "Fridge 4 d", Icons.Outlined.AcUnit, Accent.ALT) }
+            row { InfoRow("Example · backup", "Saved", Icons.Outlined.CheckCircle, Accent.SUCCESS) }
+            row { InfoRow("Example · warning", "Due soon", Icons.Outlined.WarningAmber, Accent.WARNING) }
+        }
     }
 }
-

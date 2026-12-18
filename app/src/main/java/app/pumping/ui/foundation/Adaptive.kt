@@ -22,15 +22,28 @@ import androidx.compose.ui.unit.dp
 enum class WidthClass { COMPACT, MEDIUM, EXPANDED }
 
 @Immutable
-data class WindowSpace(val width: Dp, val height: Dp) {
+data class WindowSpace(val width: Dp, val height: Dp, val fontScale: Float = 1f) {
     val widthClass = when { width < 600.dp -> WidthClass.COMPACT; width < 840.dp -> WidthClass.MEDIUM; else -> WidthClass.EXPANDED }
     /** Short windows (landscape phones, split screen): compact chrome, scroll whole pages. */
     val short = height < 480.dp
-    /** Enough room for list and detail side by side with readable widths in both panes. */
-    val twoPane = width >= TwoPaneMinWidth
+    /** Enough room for list and detail side by side with readable widths in both panes, at this font scale. */
+    val twoPane = twoPaneFits(width, fontScale)
 }
 
+/** Minimum width for two panes at font scale 1.0. Larger text needs proportionally more room (followup 16). */
 val TwoPaneMinWidth = 700.dp
+
+/**
+ * Two panes need room for a list pane of at least 300dp and a detail pane of at least 400dp, both scaled by the font
+ * scale (text, not icons, dominates row width), so large text falls back to one pane instead of wrapping every row.
+ */
+fun twoPaneFits(width: Dp, fontScale: Float): Boolean = width >= TwoPaneMinWidth * maxOf(1f, fontScale)
+
+/** List pane width: a readable share of the window, at least 300dp (scaled by font) and never more than 45%. */
+fun listPaneWidth(width: Dp, fontScale: Float): Dp {
+    val f = maxOf(1f, fontScale)
+    return (width * 0.38f).coerceIn(300.dp * f, 400.dp * f).coerceAtMost(width * 0.45f)
+}
 
 val LocalWindowSpace = compositionLocalOf<WindowSpace?> { null }
 
@@ -38,14 +51,15 @@ val LocalWindowSpace = compositionLocalOf<WindowSpace?> { null }
 @Composable
 fun ProvideWindowSpace(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     BoxWithConstraints(modifier) {
-        CompositionLocalProvider(LocalWindowSpace provides WindowSpace(maxWidth, maxHeight), content = content)
+        val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+        CompositionLocalProvider(LocalWindowSpace provides WindowSpace(maxWidth, maxHeight, fontScale), content = content)
     }
 }
 
 /** The measured window space, or the configuration's screen size outside a shell (previews, tests). */
 @Composable
 fun rememberWindowSpace(): WindowSpace = LocalWindowSpace.current
-    ?: LocalConfiguration.current.let { WindowSpace(it.screenWidthDp.dp, it.screenHeightDp.dp) }
+    ?: LocalConfiguration.current.let { WindowSpace(it.screenWidthDp.dp, it.screenHeightDp.dp, androidx.compose.ui.platform.LocalDensity.current.fontScale) }
 
 /** Caps readable content width and centers it, so small controls are never stretched edge to edge on wide windows. */
 @Composable
@@ -56,7 +70,7 @@ fun AdaptivePane(maxWidth: Dp = 640.dp, modifier: Modifier = Modifier, content: 
 }
 
 /**
- * List/detail. With room for two panes (measured width ≥ [TwoPaneMinWidth]) both are shown, the list at a readable
+ * List/detail. With room for two panes ([twoPaneFits]: measured width and font scale) both are shown, the list at a readable
  * fixed share; otherwise one pane at a time: the detail when [showDetail], else the list. The caller owns selection
  * state, so resizing or rotating keeps the same selection and Back behavior (Back closes the detail first on phones).
  */
@@ -69,9 +83,10 @@ fun ListDetail(
 ) {
     BoxWithConstraints(modifier.fillMaxSize()) {
         val width = maxWidth
-        val twoPane = width >= TwoPaneMinWidth
+        val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+        val twoPane = twoPaneFits(width, fontScale)
         if (twoPane) Row(Modifier.fillMaxSize().testTag("list-detail-two-pane")) {
-            Box(Modifier.width((width * 0.38f).coerceIn(300.dp, 400.dp)).fillMaxHeight().testTag("list-pane")) { list(true) }
+            Box(Modifier.width(listPaneWidth(width, fontScale)).fillMaxHeight().testTag("list-pane")) { list(true) }
             VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Box(Modifier.weight(1f).fillMaxHeight().testTag("detail-pane")) { detail(true) }
         } else Box(Modifier.fillMaxSize().testTag("list-detail-single-pane")) { if (showDetail) detail(false) else list(false) }

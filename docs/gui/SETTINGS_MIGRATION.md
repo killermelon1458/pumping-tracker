@@ -19,8 +19,8 @@ The last column records each checkpoint's local commit, which is also its rollba
 | # | Checkpoint | Status | Commit |
 |---|---|---|---|
 | 0 | Documentation reconciliation and this inventory | Complete | `edba1fe` |
-| 1 | Orthogonal appearance architecture (mode, palette, light surface, group style, icon style) | Complete | this commit |
-| 2 | Self-demonstrating Appearance page; font-aware two-pane Settings | Planned | |
+| 1 | Orthogonal appearance architecture (mode, palette, light surface, group style, icon style) | Complete | `2eb1858` |
+| 2 | Self-demonstrating Appearance page; font-aware two-pane Settings | Complete | this commit |
 | 3 | Permanent development Component Gallery and separate tracking playground | Planned | |
 | 4 | Synchronization reachable from Settings, intact (same activity, runtime, authorization) | Planned | |
 | 5 | Synchronization presentation refinement with shared components | Planned | |

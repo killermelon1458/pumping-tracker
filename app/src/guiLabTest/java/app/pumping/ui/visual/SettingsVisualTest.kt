@@ -11,6 +11,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
 import app.pumping.data.Settings
 import app.pumping.ui.foundation.GroupLayout
+import app.pumping.ui.foundation.IconStyle
 import app.pumping.ui.foundation.LightSurface
 import app.pumping.ui.foundation.ProductPalette
 import app.pumping.ui.foundation.ThemeMode
@@ -74,5 +75,30 @@ class SettingsVisualTest {
     @Test fun expandedTwoPaneLightStandardFlow() {
         settings(AppearanceChoice(ThemeMode.LIGHT, GroupLayout.CONTINUOUS, LightSurface.STANDARD))
         compose.verifyVisual("settings-expanded-light-standard-flow")
+    }
+
+    // Followup 16: the self-demonstrating Appearance page across palette, icon style, group style and effective mode.
+    @Config(qualifiers = "w411dp-h1500dp-xhdpi")
+    @Test fun appearanceFullDarkTealMonochromeHarmony() {
+        settings(AppearanceChoice(ThemeMode.DARK, GroupLayout.HYBRID, LightSurface.PAPER, ProductPalette.TEAL, IconStyle.MONOCHROME), page = APPEARANCE_PAGE)
+        compose.verifyVisual("settings-appearance-full-dark-teal-mono-harmony")
+    }
+
+    @Config(qualifiers = "w411dp-h1500dp-xhdpi")
+    @Test fun appearanceFullLightBlueColorfulFlow() {
+        settings(AppearanceChoice(ThemeMode.LIGHT, GroupLayout.CONTINUOUS, LightSurface.MIST, ProductPalette.BLUE, IconStyle.COLORFUL), page = APPEARANCE_PAGE)
+        compose.verifyVisual("settings-appearance-full-light-blue-colorful-flow")
+    }
+
+    @Config(qualifiers = "w411dp-h1500dp-xhdpi")
+    @Test fun appearanceFullLightPinkMonochromeMosaic() {
+        settings(AppearanceChoice(ThemeMode.LIGHT, GroupLayout.SEGMENTED, LightSurface.LINEN, null, IconStyle.MONOCHROME), page = APPEARANCE_PAGE)
+        compose.verifyVisual("settings-appearance-full-light-pink-mono-mosaic")
+    }
+
+    @Config(qualifiers = "w711dp-h1100dp-xhdpi")
+    @Test fun tabletPortraitFont15SinglePane() {
+        settings(AppearanceChoice(), scale = 1.5f)
+        compose.verifyVisual("settings-w711-font15-dark")
     }
 }

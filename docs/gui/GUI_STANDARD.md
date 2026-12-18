@@ -55,6 +55,8 @@ Never keep two production implementations of one role.
 
 ### Goal 2: Adaptive layouts based on available window space
 
+**Two panes and font scale (followup 16):** list/detail uses two panes only when the measured width is at least 700 dp × max(1, font scale). The list pane is 38 % of the width, between 300 and 400 dp × font scale and at most 45 %. Example: tablet portrait (≈711 dp) at font 1.5 uses one pane; landscape (≈1138 dp) keeps two (`twoPaneFits`, `TwoPanePolicyTest`).
+
 Layout decisions come from the space the window actually has. They never come from the device model.
 
 **Acceptance criteria**
@@ -173,6 +175,14 @@ Connected choices must never break a word in the middle, clip, truncate, hyphena
 4. **Vertical list:** one option per full-width row, with connected outer corners.
 
 Each arrangement is tried first with the selection check reserved in every cell, then without it, before falling back to the next arrangement. Selection is shown by the filled container (plus the check where reserved) and by radio semantics, never by text color alone. Semantics: `selectableGroup` with `Role.RadioButton` on each option.
+
+### Appearance choice controls (followup 16)
+
+- **Mode and icon style** (2–3 short options): a connected `ChoiceGroup`.
+- **Palette:** `PaletteSwatches`, swatches in the palette's accent with names.
+- **Light surface:** `LightSurfaceRows`, selectable rows, each with a sample of the surface.
+- **Group style:** `GroupStyleChoice`, a miniature of each geometry.
+- **Fallback:** when measured labels do not fit, swatches and miniatures fall back to full rows. A 2×2 connected grid is not used as a normal presentation.
 
 ## 4. Theme and contrast (adopted)
 
