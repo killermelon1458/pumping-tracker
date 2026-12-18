@@ -159,6 +159,33 @@ class SettingsContentColorTest {
 }
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w411dp-h891dp")
+class AppPageContentColorTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    /** 1.6.35-gui (staged, not delivered) defect PT-0038: AppPage in a host with no Surface (the Synchronization
+     *  activity) drew its title and Back arrow black on the dark background. */
+    @Test fun appPageSuppliesTheContentColorWithoutAnOuterSurface() {
+        val dark = androidx.compose.runtime.mutableStateOf(true)
+        var seen: androidx.compose.ui.graphics.Color? = null
+        var expected: androidx.compose.ui.graphics.Color? = null
+        compose.setContent {
+            app.pumping.ui.foundation.AppTheme(ProductPalette.PINK, dark.value) {
+                app.pumping.ui.foundation.AppPage("Probe", androidx.compose.foundation.rememberScrollState(), {}) {
+                    seen = androidx.compose.material3.LocalContentColor.current
+                    expected = androidx.compose.material3.MaterialTheme.colorScheme.onBackground
+                }
+            }
+        }
+        for (d in listOf(true, false)) {
+            compose.runOnIdle { dark.value = d }
+            compose.waitForIdle()
+            assertEquals("content color, dark=$d", expected, seen)
+        }
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w1138dp-h712dp")
 class AppShellExpandedTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()

@@ -63,6 +63,9 @@ fun AppPage(
 ) {
     val t = LocalAppTokens.current
     val largeText = LocalDensity.current.fontScale >= 1.3f
+    // The page paints its own background, so it also supplies the matching content color: a host without a
+    // Surface (a standalone activity such as Synchronization) would otherwise draw titles and icons black (PT-0038).
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).then(if (insets) Modifier.systemBarsPadding() else Modifier)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (onBack != null) IconButton(onBack, Modifier.testTag(backTag)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
@@ -83,6 +86,7 @@ fun AppPage(
                 )
             }
         }
+    }
     }
 }
 
