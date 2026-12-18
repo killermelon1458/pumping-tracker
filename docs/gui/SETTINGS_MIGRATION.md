@@ -20,12 +20,12 @@ The last column records each checkpoint's local commit, which is also its rollba
 |---|---|---|---|
 | 0 | Documentation reconciliation and this inventory | Complete | `edba1fe` |
 | 1 | Orthogonal appearance architecture (mode, palette, light surface, group style, icon style) | Complete | `2eb1858` |
-| 2 | Self-demonstrating Appearance page; font-aware two-pane Settings | Complete | this commit |
+| 2 | Self-demonstrating Appearance page; font-aware two-pane Settings | Complete | `bbc82bf` |
 | 3 | Permanent development Component Gallery and separate tracking playground | Done | `2cc612e` |
 | 4 | Synchronization reachable from Settings, intact (same activity, runtime, authorization) | Done | `bf58271` |
 | 5 | Synchronization presentation refinement with shared components | Done | `e66c433` |
 | 6 | All remaining Profile features in Settings; "OG Profile" comparison shortcut; route parity | Done | `462353e` |
-| 7 | Integrated qualification, documentation, one owner-review APK | Planned | |
+| 7 | Integrated qualification, documentation, one owner-review APK | Done: **1.6.37-gui / 64** delivered | `001984a` (build); fixes `da7d138`, `5414fdf` |
 
 ## 2. Inventory of Profile (source: `ui/ProfileScreen.kt`, `BackupControls.kt`, `ObservabilityControls.kt` at `94046ee`)
 
@@ -156,3 +156,23 @@ Every row of the §2 inventory is reachable from Settings with Profile's own han
 Tests (`SettingsRouteParityTest`): the matrix of rows to sheets and actions, inline preferences writing the same keys
 to a real isolated store, and a source check that Profile and Settings use the same functions and that Settings opens
 every sheet Profile opens. Visual: `settings-root-full-dark` (whole list), `settings-units-light-mosaic`.
+
+## Integrated qualification (CP7)
+
+- **Delivered for owner review:** 1.6.37-gui / code 64, built from `001984a`. Its BUILD_INFO records the checks run.
+- **Superseded during qualification:** both stay staged and immutable; neither was delivered.
+
+  | Build | Found | Fix |
+  |---|---|---|
+  | 1.6.35-gui / 62 | PT-0038: the Synchronization title and Back arrow were black in dark mode | `AppPage` now supplies its content color, so every host gets the right color (`da7d138`) |
+  | 1.6.36-gui / 63 | PT-0039: a same-session benchmark against 1.6.34 showed slower Pump/Feeding scrolling. Bisected to CP4, where a once-a-second clock read in `PumpingRoot` recomposed the root every second | The read is now `derivedStateOf` (`5414fdf`) |
+
+- **Device-test corrections (test-only commits):**
+
+  | Commit | Correction |
+  |---|---|
+  | `273acfe` | The sync route test runs only with synchronization off and Remote unauthorized |
+  | `e40677f` | The tours match the migrated Settings |
+  | `fb26b72`, `d86bb64` | The Settings tour waits for stored display modes and for dialog dismissal |
+
+- **Lesson:** device screenshots and a same-session A/B benchmark found what unit tests and Robolectric visual references could not: the window content color, and recomposition cost. Keep both in every GUI qualification.

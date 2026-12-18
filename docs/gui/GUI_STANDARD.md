@@ -229,3 +229,9 @@ A second product, for example Elimination Tracker, reuses `ui.foundation` and `u
 - its own application ID, signing identity, storage (Room/DataStore) and synchronization domain.
 
 Pumping-specific entities never enter the foundation or shell packages. Configurable tab visibility and order will be a local setting keyed by destination ID. **Hiding a destination never stops synchronization and never deletes data.**
+
+## Hosting and recomposition rules (followup 16)
+
+- A page that paints its own background also supplies the matching content color. `AppPage` does so (PT-0037, PT-0038), so it renders correctly in any host, including standalone activities without a Surface.
+- Do not read frequently changing state (the once-a-second clock, live sync status) in the root or shell scope. Read it inside the screen that shows it, or through `derivedStateOf` when a root-level summary needs it (PT-0039).
+- GUI qualification includes device screenshots in dark and light, and a same-session alternating benchmark against the previous delivered build.
