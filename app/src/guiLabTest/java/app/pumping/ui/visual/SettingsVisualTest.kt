@@ -16,6 +16,9 @@ import app.pumping.ui.foundation.LightSurface
 import app.pumping.ui.foundation.ProductPalette
 import app.pumping.ui.foundation.ThemeMode
 import app.pumping.ui.pumpingSettingsSections
+import app.pumping.ui.PumpingSettingsHooks
+import app.pumping.ui.PreferenceActions
+import app.pumping.ui.SettingsSyncRows
 import app.pumping.ui.shell.*
 import java.util.Locale
 import java.util.TimeZone
@@ -44,6 +47,17 @@ class SettingsVisualTest {
 
     @After fun restore() { TimeZone.setDefault(zone); Locale.setDefault(locale) }
 
+    /** Every real section (synthetic handlers; nothing runs in a capture). Fixed footer: no version in references. */
+    private val hooks by lazy {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        PumpingSettingsHooks(
+            prefs = PreferenceActions(app.pumping.data.SettingsStore(context)) {},
+            backupPage = {}, diagnosticsPage = {}, designLab = { _ -> },
+            sync = SettingsSyncRows(true, "Sync off", 0) {},
+            footer = "Pumping 0.0.0 · Local-first · Free · No ads",
+        )
+    }
+
     private fun settings(choice: AppearanceChoice, page: String? = null, scale: Float = 1f) = compose.setContent {
         val d = LocalDensity.current
         CompositionLocalProvider(LocalDensity provides Density(d.density, scale)) {
@@ -51,13 +65,25 @@ class SettingsVisualTest {
             AppShell(ShellIdentity("Pumping", ProductPalette.PINK),
                 listOf(ShellDestination("pump", "Pump", { Icon(Icons.Outlined.Star, "Pump") }) {}),
                 state, AppearanceController(choice, {}, {}, {}),
-                pumpingSettingsSections(Settings(), {}, {}, designLab = { _ -> }))
+                pumpingSettingsSections(Settings(), hooks))
         }
     }
 
     @Test fun rootDark() {
         settings(AppearanceChoice())
         compose.verifyVisual("settings-root-dark")
+    }
+
+    /** The whole Settings list: every section after the Profile migration (followup 16 CP6). */
+    @Config(qualifiers = "w411dp-h2600dp-xhdpi")
+    @Test fun rootFullDark() {
+        settings(AppearanceChoice())
+        compose.verifyVisual("settings-root-full-dark")
+    }
+
+    @Test fun unitsPageLightMosaic() {
+        settings(AppearanceChoice(ThemeMode.LIGHT, GroupLayout.SEGMENTED, LightSurface.LINEN), page = "units")
+        compose.verifyVisual("settings-units-light-mosaic")
     }
 
     @Test fun appearanceLightPaperMosaic() {

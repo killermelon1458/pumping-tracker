@@ -31,6 +31,7 @@ import app.pumping.ui.foundation.AppTheme
 import app.pumping.ui.foundation.ChoiceGroup
 import app.pumping.ui.foundation.ContentRow
 import app.pumping.ui.foundation.GroupLayout
+import app.pumping.ui.foundation.SwitchRow
 import app.pumping.ui.foundation.IconStyle
 import app.pumping.ui.foundation.ProductPalette
 import app.pumping.ui.foundation.LightSurface
@@ -69,7 +70,10 @@ internal fun SettingsHost(
                             AppGroup(section.title, footer = section.footer) {
                                 section.entries.forEach { e ->
                                     row {
-                                        NavRow(e.title, e.summary, e.icon, e.accent, tag = "settings-${e.id}", selected = e.id == shown) {
+                                        val change = e.onCheckedChange
+                                        if (change != null) Box(Modifier.testTag("settings-${e.id}")) {
+                                            SwitchRow(e.title, e.checked, change, e.summary, e.icon, e.accent)
+                                        } else NavRow(e.title, e.summary, e.icon, e.accent, tag = "settings-${e.id}", selected = e.id == shown) {
                                             if (e.action != null) e.action.invoke() else state.openPage(e.id)
                                         }
                                     }

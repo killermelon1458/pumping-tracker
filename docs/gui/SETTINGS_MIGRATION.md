@@ -23,8 +23,8 @@ The last column records each checkpoint's local commit, which is also its rollba
 | 2 | Self-demonstrating Appearance page; font-aware two-pane Settings | Complete | this commit |
 | 3 | Permanent development Component Gallery and separate tracking playground | Done | `2cc612e` |
 | 4 | Synchronization reachable from Settings, intact (same activity, runtime, authorization) | Done | `bf58271` |
-| 5 | Synchronization presentation refinement with shared components | Done | this commit |
-| 6 | Remaining Profile functions in Settings; "OG Profile" shortcut | Planned | |
+| 5 | Synchronization presentation refinement with shared components | Done | `e66c433` |
+| 6 | All remaining Profile features in Settings; "OG Profile" comparison shortcut; route parity | Done | this commit |
 | 7 | Integrated qualification, documentation, one owner-review APK | Planned | |
 
 ## 2. Inventory of Profile (source: `ui/ProfileScreen.kt`, `BackupControls.kt`, `ObservabilityControls.kt` at `94046ee`)
@@ -140,3 +140,19 @@ shows only what the runtime reports. Not changed (documented, not fixed): PT-003
 health probe, PT-0032 and PT-0030 pill semantics. The pairing QR screen and pairing approval dialog keep their earlier
 styling (separate files; a later step). Tests: `SyncPresentationTest` (Robolectric, sandboxed storage, sync off) and the
 opt-in phone-only `SettingsSyncRouteDeviceTest` (Danger zone confirmation, disclosure Cancel, screenshots).
+
+## Profile migration (CP6)
+
+Every row of the §2 inventory is reachable from Settings with Profile's own handler:
+- `PreferenceActions` (`ui/ProfileActions.kt`) is the single implementation of the unit, time-format, deep-freezer and
+  time-between-pumps writes; Profile and the Settings Units page and Deep freezer switch both call it.
+- `shareIntent`, `legalDocumentsIntent` and `developmentLaunchers` are shared by both routes.
+- Backup & restore and Diagnostics pages host the existing `BackupControls` and `ObservabilityControls` unchanged
+  (same import preview, Merge/Replace safety, exports and confirmations). Their inner presentation is still the earlier
+  cards: restyling data flows is a separate, later step (no wholesale form migration in this followup).
+- Every sheet Profile opens (`open("…")`) is opened by a Settings row; no general Delete-all exists anywhere.
+- The Profile tab is unchanged in content and handlers; Settings → Comparison → **OG Profile** selects it.
+
+Tests (`SettingsRouteParityTest`): the matrix of rows to sheets and actions, inline preferences writing the same keys
+to a real isolated store, and a source check that Profile and Settings use the same functions and that Settings opens
+every sheet Profile opens. Visual: `settings-root-full-dark` (whole list), `settings-units-light-mosaic`.

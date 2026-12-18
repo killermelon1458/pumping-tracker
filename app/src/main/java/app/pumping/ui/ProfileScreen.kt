@@ -27,6 +27,7 @@ fun ProfileScreen(
     openAppearance: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val prefs = remember(vm) { PreferenceActions(vm.store, vm::launch) }
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -35,16 +36,7 @@ fun ProfileScreen(
         item { ObservabilityControls(vm) }
         if (BuildConfig.DEBUG) {
             item {
-                val launchers = remember(context) {
-                    listOf(
-                        "Pumping Synthetic Sync" to "app.pumping.sync.preview.SecurePreviewActivity",
-                        "Pumping Transport Lab" to "app.pumping.sync.transport.TransportLabActivity",
-                    ).mapNotNull { (label, className) ->
-                        val component = ComponentName(context, className)
-                        val intent = Intent().setComponent(component)
-                        if (intent.resolveActivity(context.packageManager) != null) label to intent else null
-                    }
-                }
+                val launchers = remember(context) { developmentLaunchers(context) }
                 if (launchers.isNotEmpty()) CardBlock {
                     Text("Development tools", style = MaterialTheme.typography.titleLarge)
                     launchers.forEach { (label, intent) ->
@@ -78,28 +70,18 @@ fun ProfileScreen(
         }
         item {
             CardBlock {
-                listOf(
-                    Triple("Pumping Input Units", "pumpingInputUnit", s.pumpingInputUnit),
-                    Triple("Feeding Input Units", "feedingInputUnit", s.feedingInputUnit),
-                    Triple("Stash Input Units", "stashInputUnit", s.stashInputUnit),
-                ).forEach { (label, key, unit) ->
-                    Text(label)
-                    Column(Modifier.testTag(key)) {
-                        Choices(listOf("oz", "mL"), unit) {
-                            vm.launch { vm.store.string(key, it) }
-                        }
+                PreferenceActions.INPUT_UNITS.forEach { unit ->
+                    Text(unit.label)
+                    Column(Modifier.testTag(unit.key)) {
+                        Choices(PreferenceActions.UNITS, unit.value(s)) { prefs.inputUnit(unit.key, it) }
                     }
                 }
                 Text("Display Units")
                 Column(Modifier.testTag("display-units")) {
-                    Choices(listOf("oz", "mL"), s.displayUnit) {
-                        vm.launch { vm.store.string("displayUnit", it) }
-                    }
+                    Choices(PreferenceActions.UNITS, s.displayUnit) { prefs.displayUnit(it) }
                 }
                 Text("Time Format")
-                Choices(listOf("12h", "24h"), if (s.clock24) "24h" else "12h") {
-                    vm.launch { vm.store.bool("24h", it == "24h") }
-                }
+                Choices(listOf("12h", "24h"), if (s.clock24) "24h" else "12h") { prefs.clock24(it == "24h") }
                 TextButton({ open("reminderSettings") }) {
                     Text("Reminders · every ${s.reminderMinutes} min")
                 }
@@ -108,13 +90,13 @@ fun ProfileScreen(
                 Toggle(
                     "Deep Freezer",
                     s.deep,
-                    { vm.launch { vm.store.bool("deep", it) } },
+                    prefs::deepFreezer,
                     "Enable long-term storage location",
                 )
                 Toggle(
                     "Time between pumps",
                     s.intervals,
-                    { vm.launch { vm.store.bool("intervals", it) } },
+                    prefs::intervals,
                 )
                 // Theme now lives in Settings → Appearance (System, Light or Dark); this row routes there.
                 TextButton(openAppearance, Modifier.testTag("profile-appearance")) {
@@ -133,19 +115,7 @@ fun ProfileScreen(
             CardBlock {
                 TextButton({ open("savings") }) { Text("Savings assumptions") }
                 TextButton({ open("privacy") }) { Text("Privacy & About") }
-                TextButton({
-                    context.startActivity(
-                        Intent.createChooser(
-                            Intent(Intent.ACTION_SEND)
-                                .setType("text/plain")
-                                .putExtra(
-                                    Intent.EXTRA_TEXT,
-                                    "Pumping — a local-first Android pumping and milk inventory tracker.",
-                                ),
-                            "Share Pumping",
-                        )
-                    )
-                }) {
+                TextButton({ context.startActivity(shareIntent()) }) {
                     Text("Share with Friends")
                 }
             }
@@ -153,7 +123,7 @@ fun ProfileScreen(
         item {
             CardBlock {
                 TextButton(onClick = {
-                    context.startActivity(Intent(context, app.pumping.legal.LegalDocumentsActivity::class.java))
+                    context.startActivity(legalDocumentsIntent(context))
                 }) { Text("Terms & Privacy") }
             }
         }

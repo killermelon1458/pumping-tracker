@@ -106,7 +106,8 @@ class AppearanceController(
 
 /**
  * A Settings row supplied by the product. Exactly one of [page] (a page the shell shows, beside the list on wide
- * windows) or [action] (opens an existing feature) is set. Rows must lead somewhere real: no placeholders.
+ * windows), [action] (opens an existing feature) or [onCheckedChange] (an inline on/off preference showing [checked])
+ * is set. Rows must lead somewhere real: no placeholders.
  */
 @Immutable
 class SettingsEntry(
@@ -117,7 +118,13 @@ class SettingsEntry(
     val accent: Accent = Accent.PRIMARY,
     val action: (() -> Unit)? = null,
     val page: (@Composable (onBack: (() -> Unit)?) -> Unit)? = null,
-) { init { require((action == null) != (page == null)) { "Settings entry $id needs exactly one of page or action" } } }
+    val checked: Boolean = false,
+    val onCheckedChange: ((Boolean) -> Unit)? = null,
+) {
+    init {
+        require(listOfNotNull(action, page, onCheckedChange).size == 1) { "Settings entry $id needs exactly one of page, action or switch" }
+    }
+}
 
 @Immutable
 class SettingsSection(val title: String, val entries: List<SettingsEntry>, val footer: String? = null)

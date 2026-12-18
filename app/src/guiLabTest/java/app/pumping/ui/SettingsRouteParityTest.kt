@@ -7,6 +7,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import app.pumping.BuildConfig
@@ -17,7 +18,12 @@ import app.pumping.ui.shell.AppearanceController
 import app.pumping.ui.shell.ShellDestination
 import app.pumping.ui.shell.rememberShellState
 import java.io.File
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -37,15 +43,87 @@ class SettingsRouteParityTest {
     private val opened = mutableListOf<String>()
     private var activityStarts = 0
 
-    private fun settings(sync: SettingsSyncRows) {
+    private fun settings(sync: SettingsSyncRows) = shell { pumpingSettingsSections(Settings(), { opened += it }, {}, null, sync) }
+
+    private fun shell(sections: @androidx.compose.runtime.Composable () -> List<app.pumping.ui.shell.SettingsSection>) {
         compose.setContent {
             val state = rememberShellState("only")
             AppShell(PUMPING_IDENTITY, listOf(ShellDestination("only", "Only", { Icon(Icons.Outlined.Star, "Only") }) { scope ->
                 Text("content"); scope.SettingsAction()
-            }), state, AppearanceController(AppearanceChoice(), {}, {}, {}),
-                pumpingSettingsSections(Settings(), { opened += it }, {}, null, sync))
+            }), state, AppearanceController(AppearanceChoice(), {}, {}, {}), sections())
         }
         compose.onNodeWithTag("settings-entry").performClick()
+    }
+
+    // ---------- CP6: every Profile feature through Settings, with Profile's own handlers ----------
+
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+    private val file = File.createTempFile("parity", ".preferences_pb").also { it.delete() }
+    private val store by lazy {
+        app.pumping.data.SettingsStore(compose.activity,
+            isolatedStore = androidx.datastore.preferences.core.PreferenceDataStoreFactory.create(scope = scope) { file })
+    }
+    @org.junit.After fun cleanUp() { scope.cancel(); file.delete() }
+    private fun kotlinx.coroutines.CoroutineScope.cancel() = coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    private fun stored() = kotlinx.coroutines.runBlocking { store.settings.first() }
+    private val actions = mutableListOf<String>()
+
+    private fun fullSettings() {
+        val prefs = PreferenceActions(store) { block -> kotlinx.coroutines.runBlocking { block() } }
+        shell {
+            val s by store.settings.collectAsState(Settings())
+            pumpingSettingsSections(s, PumpingSettingsHooks(
+                open = { opened += it }, profile = { actions += "profile" }, prefs = prefs,
+                backupPage = { Text("backup page body") }, diagnosticsPage = { Text("diagnostics page body") },
+                share = { actions += "share" }, legal = { actions += "legal" },
+                devTools = listOf("Pumping Synthetic Sync" to { actions += "synthetic" }),
+                sync = SettingsSyncRows(true, null, 0) { actions += "sync-activity" },
+            ))
+        }
+    }
+
+    /** Parity matrix (docs/gui/SETTINGS_MIGRATION.md §2): each Profile item reaches the same sheet or handler. */
+    @Test fun everyProfileFeatureIsReachableFromSettings() {
+        fullSettings()
+        val sheets = listOf("reminders" to "reminderSettings", "feeding-reminders" to "feedingReminder", "journey" to "goal",
+            "storage" to "storage", "pumps" to "pumps", "formulas" to "formulas", "parts" to "parts", "savings" to "savings",
+            "sync-review" to "sync", "privacy" to "privacy")
+        sheets.forEach { (row, _) -> tap("settings-$row") }
+        assertEquals(sheets.map { it.second }, opened)
+        listOf("legal", "share", "profile", "sync", "dev-pumping-synthetic-sync").forEach { tap("settings-$it") }
+        assertEquals(listOf("legal", "share", "profile", "sync-activity", "synthetic"), actions)
+        tap("settings-backup"); compose.onNodeWithText("backup page body").assertExists()
+    }
+
+    @Test fun inlinePreferencesWriteTheSameKeysAsProfile() {
+        fullSettings()
+        assertFalse(stored().deep)
+        tap("settings-deep")
+        compose.waitUntil(5_000) { stored().deep }
+        tap("settings-units")
+        tap("units-pumpingInputUnit-mL"); tap("units-display-mL"); tap("units-clock-24h"); tap("switch-Time between pumps")
+        compose.waitUntil(5_000) { stored().let { it.pumpingInputUnit == "mL" && it.displayUnit == "mL" && it.clock24 } }
+        val after = stored()
+        assertEquals("oz", after.feedingInputUnit) // untouched keys stay
+        assertNotEquals(Settings().intervals, after.intervals)
+    }
+
+    /** Profile calls the same shared functions; every sheet Profile opens is reachable from Settings; no Delete-all. */
+    @Test fun profileAndSettingsShareHandlersAndOfferNoDeleteAll() {
+        val ui = listOf(File("src/main/java/app/pumping/ui"), File("app/src/main/java/app/pumping/ui")).first { it.isDirectory }
+        val profile = File(ui, "ProfileScreen.kt").readText().substringBefore("fun GoalEditor")
+        val root = File(ui, "Root.kt").readText()
+        val settings = root.substringAfter("fun pumpingSettingsSections(s: Settings, h: PumpingSettingsHooks)").substringBefore("/** Pumping's product identity")
+        listOf("prefs.inputUnit", "prefs.displayUnit", "prefs.clock24", "prefs::deepFreezer", "prefs::intervals", "shareIntent()",
+            "legalDocumentsIntent(context)", "developmentLaunchers(context)", "BackupControls(vm)", "ObservabilityControls(vm)")
+            .forEach { assertTrue("Profile uses $it", it in profile) }
+        listOf("shareIntent()", "legalDocumentsIntent(context)", "developmentLaunchers(context)", "BackupPage(vm", "DiagnosticsPage(vm",
+            "PreferenceActions(vm.store, vm::launch)").forEach { assertTrue("Settings uses $it", it in root) }
+        val profileSheets = Regex("""open\("(\w+)"\)""").findAll(profile).map { it.groupValues[1] }.toSet()
+        val settingsSheets = Regex("""open\("(\w+)"\)""").findAll(settings).map { it.groupValues[1] }.toSet()
+        assertEquals("Profile sheets missing from Settings", emptySet<String>(), profileSheets - settingsSheets)
+        val pages = File(ui, "SettingsPages.kt").readText()
+        assertFalse(Regex("(?i)delete (all|every)").containsMatchIn(settings + pages))
     }
 
     private fun tap(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()

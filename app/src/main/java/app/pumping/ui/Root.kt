@@ -152,10 +152,23 @@ fun PumpingRoot(vm: PumpViewModel) {
             }
         },
     )
-    val settingsSections = pumpingSettingsSections(s, { sheet = it }, { shell.select(DESTINATION_PROFILE) },
-        if (designLabAvailable) ({ entry: String -> designLab = entry }) else null,
+    val prefs = remember(vm) { PreferenceActions(vm.store, vm::launch) }
+    val devTools = remember(context) { developmentLaunchers(context).map { (label, intent) -> label to { context.startActivity(intent) } } }
+    val settingsSections = pumpingSettingsSections(s, PumpingSettingsHooks(
+        open = { sheet = it },
+        profile = { shell.select(DESTINATION_PROFILE) },
+        prefs = prefs,
+        backupPage = { onBack -> BackupPage(vm, onBack) },
+        diagnosticsPage = { onBack -> DiagnosticsPage(vm, onBack) },
+        share = { context.startActivity(shareIntent()) },
+        legal = { context.startActivity(legalDocumentsIntent(context)) },
+        devTools = devTools,
+        designLab = if (designLabAvailable) ({ entry: String -> designLab = entry }) else null,
         // The same activity, controller and authorization as Profile's Synchronization button (followup 16 CP4).
-        SettingsSyncRows(BuildConfig.TRACKING_SYNC, compactSyncLabel(syncStatus, now, s), conflicts.size) { context.startActivity(trackingSyncIntent(context)) })
+        sync = SettingsSyncRows(BuildConfig.TRACKING_SYNC, compactSyncLabel(syncStatus, now, s), conflicts.size) {
+            context.startActivity(trackingSyncIntent(context))
+        },
+    ))
     AppShell(PUMPING_IDENTITY, destinations, shell, appearance, settingsSections) {
         if (sheet.isNotEmpty())
             Dialog(
@@ -262,6 +275,26 @@ const val DESTINATION_STASH = "stash"
 const val DESTINATION_STATS = "stats"
 const val DESTINATION_PROFILE = "profile"
 
+
+/**
+ * Everything the Settings rows need from the app, so the section builder stays a plain function (tests pass fakes).
+ * Every handler is the one Profile ("OG Profile") uses; Settings duplicates access only.
+ */
+class PumpingSettingsHooks(
+    val open: (String) -> Unit = {},
+    val profile: () -> Unit = {},
+    val prefs: PreferenceActions? = null,
+    val backupPage: (@Composable (onBack: (() -> Unit)?) -> Unit)? = null,
+    val diagnosticsPage: (@Composable (onBack: (() -> Unit)?) -> Unit)? = null,
+    val share: () -> Unit = {},
+    val legal: () -> Unit = {},
+    val devTools: List<Pair<String, () -> Unit>> = emptyList(),
+    val designLab: ((String) -> Unit)? = null,
+    val sync: SettingsSyncRows? = null,
+    /** About footer; tests pass a fixed text so references do not depend on the version name. */
+    val footer: String = aboutFooter(),
+)
+
 /**
  * Synchronization entry points, shared with Profile: [runtime] is true when the build includes the tracking
  * synchronization activity ([openActivity] starts it); otherwise only conflict review exists. [status] is the same real
@@ -269,24 +302,42 @@ const val DESTINATION_PROFILE = "profile"
  */
 class SettingsSyncRows(val runtime: Boolean, val status: String?, val conflicts: Int, val openActivity: () -> Unit)
 
+/** Compatibility overload for callers that predate [PumpingSettingsHooks]. */
+fun pumpingSettingsSections(s: Settings, open: (String) -> Unit, profile: () -> Unit, designLab: ((String) -> Unit)?,
+                            sync: SettingsSyncRows? = null) =
+    pumpingSettingsSections(s, PumpingSettingsHooks(open, profile, designLab = designLab, sync = sync))
+
 /**
- * Pumping's Settings rows (the shell adds Display → Appearance first). Rows lead only to features that exist today;
- * [open] opens one of the existing sheets. Synchronization opens the same activity and sheet as Profile.
+ * Pumping's Settings rows (the shell adds Display → Appearance first): every Profile feature, grouped by purpose
+ * (followup 16; docs/gui/SETTINGS_MIGRATION.md §3). Rows lead only to features that exist; sheets are the existing ones.
  */
-fun pumpingSettingsSections(
-    s: Settings, open: (String) -> Unit, profile: () -> Unit, designLab: ((String) -> Unit)?, sync: SettingsSyncRows? = null,
-) = buildList {
-    add(SettingsSection("Tracking", listOf(
+fun pumpingSettingsSections(s: Settings, h: PumpingSettingsHooks) = buildList {
+    val open = h.open
+    add(SettingsSection("Tracking", listOfNotNull(
+        h.prefs?.let { prefs -> SettingsEntry("units", "Units & time format",
+            "Entry ${s.pumpingInputUnit} · display ${s.displayUnit} · ${if (s.clock24) "24h" else "12h"}", Icons.Outlined.Straighten,
+            page = { onBack -> UnitsPage(s, prefs, onBack) }) },
         SettingsEntry("reminders", "Pumping reminders", "Every ${s.reminderMinutes} min", Icons.Outlined.Notifications, action = { open("reminderSettings") }),
         SettingsEntry("feeding-reminders", "Feeding reminders", "Automatic feeding reminder options", Icons.Outlined.Alarm, action = { open("feedingReminder") }),
+    )))
+    add(SettingsSection("Journey", listOf(
+        SettingsEntry("journey", "Journey & goal", listOfNotNull(s.child.ifBlank { null }, s.goalEnd.ifBlank { null }?.let { "Goal $it" })
+            .joinToString(" · ").ifBlank { "Name and goal date" }, Icons.Outlined.Flag, Accent.ALT, action = { open("goal") }),
+    )))
+    add(SettingsSection("Stash", listOfNotNull(
         SettingsEntry("storage", "Storage durations", "Fridge ${s.fridgeDays} d · Freezer ${s.freezerDays} d", Icons.Outlined.AcUnit, Accent.ALT, action = { open("storage") }),
-        SettingsEntry("profile", "Units, time format and more", "Opens the Profile tab", Icons.Outlined.Person, action = profile),
+        h.prefs?.let { SettingsEntry("deep", "Deep freezer", "Enable long-term storage location", Icons.Outlined.Kitchen, Accent.ALT,
+            checked = s.deep, onCheckedChange = it::deepFreezer) },
     )))
     add(SettingsSection("Equipment", listOf(
         SettingsEntry("pumps", "My pumps", null, Icons.Outlined.WaterDrop, action = { open("pumps") }),
         SettingsEntry("formulas", "My formulas", null, Icons.Outlined.LocalDrink, action = { open("formulas") }),
         SettingsEntry("parts", "Pump parts reminder", null, Icons.Outlined.Build, action = { open("parts") }),
     )))
+    add(SettingsSection("Statistics", listOf(
+        SettingsEntry("savings", "Savings assumptions", "Formula cost used for savings", Icons.Outlined.Savings, Accent.SUCCESS, action = { open("savings") }),
+    )))
+    val sync = h.sync
     if (sync != null) add(SettingsSection("Synchronization", if (sync.runtime) listOf(
         SettingsEntry("sync", "Synchronization", sync.status ?: "Pairing, connections and relay", Icons.Outlined.Sync, Accent.INFO,
             action = sync.openActivity),
@@ -298,15 +349,33 @@ fun pumpingSettingsSections(
             if (sync.conflicts > 0) "${sync.conflicts} to review" else null, Icons.Outlined.RuleFolder,
             if (sync.conflicts > 0) Accent.WARNING else Accent.INFO, action = { open("sync") }),
     )))
+    h.backupPage?.let { add(SettingsSection("Data", listOf(
+        SettingsEntry("backup", "Backup & restore", "Import and export your records", Icons.Outlined.SettingsBackupRestore, Accent.SUCCESS, page = it),
+    ))) }
+    h.diagnosticsPage?.let { add(SettingsSection("Diagnostics", listOf(
+        SettingsEntry("diagnostics", "Diagnostics", "Local logs for troubleshooting", Icons.Outlined.BugReport, Accent.NEUTRAL, page = it),
+    ))) }
     add(SettingsSection("About", listOf(
         SettingsEntry("privacy", "Privacy & About", null, Icons.Outlined.PrivacyTip, Accent.NEUTRAL, action = { open("privacy") }),
+        SettingsEntry("legal", "Terms & Privacy", "Terms of Service and Privacy Policy", Icons.Outlined.Gavel, Accent.NEUTRAL, action = h.legal),
+        SettingsEntry("share", "Share Pumping", null, Icons.Outlined.Share, Accent.NEUTRAL, action = h.share),
+    ), footer = h.footer))
+    add(SettingsSection("Comparison", listOf(
+        SettingsEntry("profile", "OG Profile", "The original Profile tab, kept for comparison", Icons.Outlined.Person, Accent.NEUTRAL, action = h.profile),
     )))
-    if (designLab != null) add(SettingsSection("Development", listOf(
-        SettingsEntry("gallery", "Component gallery", "Every shared component and state, in the current appearance",
-            Icons.Outlined.Widgets, Accent.INFO, action = { designLab("gallery") }),
-        SettingsEntry("playground", "Tracking playground (simulated)", "Real Pump and Feeding screens over synthetic records. Changes nothing.",
-            Icons.Outlined.Science, Accent.WARNING, action = { designLab("playground") }),
-    ), footer = "GUI development builds only."))
+    val dev = buildList {
+        h.designLab?.let { lab ->
+            add(SettingsEntry("gallery", "Component gallery", "Every shared component and state, in the current appearance",
+                Icons.Outlined.Widgets, Accent.INFO, action = { lab("gallery") }))
+            add(SettingsEntry("playground", "Tracking playground (simulated)", "Real Pump and Feeding screens over synthetic records. Changes nothing.",
+                Icons.Outlined.Science, Accent.WARNING, action = { lab("playground") }))
+        }
+        h.devTools.forEach { (label, launch) ->
+            add(SettingsEntry("dev-" + label.lowercase().replace(' ', '-'), label, "Debug tool", Icons.Outlined.Construction, Accent.WARNING, action = launch))
+        }
+    }
+    if (dev.isNotEmpty()) add(SettingsSection("Development", dev,
+        footer = if (h.designLab != null) "GUI development builds only." else "Debug builds only."))
 }
 
 /** Pumping's product identity: its name and build-time default palette (another product configures its own). */

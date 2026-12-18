@@ -51,14 +51,25 @@ The shell (`AppShell`) contains nothing specific to pumping.
 
 ## Settings content (Pumping)
 
-| Section | Row | Leads to |
-|---|---|---|
-| Display | Appearance | Real Appearance page (shell) |
-| Tracking | Pumping reminders · Feeding reminders · Storage durations | Existing sheets (`reminderSettings`, `feedingReminder`, `storage`) |
-| Tracking | Units, time format and more | Selects the Profile tab (those controls live there until Phase 4) |
-| Equipment | My pumps · My formulas · Pump parts reminder | Existing sheets |
-| About | Privacy & About | Existing sheet |
-| Development (GUI development builds only) | Component gallery · Tracking playground (simulated) | Followup 16 CP3: the permanent gallery and the synthetic tracking playground ([DESIGN_LAB.md](DESIGN_LAB.md)). They change nothing in the app |
+Since followup 16 CP6 Settings holds every Profile feature. The authoritative structure, the Profile inventory and
+the route-parity matrix are in [SETTINGS_MIGRATION.md](SETTINGS_MIGRATION.md) §2–§3. Summary:
+
+| Section | Rows |
+|---|---|
+| Display | Appearance (shell page) |
+| Tracking | Units & time format (page) · Pumping reminders · Feeding reminders |
+| Journey | Journey & goal |
+| Stash | Storage durations · Deep freezer (inline switch) |
+| Equipment | My pumps · My formulas · Pump parts reminder |
+| Statistics | Savings assumptions |
+| Synchronization | Synchronization (activity) · Conflict review |
+| Data | Backup & restore (page hosting the existing `BackupControls`) |
+| Diagnostics | Diagnostics (page hosting the existing `ObservabilityControls`) |
+| About | Privacy & About · Terms & Privacy · Share Pumping · version footer |
+| Comparison | OG Profile (selects the original Profile tab, which stays intact) |
+| Development | Component gallery · Tracking playground (GUI debug); Synthetic Sync · Transport Lab (debug, when present) |
+
+`SettingsEntry` rows are a page, an action or an inline switch (exactly one).
 
 **Synchronization (followup 16 CP4):** Settings → Synchronization opens the same `TrackingSynchronizationActivity`
 (via `trackingSyncIntent`, the function Profile uses) and Conflict review opens the same `sync` sheet. The row summary is
