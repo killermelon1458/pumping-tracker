@@ -120,9 +120,10 @@ class GuiBenchmarkTest {
         phase("feeding-scroll") { swipes(12) }
         compose.onNodeWithTag("tab-pump").performClick()
         phase("lab") {
-            tap("settings-entry"); tap("settings-design-lab")
-            repeat(2) { for (l in listOf("A", "B", "C")) { tap("layout-$l"); tap("nav-Synchronization"); swipes(2); tap("lab-back") } }
-            tap("nav-Synchronization"); tap("switch-Remote synchronization"); tap("text-Cancel"); tap("lab-back")
+            // Followup 16: the design lab is the Component gallery (Settings → Development).
+            tap("settings-entry"); tap("settings-gallery")
+            repeat(2) { for (l in listOf("SEGMENTED", "CONTINUOUS", "HYBRID")) { tap("gallery-layout-$l"); swipes(2) } }
+            tap("destructive-Delete…"); tap("text-Cancel")
             tap("lab-back"); tap("settings-back")
         }
         val mem = Regex("TOTAL PSS: *([0-9]+)").find(shell("dumpsys meminfo $pkg"))?.groupValues?.get(1)

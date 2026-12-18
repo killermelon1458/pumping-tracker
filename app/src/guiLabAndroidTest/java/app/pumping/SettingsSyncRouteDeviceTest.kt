@@ -70,15 +70,22 @@ class SettingsSyncRouteDeviceTest {
         // CP5 presentation: consequential actions in a Danger zone, each confirmed; Cancel changes nothing.
         val runtime = app.pumping.sync.preview.TrackingSyncRuntime.get(InstrumentationRegistry.getInstrumentation().targetContext)
         compose.onNodeWithText("Advanced").performScrollTo().performClick()
-        compose.waitUntil(15_000) { runtime.fingerprint.value != null }
+        // An installation that never enabled synchronization has no identity yet: the Reset row is then hidden.
+        runCatching { compose.waitUntil(5_000) { runtime.fingerprint.value != null } }
         val identity = runtime.fingerprint.value
         compose.onNodeWithTag("relay-server", useUnmergedTree = true).performScrollTo(); shot("sync-advanced")
-        compose.onNodeWithText("Reset synchronization identity").performScrollTo(); shot("sync-danger-zone")
-        compose.onNodeWithText("Reset synchronization identity").performClick()
-        compose.onNodeWithTag("sync-reset-identity").assertExists(); shot("sync-reset-dialog")
-        compose.onNodeWithText("Cancel").performClick()
-        compose.onNodeWithTag("sync-reset-identity").assertDoesNotExist()
-        assertEquals("Cancel keeps the identity", identity, runtime.fingerprint.value)
+        if (identity != null) {
+            compose.onNodeWithText("Reset synchronization identity").performScrollTo(); shot("sync-danger-zone")
+            compose.onNodeWithText("Reset synchronization identity").performClick()
+            compose.onNodeWithTag("sync-reset-identity").assertExists(); shot("sync-reset-dialog")
+            compose.onNodeWithText("Cancel").performClick()
+            compose.onNodeWithTag("sync-reset-identity").assertDoesNotExist()
+            assertEquals("Cancel keeps the identity", identity, runtime.fingerprint.value)
+        } else {
+            assertEquals("no identity, no Reset row", 0,
+                compose.onAllNodesWithText("Reset synchronization identity").fetchSemanticsNodes().size)
+            compose.onNodeWithTag("danger-zone", useUnmergedTree = true).let { runCatching { it.performScrollTo() } }; shot("sync-advanced-end")
+        }
         compose.onNodeWithText("Enable synchronization and pair").performScrollTo()
         if (compose.onAllNodesWithText("Uses the relay server set in Advanced", substring = true).fetchSemanticsNodes().isEmpty())
             compose.onNodeWithContentDescription("Remote synchronization").performClick()

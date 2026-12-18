@@ -101,7 +101,8 @@ class DesignLabDeviceTest {
         for (palette in listOf("BLUE", "TEAL", "PINK")) { tap("palette-$palette"); shot("appearance-palette-$palette") }
         tap("icons-MONOCHROME"); shot("appearance-monochrome"); tap("icons-COLORFUL")
         tap("theme-SYSTEM"); shot("appearance-system")
-        tap("light-STANDARD"); tap("layout-HYBRID"); tap("theme-DARK")
+        // Follow system on a dark device hides the light surfaces: return to Light before restoring Standard.
+        tap("theme-LIGHT"); tap("light-STANDARD"); tap("layout-HYBRID"); tap("theme-DARK")
         assertTrue("light surface hidden while dark", compose.onAllNodesWithTag("light-group", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         runCatching { node("appearance-back").performClick() }; compose.waitForIdle()
         tap("settings-pumps"); shot("settings-opens-existing-feature")
