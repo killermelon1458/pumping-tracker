@@ -236,7 +236,7 @@ Promotion must:
 
 The development and production APKs are separate binaries. Matching revision numbers do not imply byte-identical APKs.
 
-Completed verified development builds require local commits under the owner amendment below. Tags, pushes and publication still require separate explicit authorization.
+Completed verified development builds require local commits under the owner amendment below. Routine source pushes at qualified development deliveries follow [Source publication and backup](#source-publication-and-backup) below. Tags, releases, APK publication and any other push still require separate explicit authorization.
 
 Never modify previously published release tags or replace published APKs silently.
 
@@ -251,12 +251,63 @@ Development builds may contain disposable test data but must never affect produc
 Development Git milestones
 
 1. Each completed, tested development milestone should have a Git commit identifying its exact version. A new feature milestone advances REVISION and versionCode according to this document.
-2. An accepted development milestone may receive an annotated version tag only with separate explicit authorization. The standing local-commit authorization does not authorize tags, pushes or publication.
+2. An accepted development milestone may receive an annotated version tag only with separate explicit authorization. The standing local-commit authorization does not authorize tags, releases or APK publication. Source pushes are limited to the routine procedure in [Source publication and backup](#source-publication-and-backup).
 3. The first checkpoint is the complete tested **1.4.2-dev / code 9** state since the published 1.4.0-beta.1 baseline: Quick Log authority/future-time UX, breastfeeding context, schema 4/native backup v2, Dev identity, versioned staging and related tests/docs/tooling. Do not artificially split that checkpoint into earlier feature commits.
 4. Commit reproducible source, resources, schemas/migrations, tests/fixtures that are synthetic, Gradle wrapper/configuration, build tooling and public documentation. Never commit signing credentials/keys, personal records, real backups, private notes, APKs or other generated build artifacts. Do not assume previously tracked files are safe without review.
 5. Commit exact source and build inputs locally before building any official APK. Use a descriptive versioned message and record that commit alongside the SHA-256 in BUILD_INFO.md.
 6. Temporary builds may record an uncommitted snapshot in their clearly labelled local reports. Never attribute those bytes to a different source commit or promote these reports to official provenance without following the official workflow.
 7. Retain build history and verify original bytes before copying or moving an artifact. See the immutable artifact rules above.
+
+## Source publication and backup
+
+Owner policy, 2026-12-18. It supersedes the earlier requirement for separate authorization of each source push, **for routine qualified-delivery source pushes only**.
+
+**Remote roles.**
+- The public repository is the primary, official source repository. Ordinary development branches are public by default once they pass the checks below.
+- A private backup remote preserves the complete history, including internal audit and recovery refs. It is a safety net, not a parallel development repository.
+- Each checkout's local agent instructions name the approved remotes. Check them with `git remote -v`, and check visibility with the hosting provider before every push.
+- Classification:
+  - **New ordinary development branches** may get a first-time public upstream after the checks.
+  - **New audit, internal or recovery refs** go to the private backup only.
+  - **If the classification is uncertain,** push to the private backup only and report it.
+- Neither repository may contain credentials, private keys, signing stores, real personal or household records, raw sensitive logs, or undisclosed vulnerability material.
+
+**At every official staged, qualified development APK delivery:**
+1. **Receipt.** The APK has a unique version and code, an immutable receipt (`BUILD_INFO.md`, `.build.json`, `.sha256`), and an exact committed source commit on a named branch. Intermediate commits need not be pushed individually.
+2. **Review the newly reachable history.** List it with `git rev-list <remote-tip>..<local-tip>`, including deleted files, and check:
+   - **Scan:** run an offline secret scanner (e.g. Gitleaks, redacted output) over exactly that range.
+   - **Manual review:** check new non-source files, binaries, logs, fixtures, licences and private planning or operational text.
+3. **Verify the destinations.** Confirm the remote URL and visibility, and that the push is a fast-forward (`git ls-remote` tip is an ancestor of the local tip).
+4. **Push to the private backup**, then, if safe, to the public origin. Push only that branch, with an explicit refspec (`git push <remote> refs/heads/<b>:refs/heads/<b>`). Never use `--force`, `--mirror`, `--all` or `--tags`, and never delete a ref.
+5. **Verify.**
+   - Each remote tip equals the local tip (`git ls-remote`).
+   - The receipt's source commit is an ancestor of each pushed tip (`git merge-base --is-ancestor`, or the hosting compare API).
+   - Record the remote, branch, tip and date in the delivery report or build history, beside the immutable receipt (never inside it).
+6. **Deliver** the APK through the existing delivery process.
+
+**Exceptions.**
+- **Public push inappropriate:** if a public push is inappropriate or uncertain, deliver only after a verified private backup, and report the exception.
+- **Neither push safe:** stop, keep the local work protected, and report it. There is no unbacked official delivery.
+- **Later documentation commits:** a pushed tip may include docs commits made after the receipt commit, provided the receipt commit remains reachable.
+- **Private audit branches** are never published because related development was published.
+
+**Never part of this procedure:**
+- merges, rebases or history rewrites;
+- tags or releases;
+- production signing;
+- uploading APKs to the repository host.
+
+Secrets and signing, new remotes or repositories, visibility changes, releases and merges remain owner-controlled.
+
+**Not covered by Git.** Git remotes do not back up ignored or untracked files. Protect those separately with the local unique-file backup procedure:
+- local instructions, work state, receipts and archives;
+- local dependency artifacts;
+- reference material and device backups, which are encrypted and offline only.
+
+**Recovering source.**
+1. Clone the private backup (all branches, plus `refs/backup/*` fetched explicitly), or clone the public origin for public branches.
+2. Verify the receipt commits with `git cat-file -t`.
+3. Restore unique non-Git files from the verified local backup set.
 
 The accepted Stage 4A checkpoint is committed/tagged as `v1.4.8-dev` (`70e373f`). The owner authorized promotion to `1.4.8-beta` / code 15 with the permanent production identity/certificate, local annotated beta tag, push and prerelease publication only after verification. Stage 4B remains deferred. Release-only documentation may be committed separately without rebuilding an unchanged application, provided provenance records the actual APK build commit and verifies every distributable/build input is identical; never relabel an old binary as built at a newer documentation commit.
 
