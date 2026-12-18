@@ -24,7 +24,7 @@ The last column records each checkpoint's local commit, which is also its rollba
 | 3 | Permanent development Component Gallery and separate tracking playground | Done | `2cc612e` |
 | 4 | Synchronization reachable from Settings, intact (same activity, runtime, authorization) | Done | `bf58271` |
 | 5 | Synchronization presentation refinement with shared components | Done | `e66c433` |
-| 6 | All remaining Profile features in Settings; "OG Profile" comparison shortcut; route parity | Done | this commit |
+| 6 | All remaining Profile features in Settings; "OG Profile" comparison shortcut; route parity | Done | `462353e` |
 | 7 | Integrated qualification, documentation, one owner-review APK | Planned | |
 
 ## 2. Inventory of Profile (source: `ui/ProfileScreen.kt`, `BackupControls.kt`, `ObservabilityControls.kt` at `94046ee`)
