@@ -18,6 +18,8 @@ import app.pumping.ui.foundation.AppTheme
 import app.pumping.ui.foundation.ChoiceGroup
 import app.pumping.ui.foundation.ContentRow
 import app.pumping.ui.foundation.GroupLayout
+import app.pumping.ui.foundation.IconStyle
+import app.pumping.ui.foundation.ProductPalette
 import app.pumping.ui.foundation.LightSurface
 import app.pumping.ui.foundation.ListDetail
 import app.pumping.ui.foundation.NavRow
@@ -38,10 +40,10 @@ internal fun SettingsHost(
     sections: List<SettingsSection>,
 ) {
     val v = appearance.value
-    val all = listOf(SettingsSection("Display", listOf(appearanceEntry(appearance, dark)))) + sections
+    val all = listOf(SettingsSection("Display", listOf(appearanceEntry(identity, appearance, dark)))) + sections
     val pages = all.flatMap { it.entries }.filter { it.page != null }.associateBy { it.id }
     ShellBackHandler(state, rememberWindowSpace().twoPane)
-    AppTheme(identity.palette, dark, v.layout, light = v.light) {
+    AppTheme(v.palette(identity), dark, v.layout, light = v.light, icons = v.icons) {
         // A Surface supplies the page's content color (onBackground) to titles and icons outside group cards.
         Surface(Modifier.fillMaxSize().testTag("settings"), color = MaterialTheme.colorScheme.background) {
             ListDetail(
@@ -72,20 +74,21 @@ internal fun SettingsHost(
     }
 }
 
-private fun appearanceEntry(appearance: AppearanceController, dark: Boolean) = SettingsEntry(
+private fun appearanceEntry(identity: ShellIdentity, appearance: AppearanceController, dark: Boolean) = SettingsEntry(
     APPEARANCE_PAGE, "Appearance",
     listOf(
         when (appearance.value.mode) { ThemeMode.SYSTEM -> "Follow system"; ThemeMode.LIGHT -> "Light"; ThemeMode.DARK -> "Dark" },
+        appearance.value.palette(identity).label,
         if (dark) null else appearance.value.light.label + " surface",
         appearance.value.layout.label + " groups",
     ).filterNotNull().joinToString(" · "),
     Icons.Outlined.Palette,
-    page = { onBack -> AppearancePage(appearance, dark, onBack) },
+    page = { onBack -> AppearancePage(identity, appearance, dark, onBack) },
 )
 
 /** The real, functional Appearance page. Every choice applies immediately and is reversible. */
 @Composable
-fun AppearancePage(appearance: AppearanceController, dark: Boolean, onBack: (() -> Unit)?) {
+fun AppearancePage(identity: ShellIdentity, appearance: AppearanceController, dark: Boolean, onBack: (() -> Unit)?) {
     val v = appearance.value
     AppPage("Appearance", rememberScrollState(), onBack, backTag = "appearance-back") {
         val systemDark = isSystemInDarkTheme()
@@ -99,9 +102,13 @@ fun AppearancePage(appearance: AppearanceController, dark: Boolean, onBack: (() 
                     tag = "theme", tagKey = { it.name })
             } }
         }
-        AppGroup("Light surface", footer = if (dark)
-            "Used when the app is light. The app is dark now, so this choice has no visible effect until it is light."
-        else v.light.summary + ".") {
+        AppGroup("Color palette") {
+            row(leading = false) { ContentRow {
+                ChoiceGroup(ProductPalette.entries, v.palette ?: identity.defaultPalette, { it.label }, appearance.setPalette, tag = "palette", tagKey = { it.name })
+            } }
+        }
+        // Light surfaces only matter while the app is light; the stored choice is kept while dark and returns with light.
+        if (!dark) AppGroup("Light surface", footer = v.light.summary + ".") {
             row(leading = false) { ContentRow {
                 ChoiceGroup(LightSurface.entries, v.light, { it.label }, appearance.setLight, tag = "light", tagKey = { it.name })
             } }
@@ -109,6 +116,11 @@ fun AppearancePage(appearance: AppearanceController, dark: Boolean, onBack: (() 
         AppGroup("Group style", footer = v.layout.summary + ". Used by Settings now; other screens adopt it as they move to the shared components.") {
             row(leading = false) { ContentRow {
                 ChoiceGroup(GroupLayout.entries, v.layout, { it.label }, appearance.setLayout, tag = "layout", tagKey = { it.name })
+            } }
+        }
+        AppGroup("Icon style", footer = v.icons.summary + ".") {
+            row(leading = false) { ContentRow {
+                ChoiceGroup(IconStyle.entries, v.icons, { it.label }, appearance.setIcons, tag = "icons", tagKey = { it.name })
             } }
         }
     }

@@ -77,7 +77,20 @@ The shell (`AppShell`) contains nothing specific to pumping.
 | `dark` (existing) | Boolean, default true | Light and Dark write it exactly as the Profile switch did. It remains in backups and is what older versions read |
 | `themeMode` (new) | `"system"` only | Present only while following the system. Choosing Light or Dark removes it |
 | `groupLayout` (new) | `CONTINUOUS` / `SEGMENTED` / `HYBRID` | Stable enum names (Flow / Mosaic / Harmony). Absent → Harmony |
-| `lightSurface` (new) | `STANDARD` / `LINEN` / `MIST` / `PAPER` | Absent → Standard, which is the existing light theme. No new light default is selected |
+| `lightSurface` (new) | `STANDARD` / `LINEN` / `MIST` / `PAPER` | Absent → Standard, which is the existing light theme. No new light default is selected. Shown in Appearance only while the app is effectively light; the stored choice is kept while dark |
+| `palette` (followup 16) | `PINK` / `BLUE` / `TEAL` | Absent or unknown → the product's build-time default (`ShellIdentity.defaultPalette`; Pumping: Pink). Applies to Settings and, through `currentScreensColorScheme`, to unmigrated screens and the Legal/sync activities |
+| `iconStyle` (followup 16) | `COLORFUL` / `MONOCHROME` | Absent → Colorful. Tints shared-component icons only; warning and destructive icons keep their color |
+
+**Orthogonality (followup 16):**
+- Display mode, palette, light surface, group style and icon style are independent.
+- **Group style** sets geometry only:
+  - Flow: plain rows on the page, with dividers;
+  - Mosaic: separate tiles with gaps;
+  - Harmony: one rounded card, with dividers.
+  It no longer changes icon containers, icon tint or heading color.
+- Every shared row's icon sits in the same circular container; only its tint follows the icon style.
+- Tested in `AppearanceIndependenceTest` and `AppearancePreferencesTest` (including the upgrade from 1.6.34).
+- **Coverage:** shared components (Settings) use all five properties. Unmigrated screens (tracking tabs, Profile, editors) and the Legal and sync activities use mode, palette and light surface; group and icon style reach them only as they migrate.
 
 **Reads and writes:**
 - Opening Settings or Appearance writes nothing (tested); only an explicit choice writes.

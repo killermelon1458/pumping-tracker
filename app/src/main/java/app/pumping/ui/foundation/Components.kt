@@ -130,8 +130,8 @@ fun AppGroup(
         if (heading != null) Text(
             heading,
             Modifier.padding(start = t.rowHorizontal, top = 2.dp).semantics { heading() },
-            style = if (style.coloredHeadings) MaterialTheme.typography.titleSmall else MaterialTheme.typography.labelLarge,
-            color = headingColor ?: if (style.coloredHeadings) r.heading else r.supporting,
+            style = MaterialTheme.typography.titleSmall,
+            color = headingColor ?: r.heading,
         )
         val count = scope.rows.size
         if (style.segmented) {
@@ -146,8 +146,8 @@ fun AppGroup(
                 }
             }
         } else {
-            val shape = RoundedCornerShape(t.outerCorner)
-            Surface(shape = shape, color = r.group, modifier = Modifier.fillMaxWidth().clip(shape)) {
+            val shape = RoundedCornerShape(if (style.card) t.outerCorner else 0.dp)
+            Surface(shape = shape, color = if (style.card) r.group else Color.Transparent, modifier = Modifier.fillMaxWidth().clip(shape)) {
                 Column {
                     val inset = t.rowHorizontal + if (scope.rows.any { it.first }) iconSlot() + t.iconGap else 0.dp
                     scope.rows.forEachIndexed { i, (_, row) ->
@@ -164,17 +164,22 @@ fun AppGroup(
 }
 
 @Composable
-private fun iconSlot() = if (LocalGroupTreatment.current.circularIcons) LocalAppTokens.current.iconBox else 24.dp
+private fun iconSlot() = LocalAppTokens.current.iconBox
 
+/** The color an icon of [accent] gets under the current icon style. Warning and destructive keep their meaning color. */
+@Composable
+fun iconTint(accent: Accent): Color =
+    if (LocalIconStyle.current == IconStyle.COLORFUL || accent == Accent.WARNING || accent == Accent.DESTRUCTIVE) accentColor(accent)
+    else MaterialTheme.colorScheme.onSurfaceVariant
+
+/** Leading icon in a circular container. Same geometry in every group and icon style; only the tint follows [IconStyle]. */
 @Composable
 fun LeadingIcon(icon: ImageVector, accent: Accent) {
-    val color = accentColor(accent)
-    if (LocalGroupTreatment.current.circularIcons) {
-        Box(Modifier.size(LocalAppTokens.current.iconBox).background(color.copy(alpha = if (LocalAppRoles.current.dark) 0.2f else 0.14f), CircleShape),
-            contentAlignment = Alignment.Center) {
-            Icon(icon, null, Modifier.size(22.dp), tint = color)
-        }
-    } else Icon(icon, null, Modifier.size(24.dp), tint = if (accent == Accent.DESTRUCTIVE) color else MaterialTheme.colorScheme.onSurfaceVariant)
+    val color = iconTint(accent)
+    Box(Modifier.size(LocalAppTokens.current.iconBox).background(color.copy(alpha = if (LocalAppRoles.current.dark) 0.2f else 0.14f), CircleShape),
+        contentAlignment = Alignment.Center) {
+        Icon(icon, null, Modifier.size(22.dp), tint = color)
+    }
 }
 
 /* ---------- Rows ---------- */

@@ -22,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import app.pumping.ui.foundation.GroupLayout
+import app.pumping.ui.foundation.IconStyle
 import app.pumping.ui.foundation.LightSurface
 import app.pumping.ui.foundation.ProductPalette
 import app.pumping.ui.foundation.ThemeMode
@@ -51,7 +52,8 @@ class AppShellTest {
         val content = @androidx.compose.runtime.Composable {
             val state = rememberShellState(initial)
             val appearance = AppearanceController(choice,
-                { writes++; choice = choice.copy(mode = it) }, { writes++; choice = choice.copy(layout = it) }, { writes++; choice = choice.copy(light = it) })
+                { writes++; choice = choice.copy(mode = it) }, { writes++; choice = choice.copy(layout = it) }, { writes++; choice = choice.copy(light = it) },
+                { writes++; choice = choice.copy(palette = it) }, { writes++; choice = choice.copy(icons = it) })
             val destinations = listOf(
                 ShellDestination("first", "First", { Icon(Icons.Outlined.Star, "First") }) { scope ->
                     var taps by rememberSaveable { mutableIntStateOf(0) }
@@ -100,14 +102,21 @@ class AppShellTest {
         shell()
         compose.onNodeWithTag("settings-entry").performClick()
         compose.onNodeWithTag("settings-appearance").performClick()
-        compose.onNodeWithText("Used when the app is light", substring = true).assertExists() // dark: light surface is irrelevant
+        compose.onNodeWithTag("light-group").assertDoesNotExist() // effectively dark: light surface is hidden
+        compose.onNodeWithTag("palette-TEAL").assertIsSelected() // no stored palette: the product default
         compose.onNodeWithTag("theme-LIGHT").performClick()
         assertEquals(ThemeMode.LIGHT, choice.mode)
         compose.onNodeWithTag("light-PAPER").performScrollTo().performClick()
         compose.onNodeWithTag("layout-SEGMENTED").performScrollTo().performClick()
-        assertEquals(AppearanceChoice(ThemeMode.LIGHT, GroupLayout.SEGMENTED, LightSurface.PAPER), choice)
-        assertEquals(3, writes)
-        compose.onNodeWithText("Used when the app is light", substring = true).assertDoesNotExist()
+        compose.onNodeWithTag("palette-BLUE").performScrollTo().performClick()
+        compose.onNodeWithTag("icons-MONOCHROME").performScrollTo().performClick()
+        assertEquals(AppearanceChoice(ThemeMode.LIGHT, GroupLayout.SEGMENTED, LightSurface.PAPER, ProductPalette.BLUE, IconStyle.MONOCHROME), choice)
+        assertEquals(5, writes)
+        compose.onNodeWithTag("theme-DARK").performScrollTo().performClick()
+        compose.onNodeWithTag("light-group").assertDoesNotExist()
+        assertEquals("hiding the light surface keeps the stored choice", LightSurface.PAPER, choice.light)
+        compose.onNodeWithTag("theme-LIGHT").performScrollTo().performClick()
+        compose.onNodeWithTag("light-PAPER").performScrollTo().assertIsSelected()
     }
 
     @Test fun settingsRouteSurvivesRecreation() {

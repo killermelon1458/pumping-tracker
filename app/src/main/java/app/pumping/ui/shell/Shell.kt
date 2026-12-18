@@ -36,6 +36,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.view.WindowCompat
 import app.pumping.ui.foundation.Accent
 import app.pumping.ui.foundation.GroupLayout
+import app.pumping.ui.foundation.IconStyle
+import app.pumping.ui.foundation.LocalIconStyle
 import app.pumping.ui.foundation.LightSurface
 import app.pumping.ui.foundation.LocalAppRoles
 import app.pumping.ui.foundation.LocalAppTokens
@@ -55,9 +57,12 @@ import app.pumping.ui.foundation.groupTreatment
  * destinations, Back, Settings routing, adaptive Settings layout and application of the appearance preferences.
  */
 
-/** Product identity. [palette] is fixed per product; it is not a user preference. */
+/**
+ * Product identity. [defaultPalette] is the product's build-time default color palette (Pumping: pink). The user may
+ * choose another palette in Appearance; with no stored choice, the product default applies.
+ */
 @Immutable
-data class ShellIdentity(val name: String, val palette: ProductPalette)
+data class ShellIdentity(val name: String, val defaultPalette: ProductPalette)
 
 enum class DestinationAccent { PRIMARY, SECONDARY }
 
@@ -80,8 +85,12 @@ data class AppearanceChoice(
     val mode: ThemeMode = ThemeMode.DARK,
     val layout: GroupLayout = GroupLayout.HYBRID,
     val light: LightSurface = LightSurface.STANDARD,
+    /** Null: no stored choice, so the product's default palette applies. */
+    val palette: ProductPalette? = null,
+    val icons: IconStyle = IconStyle.COLORFUL,
 ) {
     fun dark(systemDark: Boolean) = when (mode) { ThemeMode.SYSTEM -> systemDark; ThemeMode.LIGHT -> false; ThemeMode.DARK -> true }
+    fun palette(identity: ShellIdentity) = palette ?: identity.defaultPalette
 }
 
 /** Reads and writes appearance through the product's store. The shell never keeps a second copy. */
@@ -91,6 +100,8 @@ class AppearanceController(
     val setMode: (ThemeMode) -> Unit,
     val setLayout: (GroupLayout) -> Unit,
     val setLight: (LightSurface) -> Unit,
+    val setPalette: (ProductPalette) -> Unit = {},
+    val setIcons: (IconStyle) -> Unit = {},
 )
 
 /**
@@ -189,11 +200,13 @@ fun AppShell(
     val saved = rememberSaveableStateHolder()
     val current = destinations.firstOrNull { it.id == state.current } ?: destinations.first()
     // Destinations not yet migrated keep their 1.6.32 colors (light surface applied); shared components get roles.
-    MaterialTheme(colorScheme = currentScreensColorScheme(identity.palette, dark, appearance.value.light)) {
+    val palette = appearance.value.palette(identity)
+    MaterialTheme(colorScheme = currentScreensColorScheme(palette, dark, appearance.value.light)) {
         CompositionLocalProvider(
-            LocalAppRoles provides appRoles(identity.palette, dark, appearance.value.light),
+            LocalAppRoles provides appRoles(palette, dark, appearance.value.light),
             LocalAppTokens provides appTokens(UiDensity.COMFORTABLE),
             LocalGroupTreatment provides groupTreatment(appearance.value.layout),
+            LocalIconStyle provides appearance.value.icons,
         ) {
             ProvideWindowSpace(Modifier.fillMaxSize()) {
                 if (state.settingsOpen) SettingsHost(identity, state, appearance, dark, settings)

@@ -31,6 +31,7 @@ import app.pumping.data.*
 import app.pumping.sync.TrackingSyncStatusStore
 import app.pumping.ui.foundation.Accent
 import app.pumping.ui.foundation.GroupLayout
+import app.pumping.ui.foundation.IconStyle
 import app.pumping.ui.foundation.LightSurface
 import app.pumping.ui.foundation.ProductPalette
 import app.pumping.ui.foundation.ThemeMode
@@ -90,6 +91,8 @@ fun PumpingRoot(vm: PumpViewModel) {
         setMode = { m -> vm.launch { vm.store.saveThemeMode(m.name.lowercase()) } },
         setLayout = { l -> vm.launch { vm.store.saveAppearance(GROUP_LAYOUT_KEY, l.name) } },
         setLight = { l -> vm.launch { vm.store.saveAppearance(LIGHT_SURFACE_KEY, l.name) } },
+        setPalette = { p -> vm.launch { vm.store.saveAppearance(PALETTE_KEY, p.name) } },
+        setIcons = { i -> vm.launch { vm.store.saveAppearance(ICON_STYLE_KEY, i.name) } },
     )
     val showSync = BuildConfig.TRACKING_SYNC && (syncStatus.enabled || syncStatus.paired)
     val controls: (@Composable () -> Unit)? =
@@ -151,7 +154,7 @@ fun PumpingRoot(vm: PumpViewModel) {
     )
     val settingsSections = pumpingSettingsSections(s, { sheet = it }, { shell.select(DESTINATION_PROFILE) },
         if (designLabAvailable) ({ designLab = true }) else null)
-    AppShell(ShellIdentity("Pumping", ProductPalette.PINK), destinations, shell, appearance, settingsSections) {
+    AppShell(PUMPING_IDENTITY, destinations, shell, appearance, settingsSections) {
         if (sheet.isNotEmpty())
             Dialog(
                 onDismissRequest = { if (sheet !in listOf("session", "bag", "use", "feeding", "feedingManual", "feedingReminder")) sheet = "" },
@@ -279,11 +282,19 @@ fun pumpingSettingsSections(s: Settings, open: (String) -> Unit, profile: () -> 
     ), footer = "GUI development builds only."))
 }
 
-/** The appearance choices stored in [Settings]. Unknown stored names (for example from a newer version) read as defaults. */
+/** Pumping's product identity: its name and build-time default palette (another product configures its own). */
+val PUMPING_IDENTITY = ShellIdentity("Pumping", ProductPalette.PINK)
+
+/**
+ * The appearance choices stored in [Settings]. Unknown stored names (for example from a newer version) read as defaults;
+ * an absent or unknown palette is null, meaning the product default.
+ */
 fun appearanceOf(s: Settings) = AppearanceChoice(
     mode = when { s.followSystemTheme -> ThemeMode.SYSTEM; s.dark -> ThemeMode.DARK; else -> ThemeMode.LIGHT },
     layout = GroupLayout.entries.firstOrNull { it.name == s.groupLayout } ?: GroupLayout.HYBRID,
     light = LightSurface.entries.firstOrNull { it.name == s.lightSurface } ?: LightSurface.STANDARD,
+    palette = ProductPalette.entries.firstOrNull { it.name == s.palette },
+    icons = IconStyle.entries.firstOrNull { it.name == s.iconStyle } ?: IconStyle.COLORFUL,
 )
 
 internal fun trackingSyncIntent(context: Context) = Intent().setClassName(

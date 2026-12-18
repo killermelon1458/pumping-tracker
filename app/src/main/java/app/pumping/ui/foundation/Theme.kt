@@ -31,9 +31,19 @@ enum class ThemeMode(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK
  * are provisional neutral product names. Design provenance is recorded only in docs/gui/DESIGN_LAB.md.
  */
 enum class GroupLayout(val short: String, val label: String, val summary: String) {
-    CONTINUOUS("A", "Flow", "One continuous rounded group per section, with inset dividers"),
-    SEGMENTED("B", "Mosaic", "Separate rows with small gaps and connected outer corners"),
-    HYBRID("C", "Harmony", "Continuous groups with circular category icons and colored headings"),
+    CONTINUOUS("A", "Flow", "Plain rows on the page, separated by dividers"),
+    SEGMENTED("B", "Mosaic", "Each row a separate tile, with small gaps and rounded outer corners"),
+    HYBRID("C", "Harmony", "Rows grouped on one rounded card, with dividers"),
+}
+
+/**
+ * Icon coloration, independent of group style and palette. Enum names are stable IDs. Colorful tints each icon with
+ * its meaning (primary, alternate, success, warning, information); Monochrome uses one neutral tone. Destructive and
+ * warning icons keep their color in both, and meaning never depends on color alone (text always states it).
+ */
+enum class IconStyle(val label: String, val summary: String) {
+    COLORFUL("Colorful", "Icons use their accent and meaning colors"),
+    MONOCHROME("Monochrome", "Icons use one neutral tone; warnings and destructive actions keep their color"),
 }
 
 /** Light-mode surface treatment. Independent of palette, layout and density; dark mode is unchanged. Enum names are stable IDs. */
@@ -84,25 +94,29 @@ fun appTokens(density: UiDensity) = when (density) {
     UiDensity.COMPACT -> AppTokens(12.dp, 14.dp, 2.dp, 20.dp, 5.dp, 52.dp, 8.dp, 14.dp, 34.dp, 12.dp)
 }
 
-/** Style choices that differ by layout family. Content, state and components are shared. */
+/**
+ * Group geometry for a group style: surface, row separation and spacing only. It never changes colors, icons or text
+ * (followup 16: group styles must not act as mini themes).
+ */
 @Immutable
 data class GroupTreatment(
     val layout: GroupLayout,
+    /** Rows sit on a group surface (a card or tiles); false = plain rows on the page. */
+    val card: Boolean,
     val segmented: Boolean,
-    val circularIcons: Boolean,
-    val coloredHeadings: Boolean,
     val dividers: Boolean,
 )
 
 fun groupTreatment(layout: GroupLayout) = when (layout) {
-    GroupLayout.CONTINUOUS -> GroupTreatment(layout, segmented = false, circularIcons = false, coloredHeadings = false, dividers = true)
-    GroupLayout.SEGMENTED -> GroupTreatment(layout, segmented = true, circularIcons = true, coloredHeadings = true, dividers = false)
-    GroupLayout.HYBRID -> GroupTreatment(layout, segmented = false, circularIcons = true, coloredHeadings = true, dividers = true)
+    GroupLayout.CONTINUOUS -> GroupTreatment(layout, card = false, segmented = false, dividers = true)
+    GroupLayout.SEGMENTED -> GroupTreatment(layout, card = true, segmented = true, dividers = false)
+    GroupLayout.HYBRID -> GroupTreatment(layout, card = true, segmented = false, dividers = true)
 }
 
 val LocalAppRoles = staticCompositionLocalOf<AppRoles> { error("AppTheme missing") }
 val LocalAppTokens = staticCompositionLocalOf { appTokens(UiDensity.COMFORTABLE) }
 val LocalGroupTreatment = staticCompositionLocalOf { groupTreatment(GroupLayout.HYBRID) }
+val LocalIconStyle = staticCompositionLocalOf { IconStyle.COLORFUL }
 
 /** Light surface tokens: page background, group/card surface, card variant, divider, text and supporting text. */
 @Immutable
@@ -250,6 +264,7 @@ private fun appTypography(): Typography {
 fun AppTheme(
     palette: ProductPalette, dark: Boolean, layout: GroupLayout = GroupLayout.HYBRID, density: UiDensity = UiDensity.COMFORTABLE,
     light: LightSurface = LightSurface.STANDARD,
+    icons: IconStyle = IconStyle.COLORFUL,
     content: @Composable () -> Unit,
 ) {
     val scheme = appColorScheme(palette, dark, light)
@@ -259,6 +274,7 @@ fun AppTheme(
             LocalAppRoles provides appRoles(palette, dark, light),
             LocalAppTokens provides appTokens(density),
             LocalGroupTreatment provides groupTreatment(layout),
+            LocalIconStyle provides icons,
             content = content,
         )
     }

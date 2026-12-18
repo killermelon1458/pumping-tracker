@@ -16,6 +16,9 @@ import org.json.JSONObject
 const val THEME_MODE_KEY = "themeMode"
 const val GROUP_LAYOUT_KEY = "groupLayout"
 const val LIGHT_SURFACE_KEY = "lightSurface"
+const val PALETTE_KEY = "palette"
+const val ICON_STYLE_KEY = "iconStyle"
+private val APPEARANCE_KEYS = setOf(GROUP_LAYOUT_KEY, LIGHT_SURFACE_KEY, PALETTE_KEY, ICON_STYLE_KEY)
 
 internal val INPUT_UNIT_KEYS = listOf("pumpingInputUnit", "feedingInputUnit", "stashInputUnit")
 
@@ -58,6 +61,9 @@ data class Settings(
     val followSystemTheme: Boolean = false,
     val groupLayout: String = "",
     val lightSurface: String = "",
+    /** App-local color palette (stable enum name); empty means the product's build-time default. */
+    val palette: String = "",
+    val iconStyle: String = "",
 ) {
     /** Whether the app is dark, given the system's current dark setting. */
     fun darkTheme(systemDark: Boolean) = if (followSystemTheme) systemDark else dark
@@ -147,6 +153,8 @@ class SettingsStore(
                 followSystemTheme = p[stringPreferencesKey(THEME_MODE_KEY)] == "system",
                 groupLayout = p[stringPreferencesKey(GROUP_LAYOUT_KEY)] ?: "",
                 lightSurface = p[stringPreferencesKey(LIGHT_SURFACE_KEY)] ?: "",
+                palette = p[stringPreferencesKey(PALETTE_KEY)] ?: "",
+                iconStyle = p[stringPreferencesKey(ICON_STYLE_KEY)] ?: "",
                 intervals = p[booleanPreferencesKey("intervals")] ?: true,
                 deep = p[booleanPreferencesKey("deep")] ?: false,
                 fridgeDays = p[intPreferencesKey("fridge")] ?: 4,
@@ -286,7 +294,7 @@ class SettingsStore(
 
     /** Group layout or light surface, stored by the UI's stable enum name. Unknown names read as the default. */
     suspend fun saveAppearance(key: String, value: String) {
-        require(key == GROUP_LAYOUT_KEY || key == LIGHT_SURFACE_KEY) { "not an appearance key: $key" }
+        require(key in APPEARANCE_KEYS) { "not an appearance key: $key" }
         require(value.isNotBlank() && value.length <= 32)
         store.edit { it[stringPreferencesKey(key)] = value }
     }

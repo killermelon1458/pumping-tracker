@@ -185,7 +185,8 @@ Each arrangement is tried first with the selection check reserved in every cell,
 ## 5. Provisional visual choices (owner review pending)
 
 Every option stays available, and none is a final default:
-- **Group styles:** Flow, Mosaic and Harmony.
+- **Group styles:** Flow, Mosaic and Harmony. Geometry only (followup 16); they never change colors.
+- **Icon style:** Colorful (default) or Monochrome.
 - **Light surfaces:** Standard, Linen, Mist and Paper.
 - **Theme:** dark remains the baseline. The theme mode defaults to the user's existing setting, and is Dark for new installations, as before.
 - **Palette:** pink is the build-time product default. Followup 16 makes the palette a real user choice (CP1); density stays development-only.
