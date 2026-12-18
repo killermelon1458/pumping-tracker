@@ -43,6 +43,14 @@ class DesignLabDeviceTest {
     private fun node(tag: String): SemanticsNodeInteraction = compose.onNodeWithTag(tag, useUnmergedTree = true)
     /** Text inside the lab only: the real tabs stay composed underneath the lab's full-screen dialog. */
     private fun labText(text: String) = compose.onNode(hasText(text) and hasAnyAncestor(hasTestTag("design-lab")))
+    /** Display mode is stored asynchronously (DataStore): wait until the Light surface group matches the mode, so
+     *  the next tap is not injected while rows move. */
+    private fun mode(name: String, lightShown: Boolean?) {
+        tap("theme-$name")
+        if (lightShown != null) runCatching { compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("light-group", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() == lightShown } }
+        compose.waitForIdle()
+    }
     private fun tap(tag: String) { runCatching { node(tag).performScrollTo() }; node(tag).performClick(); compose.waitForIdle() }
     /** A history row in a preview: the real screens use lazy lists, so rows below the fold (landscape, large font)
      *  are not composed until the list scrolls to them. */
@@ -94,17 +102,15 @@ class DesignLabDeviceTest {
         node("tab-stash").performClick(); compose.waitForIdle()
         tap("settings-entry"); node("settings").assertIsDisplayed(); shot("settings")
         tap("settings-appearance"); shot("appearance-dark")
-        tap("theme-LIGHT")
+        mode("LIGHT", true)
         for (light in listOf("STANDARD", "LINEN", "MIST", "PAPER")) { tap("light-$light"); shot("appearance-light-$light") }
         for (layout in listOf("CONTINUOUS", "SEGMENTED", "HYBRID")) { tap("layout-$layout"); runCatching { node("appearance-back").performClick() }
             compose.waitForIdle(); shot("settings-light-$layout"); runCatching { tap("settings-appearance") } }
         for (palette in listOf("BLUE", "TEAL", "PINK")) { tap("palette-$palette"); shot("appearance-palette-$palette") }
         tap("icons-MONOCHROME"); shot("appearance-monochrome"); tap("icons-COLORFUL")
-        tap("theme-SYSTEM"); shot("appearance-system")
+        mode("SYSTEM", null); shot("appearance-system")
         // Follow system on a dark device hides the light surfaces: return to Light before restoring Standard.
-        tap("theme-LIGHT"); tap("light-STANDARD"); tap("layout-HYBRID"); tap("theme-DARK")
-        // The mode is stored asynchronously (DataStore); wait for it to come back rather than for the UI to be idle.
-        runCatching { compose.waitUntil(5_000) { compose.onAllNodesWithTag("light-group", useUnmergedTree = true).fetchSemanticsNodes().isEmpty() } }
+        mode("LIGHT", true); tap("light-STANDARD"); tap("layout-HYBRID"); mode("DARK", false)
         assertTrue("light surface hidden while dark", compose.onAllNodesWithTag("light-group", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         runCatching { node("appearance-back").performClick() }; compose.waitForIdle()
         tap("settings-pumps"); shot("settings-opens-existing-feature")
