@@ -12,7 +12,8 @@ Source: Agent Exchange `followups/13-expressive-migration-and-design-review.md` 
 - **Found in qualification (for owner review):**
   - On tablet portrait at font 1.5, the two-pane Settings list (300 dp) wraps rows heavily. Candidate: make the two-pane threshold account for font scale.
   - A targeted TalkBack pass is still outstanding.
-- **Not authorized:** **Phase 3** (relocating, then redesigning, synchronization) and **Phase 4** (remaining feature migration) each need separate owner authorization.
+- **Superseded for Settings (followup 16, 2026-12-17):** Phase 3 (synchronization relocation, then refinement) and the Settings part of Phase 4 are now one assignment with internal checkpoints. See [SETTINGS_MIGRATION.md](SETTINGS_MIGRATION.md).
+- **Still needs separate authorization:** the real tracking/log screens, Profile removal and tab visibility/order.
 - **Lab items:** the items below were delivered in the lab. Their production adoption follows the Phase 4 migration strategy in GUI_STANDARD.md.
 
 ## Pump and Feeding previews

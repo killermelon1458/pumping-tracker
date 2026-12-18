@@ -128,7 +128,7 @@ A future "Elimination Tracker" would:
 
 **Packaging:** no module split is needed until a second product actually exists. Splitting `ui/shell` + `ui/foundation` into a library module is then a mechanical move, because neither imports Pumping code (the one exception is `Accent`-coded Settings rows, which are foundation types).
 
-## Phase 3 handoff (not started; needs separate authorization)
+## Phase 3 handoff (now part of followup 16; see SETTINGS_MIGRATION.md)
 
 1. Move Synchronization from Profile into a Settings section (a "Synchronization" entry whose action opens the existing `TrackingSynchronizationActivity`, and the conflict review sheet). Keep its behavior, protocol and transport **byte-for-byte unchanged**. Keep it visible on Profile until the owner approves the new location.
 2. Then refine its presentation, using the 1.6.32 sync demo design the owner approved, with shared components only.

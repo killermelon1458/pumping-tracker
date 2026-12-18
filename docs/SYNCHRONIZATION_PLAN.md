@@ -372,3 +372,7 @@ The debug-only Transport Lab is the consolidated device qualification fixture. I
 Physical transport findings live in the transport qualification reports and the independent worktree evidence. They do not reopen accepted Stage B or qualify experimental radios for production. Primary integration and independent transport work retain separate source and device-qualification boundaries.
 
 The 1.6.11-dev owner test confirmed Tailscale connectivity over the existing IP transport under controlled cellular conditions. The owner accepted the 1.6.12-dev functional ARQS correction. Normal-app integration and production security qualification remain household-use gates. Existing paired identities can bootstrap an ARQS route through authenticated IP when both sides enable the same relay. After enrollment the relay carries encrypted envelopes asynchronously while the recipient is offline. This does not relax any production E2EE or real-data gates. See [owner findings and retest](sync/OWNER_RETEST_RECONCILIATION.md).
+
+## GUI relocation note (2026-12-17)
+
+The GUI track's Settings migration ([gui/SETTINGS_MIGRATION.md](gui/SETTINGS_MIGRATION.md)) makes the existing synchronization screen reachable from Settings, and then restyles it. The screen keeps the same activity, runtime, authorization, legal text and protocol. It changes no engine, transport or authorization behavior, and none of the requirements above.

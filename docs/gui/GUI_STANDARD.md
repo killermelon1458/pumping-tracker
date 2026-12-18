@@ -188,16 +188,20 @@ Every option stays available, and none is a final default:
 - **Group styles:** Flow, Mosaic and Harmony.
 - **Light surfaces:** Standard, Linen, Mist and Paper.
 - **Theme:** dark remains the baseline. The theme mode defaults to the user's existing setting, and is Dark for new installations, as before.
-- **Palette:** pink is the build-time product default. The palette and density options are exposed only in the development gallery.
+- **Palette:** pink is the build-time product default. Followup 16 makes the palette a real user choice (CP1); density stays development-only.
 - **Settings gear on Stash, Stats and Profile:** see `DESIGN_LAB.md` for the current placement.
 
-## 6. Future gates (not authorized by Phase 1/2)
+## 6. Gates
 
-- **Phase 3:**
-  1. Relocate the existing synchronization into the new Settings, intact, and qualify it.
-  2. Then, in separate checkpoints, apply the approved design, availability, diagnostics and authorization refinements.
+- **Followup 16 (authorized, in progress):** the comprehensive Settings migration. It is one assignment with checkpoints:
+  - appearance decoupling;
+  - the self-demonstrating Appearance page;
+  - the component gallery;
+  - synchronization relocated intact, then refined;
+  - the remaining Profile functions.
+  Profile stays as "OG Profile". Status: [SETTINGS_MIGRATION.md](SETTINGS_MIGRATION.md).
   - No silent engine fixes.
-- **Phase 4:** migrate the remaining features, one at a time.
+- **Later, each separately authorized:** the real tracking/log screens and forms; Profile removal; tab visibility/order.
 - **Separate release blockers:** PT-0032, F-Droid source-build provenance, legal finalization and release qualification.
 - **Out of scope here:**
   - merging into `main`;
