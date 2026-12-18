@@ -51,7 +51,7 @@ class SettingsVisualTest {
             AppShell(ShellIdentity("Pumping", ProductPalette.PINK),
                 listOf(ShellDestination("pump", "Pump", { Icon(Icons.Outlined.Star, "Pump") }) {}),
                 state, AppearanceController(choice, {}, {}, {}),
-                pumpingSettingsSections(Settings(), {}, {}, designLab = {}))
+                pumpingSettingsSections(Settings(), {}, {}, designLab = { _ -> }))
         }
     }
 

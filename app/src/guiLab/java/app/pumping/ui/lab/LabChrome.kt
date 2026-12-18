@@ -9,14 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import app.pumping.BuildConfig
 import app.pumping.ui.foundation.*
-
-/** Build-time product palette for the GUI identity (Gradle property `pumpingGuiPalette`; default pink). */
-object LabProductTheme {
-    val DEFAULT: ProductPalette = ProductPalette.entries.firstOrNull { it.name.equals(BuildConfig.LAB_PRODUCT_PALETTE, true) }
-        ?: ProductPalette.PINK
-}
 
 /** Lab page: the shared [AppPage] with a persistent "Demo" marker, so simulated pages never look like real Settings. */
 @Composable

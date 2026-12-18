@@ -144,6 +144,9 @@ Visual regressions are caught automatically against reviewed reference images.
 
 ## 2. Component standard (adopted)
 
+Every public component below is shown in the development **Component Gallery** (Settings → Development, GUI debug builds),
+in the app's real appearance. Adding a shared component includes adding its gallery sample; a unit test enforces it.
+
 | Role | Wrapper (`app.pumping.ui.foundation`) | Implementation |
 |---|---|---|
 | Primary / secondary / text / destructive buttons | `PrimaryButton`, `SecondaryButton`, `AppTextButton`, `DestructiveButton` | Native M3 buttons with Expressive `ButtonDefaults.shapes()` |

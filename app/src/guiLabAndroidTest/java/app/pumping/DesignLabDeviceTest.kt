@@ -28,8 +28,8 @@ import org.junit.Rule
 import org.junit.Test
 
 /**
- * GUI identity only. Drives the real app shell: Settings → Appearance; Settings → design lab → every layout, palette and theme → nested pages
- * and dialogs → Back to the ordinary tabs. Saves screenshots under the app's external files `lab-shots/<labShot>-…`.
+ * GUI identity only. Drives the real app shell: Settings → Appearance (every mode, palette, surface, group and icon style);
+ * Settings → Development → Component gallery and Tracking playground → their pages and dialogs → Back to Settings and the tabs. Saves screenshots under the app's external files `lab-shots/<labShot>-…`.
  * Font scale and orientation are set by the caller (adb) so the same tour runs at each.
  */
 class DesignLabDeviceTest {
@@ -98,8 +98,11 @@ class DesignLabDeviceTest {
         for (light in listOf("STANDARD", "LINEN", "MIST", "PAPER")) { tap("light-$light"); shot("appearance-light-$light") }
         for (layout in listOf("CONTINUOUS", "SEGMENTED", "HYBRID")) { tap("layout-$layout"); runCatching { node("appearance-back").performClick() }
             compose.waitForIdle(); shot("settings-light-$layout"); runCatching { tap("settings-appearance") } }
+        for (palette in listOf("BLUE", "TEAL", "PINK")) { tap("palette-$palette"); shot("appearance-palette-$palette") }
+        tap("icons-MONOCHROME"); shot("appearance-monochrome"); tap("icons-COLORFUL")
         tap("theme-SYSTEM"); shot("appearance-system")
         tap("light-STANDARD"); tap("layout-HYBRID"); tap("theme-DARK")
+        assertTrue("light surface hidden while dark", compose.onAllNodesWithTag("light-group", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         runCatching { node("appearance-back").performClick() }; compose.waitForIdle()
         tap("settings-pumps"); shot("settings-opens-existing-feature")
         // System Back goes to the focused window: the existing feature's sheet closes, Settings stays.
@@ -118,83 +121,39 @@ class DesignLabDeviceTest {
         node("tab-profile").assertIsDisplayed()
     }
 
-    @Test fun labTour() {
+    /** Settings → Development → Component gallery: every family, in the app's appearance; Back returns to Settings. */
+    @Test fun galleryTour() {
         tap("settings-entry")
-        node("settings-design-lab").performScrollTo().assertIsDisplayed().minTouch()
-        tap("settings-design-lab")
-        node("design-lab").assertIsDisplayed()
-        shot("root")
-
-        for (layout in listOf("A", "B", "C")) {
-            tap("layout-$layout")
-            compose.onNodeWithTag("nav-Synchronization", useUnmergedTree = true).performScrollTo()
-            shot("root-${layout.first()}")
-            tap("nav-Synchronization")
-            shot("sync-${layout.first()}")
-            tap("lab-back")
+        node("settings-gallery").performScrollTo().assertIsDisplayed().minTouch()
+        tap("settings-gallery")
+        node("design-lab").assertIsDisplayed(); shot("gallery")
+        for (tag in listOf("gallery-nav", "gallery-palette-TEAL", "gallery-layout-SEGMENTED", "primary-Save", "switch-On",
+            "gallery-long-group", "field-Device name", "progress", "danger-zone")) {
+            runCatching { node(tag).performScrollTo() }; compose.waitForIdle(); shot("gallery-$tag")
         }
-        tap("more-styles")
-        for (palette in listOf("Blue", "Teal", "Pink")) for (mode in listOf("Light", "Dark")) {
-            tap("palette-$palette"); tap("mode-$mode")
-            compose.onNodeWithTag("nav-Appearance", useUnmergedTree = true).performScrollTo()
-            shot("palette-$palette-$mode")
-        }
-        tap("density-Compact"); shot("compact"); tap("density-Comfortable"); tap("more-styles")
-
-        // Every clickable element on the root page keeps a 48dp target.
-        val inLab = hasClickAction() and hasAnyAncestor(hasTestTag("design-lab"))
-        compose.onAllNodes(inLab).fetchSemanticsNodes().indices.forEach { compose.onAllNodes(inLab)[it].minTouch() }
-
-        tap("nav-Synchronization")
-        tap("switch-Remote synchronization")
-        node("remote-disclosure").assertIsDisplayed()
-        shot("disclosure")
-        tap("text-Cancel")
-        tap("destructive-Reset identity…")
-        shot("destructive-confirm")
-        tap("text-Cancel")
-        tap("switch-Synchronization")
-        shot("sync-off-prerequisites")
+        tap("gallery-density-COMPACT"); shot("gallery-compact"); tap("gallery-density-COMFORTABLE")
+        tap("destructive-Delete…"); shot("gallery-confirm"); tap("text-Cancel")
+        tap("nav-Form pattern"); shot("form-pattern"); tap("text-Cancel")
         tap("lab-back")
+        assertTrue(compose.onAllNodesWithTag("design-lab").fetchSemanticsNodes().isEmpty())
+        node("settings").assertIsDisplayed()
+        tap("settings-back")
+    }
 
-        tap("nav-Component gallery")
-        shot("gallery")
-        compose.onAllNodesWithTag("secondary-Two-action decision", useUnmergedTree = true)[0].performScrollTo().performClick()
-        shot("dialog-two-action")
-        tap("text-Keep editing")
-        tap("lab-back")
-
-        // Layout treatments across the same areas (one shared component implementation).
-        for (layout in listOf("A", "B", "C")) {
-            tap("layout-$layout"); shot("root-layout-$layout")
-            tap("nav-Synchronization"); shot("sync-layout-$layout"); tap("lab-back")
-        }
-        tap("nav-Component standard"); shot("standard")
-        runCatching { node("standard-light-STANDARD").performScrollTo() }; shot("standard-choices")
-        runCatching { node("progress").performScrollTo() }; shot("standard-lower")
-        tap("lab-back")
-        tap("nav-Form pattern"); shot("form-pattern")
-        compose.onNodeWithTag("demo-capacity").performTextInput("x"); compose.waitForIdle(); shot("form-pattern-invalid")
-        tap("text-Cancel"); shot("form-pattern-discard"); tap("destructive-Discard")
-        tap("nav-Backup & data"); tap("destructive-Restore and replace…"); shot("backup-dialog"); tap("text-Cancel"); tap("lab-back")
-
-        // Light surfaces (independent of palette and style).
-        tap("more-styles"); tap("mode-Light")
-        for (light in listOf("Standard", "Linen", "Mist", "Paper")) {
-            tap("light-$light"); compose.onNodeWithTag("nav-Appearance", useUnmergedTree = true).performScrollTo(); shot("light-$light")
-        }
-        tap("nav-Pump preview"); shot("pump-preview-light-paper"); tap("lab-back")
-        tap("light-Standard"); tap("mode-Dark"); tap("more-styles")
-
-        // Pump: preview, create, edit, layout editor, delete (demo records only).
+    /** Settings → Development → Tracking playground: real screens over synthetic records, demo forms, no nested Settings. */
+    @Test fun playgroundTour() {
+        tap("settings-entry")
+        node("settings-playground").performScrollTo().assertIsDisplayed().minTouch()
+        tap("settings-playground"); shot("playground")
         tap("nav-Pump preview"); shot("pump-preview")
+        tap("preview-settings"); shot("preview-gear-explains"); tap("primary-OK")
         labText("Quick Log").performClick(); compose.waitForIdle(); shot("pump-form")
         compose.onNodeWithTag("pump-volume").performTextInput("6.25"); compose.waitForIdle()
         node("form-footer").performScrollTo(); shot("pump-form-footer")
         tap("primary-Save"); shot("pump-saved")
         tap("lab-back")
         tap("nav-Pump preview")
-        val created = LabState.get(false).tracking.sessions.first()
+        val created = LabState.get().tracking.sessions.first()
         tapRow("session-${created.id}"); shot("pump-edit")
         tap("secondary-Edit layout"); shot("pump-layout-editing")
         tap("layout-show-notes"); tap("layout-up-milk"); tap("primary-Done"); shot("pump-layout-done")
@@ -209,14 +168,12 @@ class DesignLabDeviceTest {
         tap("feeding-source-Breast milk"); compose.onNodeWithTag("feeding-total").performTextInput("3.5"); compose.waitForIdle()
         shot("feeding-form"); tap("primary-Save"); shot("feeding-saved")
         tap("lab-back")
-
-        // Back from the root closes the lab (returning to Settings) and the ordinary tabs remain usable.
+        // Back from the playground root closes it (returning to Settings) and the ordinary tabs remain usable.
         tap("lab-back")
         assertTrue(compose.onAllNodesWithTag("design-lab").fetchSemanticsNodes().isEmpty())
         node("settings").assertIsDisplayed()
         tap("settings-back")
-        node("tab-profile").performClick()
-        compose.waitForIdle()
+        node("tab-profile").performClick(); compose.waitForIdle()
         node("tab-pump").performClick()
         shot("back-to-tabs")
     }

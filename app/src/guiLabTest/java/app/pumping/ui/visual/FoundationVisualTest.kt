@@ -52,46 +52,49 @@ class FoundationVisualTest {
 
     @After fun restore() { LabClock.fixed = null; TimeZone.setDefault(zone); Locale.setDefault(locale); LabState.resetForTest() }
 
-    private fun lab(dark: Boolean = true, configure: LabState.() -> Unit = {}) = LabState.get(dark).apply(configure)
+    private fun look(dark: Boolean = true, palette: ProductPalette = ProductPalette.PINK, layout: GroupLayout = GroupLayout.HYBRID,
+                     light: LightSurface = LightSurface.STANDARD, icons: IconStyle = IconStyle.COLORFUL) = LabAppearance(palette, dark, layout, light, icons)
+
+    /** Opens [entry], then [route] inside it (the lab always starts at the entry's root). */
+    private fun labAt(entry: LabEntry, route: LabRoute? = null, look: LabAppearance = look(), scale: Float = 1f) {
+        show(scale) { DesignLab(look, entry) {} }
+        if (route != null) { compose.runOnIdle { LabState.get().open(route) }; compose.waitForIdle() }
+    }
 
     private fun show(scale: Float = 1f, content: @Composable () -> Unit) = compose.setContent {
         val d = LocalDensity.current
         CompositionLocalProvider(LocalDensity provides Density(d.density, scale), content = content)
     }
 
-    @Test fun labSettingsRootDark() {
-        lab(); show { DesignLab(true) {} }
-        compose.verifyVisual("lab-root-dark")
+    @Test fun playgroundRootDark() {
+        labAt(LabEntry.PLAYGROUND)
+        compose.verifyVisual("playground-root-dark")
     }
 
-    @Test fun labAppearanceLightLinenMosaic() {
-        lab(false) { mode = ThemeMode.LIGHT; lightSurface = LightSurface.LINEN; layout = GroupLayout.SEGMENTED; open(LabRoute.APPEARANCE) }
-        show { DesignLab(false) {} }
-        compose.verifyVisual("lab-appearance-light-linen-mosaic")
+    @Config(qualifiers = "w411dp-h3200dp-xhdpi")
+    @Test fun galleryFullLightTealMonochromeMosaic() {
+        labAt(LabEntry.GALLERY, look = look(false, ProductPalette.TEAL, GroupLayout.SEGMENTED, LightSurface.LINEN, IconStyle.MONOCHROME))
+        compose.verifyVisual("gallery-full-light-teal-mono-mosaic")
     }
 
     @Config(qualifiers = "w360dp-h800dp-xhdpi")
-    @Test fun componentStandardNarrowLargeFont() {
-        lab { open(LabRoute.EXPRESSIVE) }
-        show(1.3f) { DesignLab(true) {} }
-        compose.verifyVisual("component-standard-w360-font13-dark")
+    @Test fun galleryNarrowLargeFont() {
+        labAt(LabEntry.GALLERY, scale = 1.3f)
+        compose.verifyVisual("gallery-w360-font13-dark")
     }
 
     @Test fun galleryDark() {
-        lab { open(LabRoute.GALLERY) }
-        show { DesignLab(true) {} }
+        labAt(LabEntry.GALLERY)
         compose.verifyVisual("gallery-dark")
     }
 
     @Test fun pumpPreviewDark() {
-        lab { open(LabRoute.PUMP_PREVIEW) }
-        show { DesignLab(true) {} }
+        labAt(LabEntry.PLAYGROUND, LabRoute.PUMP_PREVIEW)
         compose.verifyVisual("pump-preview-dark")
     }
 
     @Test fun pumpLogFormAndDiscardDialog() {
-        lab { open(LabRoute.PUMP_PREVIEW) }
-        show { DesignLab(true) {} }
+        labAt(LabEntry.PLAYGROUND, LabRoute.PUMP_PREVIEW)
         compose.onNodeWithText("Quick Log").performClick()
         compose.verifyVisual("pump-log-dark")
         compose.onNodeWithTag("pump-volume").performTextInput("3.5")

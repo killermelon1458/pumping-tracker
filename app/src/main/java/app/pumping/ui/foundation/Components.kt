@@ -182,6 +182,24 @@ fun LeadingIcon(icon: ImageVector, accent: Accent) {
     }
 }
 
+/**
+ * Separated section for consequential actions: a warning icon and "Danger zone" heading in the destructive color, set
+ * apart by spacing, so the meaning never depends on color alone. Each action inside still needs its own confirmation.
+ */
+@Composable
+fun DangerZone(content: GroupScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Spacer(Modifier.height(4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp)) {
+            Icon(Icons.Outlined.WarningAmber, null, tint = LocalAppRoles.current.destructive, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Danger zone", style = MaterialTheme.typography.titleSmall, color = LocalAppRoles.current.destructive,
+                modifier = Modifier.semantics { heading() }.testTag("danger-zone"))
+        }
+        AppGroup(content = content)
+    }
+}
+
 /* ---------- Rows ---------- */
 
 @Composable

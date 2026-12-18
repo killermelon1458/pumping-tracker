@@ -63,7 +63,7 @@ fun PumpingRoot(vm: PumpViewModel) {
     val reviewRecord: (String) -> Unit = { reviewFocus = it; sheet = "sync" }
     fun closeRecord(){sheet=if(resolutionId!=null)"sync" else "";resolutionId=null}
     var bagId by rememberSaveable { mutableStateOf<String?>(null) }
-    var designLab by rememberSaveable { mutableStateOf(false) }
+    var designLab by rememberSaveable { mutableStateOf("") } // "", "gallery" or "playground" (GUI development builds)
     LaunchedEffect(openFeeding) { if(openFeeding) {shell.select(DESTINATION_FEEDING);vm.openFeeding.value=false} }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -153,7 +153,7 @@ fun PumpingRoot(vm: PumpViewModel) {
         },
     )
     val settingsSections = pumpingSettingsSections(s, { sheet = it }, { shell.select(DESTINATION_PROFILE) },
-        if (designLabAvailable) ({ designLab = true }) else null)
+        if (designLabAvailable) ({ entry: String -> designLab = entry }) else null)
     AppShell(PUMPING_IDENTITY, destinations, shell, appearance, settingsSections) {
         if (sheet.isNotEmpty())
             Dialog(
@@ -224,11 +224,14 @@ fun PumpingRoot(vm: PumpViewModel) {
                     }
                 }
             }
-        if (designLabAvailable && designLab)
+        if (designLabAvailable && designLab.isNotEmpty())
             Dialog(
-                onDismissRequest = { designLab = false },
+                onDismissRequest = { designLab = "" },
                 properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-            ) { DesignLabScreen(s.darkTheme(isSystemInDarkTheme())) { designLab = false } }
+            ) {
+                val a = appearanceOf(s)
+                DesignLabScreen(designLab, a, a.palette(PUMPING_IDENTITY), s.darkTheme(isSystemInDarkTheme())) { designLab = "" }
+            }
         if (error != null)
             AlertDialog(
                 onDismissRequest = { vm.error.value = null },
@@ -261,7 +264,7 @@ const val DESTINATION_PROFILE = "profile"
  * Pumping's Settings rows (the shell adds Display → Appearance first). Rows lead only to features that exist today;
  * [open] opens one of the existing sheets. Synchronization stays on Profile until Phase 3 moves it here intact.
  */
-fun pumpingSettingsSections(s: Settings, open: (String) -> Unit, profile: () -> Unit, designLab: (() -> Unit)?) = buildList {
+fun pumpingSettingsSections(s: Settings, open: (String) -> Unit, profile: () -> Unit, designLab: ((String) -> Unit)?) = buildList {
     add(SettingsSection("Tracking", listOf(
         SettingsEntry("reminders", "Pumping reminders", "Every ${s.reminderMinutes} min", Icons.Outlined.Notifications, action = { open("reminderSettings") }),
         SettingsEntry("feeding-reminders", "Feeding reminders", "Automatic feeding reminder options", Icons.Outlined.Alarm, action = { open("feedingReminder") }),
@@ -277,8 +280,10 @@ fun pumpingSettingsSections(s: Settings, open: (String) -> Unit, profile: () -> 
         SettingsEntry("privacy", "Privacy & About", null, Icons.Outlined.PrivacyTip, Accent.NEUTRAL, action = { open("privacy") }),
     )))
     if (designLab != null) add(SettingsSection("Development", listOf(
-        SettingsEntry("design-lab", "Design lab (simulated)", "Demo settings, components and tracking previews. Changes nothing in the app.",
-            Icons.Outlined.Science, Accent.WARNING, action = designLab),
+        SettingsEntry("gallery", "Component gallery", "Every shared component and state, in the current appearance",
+            Icons.Outlined.Widgets, Accent.INFO, action = { designLab("gallery") }),
+        SettingsEntry("playground", "Tracking playground (simulated)", "Real Pump and Feeding screens over synthetic records. Changes nothing.",
+            Icons.Outlined.Science, Accent.WARNING, action = { designLab("playground") }),
     ), footer = "GUI development builds only."))
 }
 

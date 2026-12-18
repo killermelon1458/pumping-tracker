@@ -84,7 +84,8 @@ internal fun TrackingPreviewPage(lab: LabState, feeding: Boolean, back: () -> Un
     } else null
     val pill: (@Composable () -> Unit)? = if (d.syncEnabled) { { DemoSyncPill(lab) } } else null
     val gear: @Composable () -> Unit = {
-        IconButton({ lab.open(LabRoute.ROOT) }, Modifier.testTag("preview-settings")) { Icon(Icons.Outlined.Settings, "Settings (design lab)") }
+        IconButton({ d.lastOutcome = "In the app this gear opens Settings. The playground does not open Settings, so there is no Settings inside Settings." },
+            Modifier.testTag("preview-settings")) { Icon(Icons.Outlined.Settings, "Settings (demo)") }
     }
     val emptyToggle: @Composable () -> Unit = {
         IconButton({ lab.previewEmpty = !lab.previewEmpty }, Modifier.testTag("preview-empty")) {
@@ -112,7 +113,7 @@ internal fun TrackingPreviewPage(lab: LabState, feeding: Boolean, back: () -> Un
                     log = { t.beginFeeding(s, LabClock.now()); lab.open(LabRoute.FEEDING_LOG) },
                     edit = { t.beginFeeding(s, LabClock.now(), it); lab.open(LabRoute.FEEDING_LOG) },
                     reminder = { lab.open(LabRoute.FEEDING_REMINDER) },
-                    conflicts = conflicted.orEmpty(), review = { lab.open(LabRoute.SYNC) },
+                    conflicts = conflicted.orEmpty(), review = { d.lastOutcome = "In the app this opens conflict review for the record." },
                     headerControls = pill, headerTrailing = gear,
                 ) else PumpScreen(
                     if (empty) emptyList() else t.sessions, s, now,
@@ -122,7 +123,7 @@ internal fun TrackingPreviewPage(lab: LabState, feeding: Boolean, back: () -> Un
                     log = { t.beginPump(s, LabClock.now()); lab.open(LabRoute.PUMP_LOG) },
                     edit = { t.beginPump(s, LabClock.now(), it); lab.open(LabRoute.PUMP_LOG) },
                     stashedSessionIds = t.stashedSessionIds(), detailedSessionIds = t.detailedSessionIds(),
-                    conflicts = conflicted.orEmpty(), review = { lab.open(LabRoute.SYNC) },
+                    conflicts = conflicted.orEmpty(), review = { d.lastOutcome = "In the app this opens conflict review for the record." },
                     headerControls = pill, headerTrailing = gear,
                 )
             }
@@ -137,7 +138,7 @@ internal fun TrackingPreviewPage(lab: LabState, feeding: Boolean, back: () -> Un
     }
 }
 
-/** Simulated sync status pill for the preview header. Opens the lab's Synchronization demo. */
+/** Simulated sync status pill for the preview header. Explains where the real one leads. */
 @Composable
 private fun DemoSyncPill(lab: LabState) {
     val d = lab.demo
@@ -150,7 +151,7 @@ private fun DemoSyncPill(lab: LabState) {
     Surface(shape = CircleShape, color = LocalAppRoles.current.infoContainer, contentColor = LocalAppRoles.current.onInfoContainer,
         modifier = Modifier.heightIn(min = 48.dp).padding(vertical = 4.dp)
             .semantics(mergeDescendants = true) { contentDescription = "Demo synchronization: $text" }
-            .clickable { lab.open(LabRoute.SYNC) }.testTag("preview-sync-pill")) {
+            .clickable { d.lastOutcome = "In the app this opens Synchronization." }.testTag("preview-sync-pill")) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(if (d.paused) Icons.Outlined.PauseCircle else Icons.Outlined.Sync, null, Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
@@ -254,7 +255,7 @@ internal fun PumpReminderPage(lab: LabState, back: () -> Unit) {
                 t.pumpReminderAt = nextReminder(maxOf(at, now), s.reminderMinutes); back() } }
             row { NavRow("Skip Tonight", "Next: ${dateTime(nextMorning(now, s.morningHour), s)}", Icons.Outlined.Bedtime, Accent.ALT) {
                 t.pumpReminderAt = nextMorning(now, s.morningHour); back() } }
-            row { NavRow("Reminder Settings", "Interval and quiet hours", Icons.Outlined.Tune, Accent.NEUTRAL) { lab.open(LabRoute.REMINDERS) } }
+            row { NavRow("Reminder Settings", "Interval and quiet hours", Icons.Outlined.Tune, Accent.NEUTRAL) { lab.demo.lastOutcome = "In the app this opens Settings → Pumping reminders." } }
         }
         if (t.pumpReminderAt != null) DestructiveButton("Turn reminders off", { t.pumpReminderAt = null })
     }

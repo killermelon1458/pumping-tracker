@@ -4,16 +4,16 @@ import app.pumping.ui.foundation.*
 import android.content.Context
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -27,153 +27,95 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+/** The permanent Component Gallery and the tracking playground (followup 16 CP3). */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], qualifiers = "w411dp-h891dp")
 class DesignLabTest {
     @get:Rule val compose = createComposeRule()
-    private var closed = false
-    private val lab get() = LabState.get(false)
+    private var closed = 0
+    private var entry by mutableStateOf(LabEntry.GALLERY)
+    private val lab get() = LabState.get()
+    private val appearance = LabAppearance(ProductPalette.PINK, false, GroupLayout.HYBRID, LightSurface.STANDARD, IconStyle.COLORFUL)
 
     @Before fun open() {
         LabState.resetForTest()
-        compose.setContent { DesignLab(appDark = false) { closed = true } }
+        compose.setContent { DesignLab(appearance, entry) { closed++ } }
     }
 
     private fun tap(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true).performScrollTo().performClick()
     private fun press(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true).performClick()
-    /** Dialog content scrolls while its actions do not: scroll first only where a scroll container exists. */
     private fun tapDialog(tag: String) {
         val node = compose.onNodeWithTag(tag, useUnmergedTree = true)
         runCatching { node.performScrollTo() }
         node.performClick()
     }
 
-    @Test fun navigationReturnsAndVariantSwitchKeepsDemoState() {
-        tap("nav-Synchronization")
-        compose.onNodeWithText("Connections").assertIsDisplayed()
-        tap("switch-Pause synchronization")
-        assertTrue(lab.demo.paused)
+    @Test fun galleryOpensAtItsRootAndBackReturnsToSettings() {
+        assertEquals(LabRoute.GALLERY, lab.route)
+        tap("nav-Form pattern")
+        assertEquals(LabRoute.FORM_DEMO, lab.route)
+        press("text-Cancel") // the form's own Cancel (no edits, so no discard prompt)
+        assertEquals(LabRoute.GALLERY, lab.route)
         press("lab-back")
-        assertEquals(LabRoute.ROOT, lab.route)
-        tap("layout-B")
-        assertEquals(GroupLayout.SEGMENTED, lab.layout)
-        tap("more-styles")
-        tap("palette-Blue")
-        tap("nav-Synchronization")
-        assertTrue("demo state survives a variant switch", lab.demo.paused)
-        press("lab-back")
-        press("lab-back")
-        assertTrue(closed)
+        assertEquals("Back from the gallery root closes it (back to Settings)", 1, closed)
     }
 
-    @Test fun componentStandardReplacesTheComparisonModeAndUsesTheSharedWrappers() {
-        // The temporary Current/Native switch is gone everywhere.
-        compose.onAllNodesWithTag("components-NATIVE", useUnmergedTree = true).assertCountEquals(0)
-        compose.onAllNodesWithTag("components-CURRENT", useUnmergedTree = true).assertCountEquals(0)
-        tap("nav-Component standard")
-        assertEquals(LabRoute.EXPRESSIVE, lab.route)
-        tap("standard-choice-Month")
-        compose.onNodeWithTag("standard-choice-Month", useUnmergedTree = true).performScrollTo().assertIsSelected()
-        compose.onNodeWithTag("progress", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
-        // Theme changes keep page state (one MaterialTheme call; nothing is rebuilt).
-        lab.palette = ProductPalette.BLUE; compose.waitForIdle()
-        compose.onNodeWithTag("standard-choice-Month", useUnmergedTree = true).performScrollTo().assertIsSelected()
-        press("lab-back")
-        assertEquals(LabRoute.ROOT, lab.route)
+    @Test fun galleryShowsEveryComponentFamilyAndTheAppearanceControls() {
+        listOf("gallery-density-group", "gallery-nav", "gallery-palette-row", "gallery-light-group", "gallery-layout-tiles",
+            "primary-Save", "secondary-Export", "text-Show details", "destructive-Delete…", "switch-On", "switch-Disabled with a fix",
+            "gallery-segment-group", "gallery-long-group", "gallery-six-group", "radio-Start", "field-Device name", "progress",
+            "danger-zone", "nav-Form pattern").forEach {
+            compose.onAllNodesWithTag(it, useUnmergedTree = true).fetchSemanticsNodes().let { n -> assertTrue("missing $it", n.isNotEmpty()) }
+        }
+        // The removed simulated Settings tree and comparison switch are gone.
+        listOf("nav-Synchronization", "nav-Appearance", "lab-controls", "components-NATIVE").forEach {
+            compose.onAllNodesWithTag(it, useUnmergedTree = true).assertCountEquals(0)
+        }
+        compose.onAllNodesWithText("Terms & Privacy").assertCountEquals(0)
     }
 
-    @Test fun backupOffersNoGeneralDeleteRecordsAction() {
-        tap("nav-Backup & data")
-        compose.onAllNodesWithText("Delete all records", substring = true).assertCountEquals(0)
-        tap("destructive-Restore and replace…")
-        tapDialog("text-Cancel")
-        assertNull(lab.demo.lastOutcome)
-    }
-
-    @Test fun resetDemoRestoresExamplesButKeepsStyle() {
-        tap("layout-A")
-        lab.demo.pending = 0
-        tap("text-Reset demo")
-        assertEquals(3, lab.demo.pending)
-        assertEquals(GroupLayout.CONTINUOUS, lab.layout)
-    }
-
-    @Test fun disabledSwitchExplainsAndResolvesItsPrerequisite() {
-        tap("nav-Synchronization")
-        tap("switch-Synchronization")
-        assertFalse(lab.demo.syncEnabled)
-        compose.onNodeWithTag("switch-Local network (IP)", useUnmergedTree = true).assertIsNotEnabled()
-        compose.onAllNodesWithTag("text-Turn on", useUnmergedTree = true)[0].performScrollTo().performClick()
-        assertTrue(lab.demo.syncEnabled)
-    }
-
-    @Test fun remoteOpensAuthorizationWhichNeedsBothIndependentChoices() {
-        tap("nav-Synchronization")
-        tap("switch-Remote synchronization")
-        assertTrue(lab.demo.disclosureOpen)
-        assertFalse("turning Remote on waits for authorization", lab.demo.remote)
-        compose.onNodeWithTag("primary-Accept and continue", useUnmergedTree = true).assertIsNotEnabled()
-        tapDialog("ack-documents")
-        assertTrue("ack registered", lab.demo.ackDocuments)
-        compose.onNodeWithTag("primary-Accept and continue", useUnmergedTree = true).assertIsNotEnabled()
-        tapDialog("ack-hosted")
-        assertTrue("second ack registered", lab.demo.ackHosted)
-        compose.onNodeWithTag("primary-Accept and continue", useUnmergedTree = true).assertIsEnabled()
-        tapDialog("text-Cancel")
-        assertFalse(lab.demo.disclosureOpen)
-        assertEquals("cancel keeps the prior state", Authorization.NONE, lab.demo.authorization)
-        assertFalse(lab.demo.ackDocuments || lab.demo.ackHosted)
-
-        tap("switch-Remote synchronization")
-        tapDialog("secondary-Continue with local only")
-        assertFalse(lab.demo.remote)
-        assertTrue(lab.demo.ip)
-
-        tap("switch-Remote synchronization")
-        tapDialog("ack-documents"); tapDialog("ack-hosted")
-        tapDialog("primary-Accept and continue")
-        assertEquals(Authorization.PENDING, lab.demo.authorization)
-        assertFalse(lab.demo.remote)
-    }
-
-    @Test fun documentLinkReturnsToTheDisclosureWithChoicesKept() {
-        lab.demo.disclosureOpen = true
-        compose.waitForIdle()
-        tapDialog("ack-documents")
-        // Simulate the link (LinkAnnotation) handler: leave for the document, then Back.
-        lab.demo.disclosureOpen = false; lab.demo.reopenDisclosure = true; lab.open(LabRoute.DOC_PRIVACY)
-        compose.waitForIdle()
-        press("lab-back")
-        assertTrue(lab.demo.disclosureOpen)
-        assertTrue("choices survive the document visit", lab.demo.ackDocuments)
-        assertFalse(lab.demo.ackHosted)
+    @Test fun densityIsTheOnlyOverrideAndAppearanceSamplesStayLocal() {
+        tap("gallery-density-COMPACT")
+        assertEquals(UiDensity.COMPACT, lab.density)
+        tap("gallery-palette-TEAL")
+        compose.onNodeWithTag("gallery-palette-TEAL", useUnmergedTree = true).assertIsSelected()
+        tap("gallery-layout-SEGMENTED")
+        compose.onNodeWithTag("gallery-layout-SEGMENTED", useUnmergedTree = true).assertIsSelected()
     }
 
     @Test fun destructiveActionsNeedSeparateConfirmationAndCancelChangesNothing() {
-        tap("nav-Synchronization")
-        tap("destructive-Reset identity…")
+        tap("destructive-Delete…")
         tapDialog("text-Cancel")
-        assertEquals(0, lab.demo.identityResets)
-        tap("destructive-Reset identity…")
-        tapDialog("destructive-Reset identity")
-        assertEquals(1, lab.demo.identityResets)
+        assertNull(lab.demo.lastOutcome)
+        tap("destructive-Delete…")
+        tapDialog("secondary-Continue")
+        tapDialog("destructive-Delete bag")
         compose.onNodeWithTag("demo-outcome").assertIsDisplayed()
         tapDialog("primary-OK")
         assertNull(lab.demo.lastOutcome)
     }
 
+    @Test fun playgroundIsSeparateAndNeverOpensSettingsInsideSettings() {
+        entry = LabEntry.PLAYGROUND; compose.waitForIdle()
+        assertEquals(LabRoute.PLAYGROUND, lab.route)
+        tap("nav-Pump preview")
+        press("preview-settings")
+        assertEquals("the preview gear explains instead of nesting Settings", LabRoute.PUMP_PREVIEW, lab.route)
+        tapDialog("primary-OK")
+        press("lab-back")
+        assertEquals(LabRoute.PLAYGROUND, lab.route)
+        press("lab-back")
+        assertEquals(1, closed)
+    }
+
     @Test fun labInteractionsWriteNothingToAppStorage() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val before = snapshot(context)
-        tap("nav-Synchronization")
-        tap("switch-Synchronization"); tap("switch-Synchronization")
-        tap("switch-Pause synchronization")
-        tap("destructive-Reset identity…"); tapDialog("destructive-Reset identity"); tapDialog("primary-OK")
-        press("lab-back")
-        tap("nav-Backup & data")
-        tap("primary-Back up now"); tapDialog("primary-OK")
-        press("lab-back")
-        tap("switch-Dark theme")
+        tap("gallery-density-COMPACT")
+        tap("gallery-palette-BLUE")
+        tap("switch-On")
+        tap("destructive-Delete…"); tapDialog("secondary-Continue"); tapDialog("destructive-Delete bag"); tapDialog("primary-OK")
+        assertFalse(lab.demo.gallerySwitch)
         assertEquals(before, snapshot(context))
     }
 

@@ -58,7 +58,7 @@ The shell (`AppShell`) contains nothing specific to pumping.
 | Tracking | Units, time format and more | Selects the Profile tab (those controls live there until Phase 4) |
 | Equipment | My pumps · My formulas · Pump parts reminder | Existing sheets |
 | About | Privacy & About | Existing sheet |
-| Development (GUI development builds only) | Design lab (simulated) | The design lab, labelled simulated. It changes nothing in the app |
+| Development (GUI development builds only) | Component gallery · Tracking playground (simulated) | Followup 16 CP3: the permanent gallery and the synthetic tracking playground ([DESIGN_LAB.md](DESIGN_LAB.md)). They change nothing in the app |
 
 **Not in Settings yet:**
 - Synchronization stays on Profile, its existing location (see Phase 3 below).

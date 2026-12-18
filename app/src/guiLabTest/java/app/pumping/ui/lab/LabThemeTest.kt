@@ -14,8 +14,19 @@ class LabThemeTest {
         return (hi / lo).toDouble()
     }
 
-    @Test fun productDefaultComesFromTheBuildConfiguration() {
-        assertEquals(ProductPalette.PINK, LabProductTheme.DEFAULT)
+    /** Every public shared component is shown in the permanent gallery (followup 16: the gallery is part of the standard). */
+    @Test fun galleryRepresentsEverySharedComponent() {
+        val foundation = listOf(File("src/main/java/app/pumping/ui/foundation"), File("app/src/main/java/app/pumping/ui/foundation")).first { it.isDirectory }
+        val lab = listOf(File("src/guiLab/java/app/pumping/ui/lab"), File("app/src/guiLab/java/app/pumping/ui/lab")).first { it.isDirectory }
+        val shown = lab.walkTopDown().filter { it.extension == "kt" }.joinToString("\n") { it.readText() }
+        // Theme plumbing, internal helpers and behavior-only APIs are not visual components.
+        val notVisual = setOf("AppTheme", "ProvideWindowSpace", "rememberWindowSpace", "accentColor", "iconTint", "rememberFormDraft",
+            "LeadingIcon", "GroupMiniature", "AdaptivePane", "ListDetail", "DiscardDialog", "FormScaffold", "AppPage")
+        val components = foundation.walkTopDown().filter { it.extension == "kt" }.flatMap { f ->
+            Regex("""@Composable\s+fun\s+([A-Z]\w*)\s*\(""").findAll(f.readText()).map { it.groupValues[1] }
+        }.toSet() - notVisual
+        assertTrue(components.size >= 20)
+        components.forEach { assertTrue("$it is not shown in the Component Gallery", Regex("""\b$it\s*[({]""").containsMatchIn(shown)) }
     }
 
     /** The lab reaches nothing real: no data, sync, network, scheduling, intents or app settings. */

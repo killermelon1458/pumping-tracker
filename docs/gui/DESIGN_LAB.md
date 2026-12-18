@@ -1,4 +1,24 @@
-# Settings design laboratory — candidate standard (GUI track)
+# Component Gallery and tracking playground (GUI track; formerly the Settings design laboratory)
+
+> **Current state (followup 16 CP3).** The simulated Settings tree (lab root, Appearance, Tracking, Reminders,
+> Synchronization, Backup, Legal, About and the Component standard page) is **removed**: the real Settings replaced it.
+> What remains, in GUI development builds only, under Settings → Development:
+>
+> - **Component gallery** (`LabGallery.kt`): one page with every public shared component in `ui/foundation`, its
+>   variants and states, the appearance controls (palette swatches, light surface rows, group style miniatures, with
+>   local state), isolated side-by-side group style and icon style comparisons, dialogs (two and three actions,
+>   destructive confirmation), Danger zone, the Form pattern page and an adaptive readout. It renders in the app's
+>   **real** appearance (palette, mode, light surface, group and icon style). The one override is a labelled density
+>   choice. `LabThemeTest.galleryRepresentsEverySharedComponent` fails when a new shared component is not shown.
+> - **Tracking playground** (`DesignLab.kt` `PlaygroundPage`, `LabTrackingPages.kt`): the real Pump and Feeding screens
+>   over synthetic records, demo forms, timer and reminders. It states that those screens still use legacy cards.
+> - **Navigation:** each opens at its own root; Back from the root closes it and returns to Settings. The preview gear,
+>   sync pill and reminder links show a "Demo only" explanation instead of opening a nested Settings.
+> - **Boundary:** `src/guiLab` compiles only into the GUI debug identity. `DesignLabBoundaryTest` (every variant) checks
+>   that no lab class is on the classpath elsewhere.
+>
+> The sections below are the historical record of the laboratory's reviews and decisions; file names in them may no
+> longer exist.
 
 Status: **owner-reviewed prototype** (1.6.29-gui / code 56, source `086e709`; review recorded 2026-12-17). The direction is provisionally accepted, as listed under "Owner review" below. That is not approval to merge the lab into main, and production screens are unchanged. Next-prototype scope: [NEXT_PROTOTYPE_BACKLOG.md](NEXT_PROTOTYPE_BACKLOG.md).
 
@@ -10,7 +30,7 @@ Status: **owner-reviewed prototype** (1.6.29-gui / code 56, source `086e709`; re
 | Theme roles, tokens, variants, palettes | `app/src/guiLab/java/app/pumping/ui/lab/LabTheme.kt` |
 | Simulated state and routes | `.../lab/LabState.kt` (process memory only) |
 | Shared components | `.../lab/LabComponents.kt` |
-| Pages | `.../lab/DesignLab.kt` (root, appearance, tracking, reminders, backup, legal, about), `LabSync.kt` (synchronization, Remote disclosure), `LabGallery.kt` (gallery, cohesion preview) |
+| Pages | `.../lab/DesignLab.kt` (entry, playground root, demo outcome), `LabGallery.kt` (Component Gallery), `LabFormPattern.kt`, `LabTrackingPages.kt` / `LabLogForms.kt` / `LabTracking.kt` (playground). Shared components live in `app/src/main/java/app/pumping/ui/foundation/` |
 | Tests | `app/src/test/.../DesignLabBoundaryTest.kt` (all variants), `app/src/guiLabTest/...` (Robolectric), `app/src/guiLabAndroidTest/.../DesignLabDeviceTest.kt` (device tour) |
 
 `app/build.gradle.kts` adds `src/guiLab` to debug only with `-PpumpingGuiDevelopment=true`; every other debug build and every release build compiles `src/noGuiLab`, where `designLabAvailable = false`.

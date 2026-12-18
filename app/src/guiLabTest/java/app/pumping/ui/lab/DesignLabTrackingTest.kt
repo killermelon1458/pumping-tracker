@@ -25,6 +25,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,13 +38,15 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], qualifiers = "w411dp-h891dp")
 class DesignLabTrackingTest {
     @get:Rule val compose = createComposeRule()
-    private val lab get() = LabState.get(false)
+    private val lab get() = LabState.get()
+    private var appearance by androidx.compose.runtime.mutableStateOf(
+        LabAppearance(ProductPalette.PINK, false, GroupLayout.HYBRID, LightSurface.STANDARD, IconStyle.COLORFUL))
     private val t get() = lab.tracking
 
     @Before fun open() {
         LabClock.fixed = 1_765_000_000_000L
         LabState.resetForTest()
-        compose.setContent { DesignLab(appDark = false) {} }
+        compose.setContent { DesignLab(appearance, LabEntry.PLAYGROUND) {} }
     }
 
     @After fun clock() { LabClock.fixed = null }
@@ -60,9 +64,8 @@ class DesignLabTrackingTest {
         assertTrue(gear.top < label.bottom && label.top < gear.bottom)
         node("preview-sync-pill").assertIsDisplayed()
         tapAny("preview-settings")
-        assertEquals(LabRoute.ROOT, lab.route)
-        tapAny("lab-back")
-        assertEquals(LabRoute.PUMP_PREVIEW, lab.route)
+        assertEquals("no Settings inside the playground", LabRoute.PUMP_PREVIEW, lab.route)
+        tapAny("primary-OK")
     }
 
     @Test fun pumpCreateEditCancelAndDeleteThroughTheForms() {
@@ -108,10 +111,10 @@ class DesignLabTrackingTest {
         tap("nav-Pump preview")
         compose.onNodeWithText("Quick Log").performClick()
         type("pump-volume", "3.5")
-        lab.layout = GroupLayout.SEGMENTED; lab.palette = ProductPalette.TEAL; lab.mode = ThemeMode.LIGHT; compose.waitForIdle()
+        appearance = appearance.copy(layout = GroupLayout.SEGMENTED, palette = ProductPalette.TEAL, dark = false); compose.waitForIdle()
         assertEquals("3.5", t.pumpDraft!!.total)
         compose.onNodeWithTag("pump-volume").assertExists()
-        lab.mode = ThemeMode.DARK; compose.waitForIdle()
+        appearance = appearance.copy(dark = true); compose.waitForIdle()
         assertEquals("3.5", t.pumpDraft!!.total)
     }
 
@@ -175,9 +178,9 @@ class DesignLabTrackingTest {
         val seeded = t.sessions.size
         t.deletePump(t.sessions.first().id)
         tapAny("lab-back")
-        lab.layout = GroupLayout.SEGMENTED
-        tap("text-Reset demo")
+        lab.density = UiDensity.COMPACT
+        tap("secondary-Reset demo records")
         assertEquals(seeded, t.sessions.size)
-        assertEquals(GroupLayout.SEGMENTED, lab.layout)
+        assertEquals("reset keeps the density override", UiDensity.COMPACT, lab.density)
     }
 }

@@ -10,18 +10,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 enum class LabRoute(val title: String) {
-    ROOT("Settings"),
-    APPEARANCE("Appearance"),
-    TRACKING("Tracking & units"),
-    REMINDERS("Reminders"),
-    SYNC("Synchronization"),
-    BACKUP("Backup & data"),
-    LEGAL("Terms & Privacy"),
-    DOC_TERMS("Terms of Service"),
-    DOC_PRIVACY("Privacy Policy"),
-    DOC_HEALTH("Consumer Health Data Privacy Policy"),
-    ABOUT("About"),
     GALLERY("Component gallery"),
+    FORM_DEMO("Form pattern"),
+    PLAYGROUND("Tracking playground"),
     PUMP_PREVIEW("Pump preview"),
     FEEDING_PREVIEW("Feeding preview"),
     PUMP_LOG("Log pump"),
@@ -29,8 +20,6 @@ enum class LabRoute(val title: String) {
     PUMP_TIMER("Pump timer"),
     PUMP_REMINDER("Next pump reminder"),
     FEEDING_REMINDER("Next feeding reminder"),
-    EXPRESSIVE("Component standard"),
-    FORM_DEMO("Form pattern"),
 }
 
 enum class Authorization { NONE, PENDING, GRANTED }
@@ -101,14 +90,9 @@ class LabDemo {
 }
 
 /** Laboratory state. In memory for the process only; never persisted, never shared with the real app. */
-class LabState(initialDark: Boolean) {
-    var layout by mutableStateOf(GroupLayout.HYBRID)
-    var palette by mutableStateOf(LabProductTheme.DEFAULT)
-    var mode by mutableStateOf(if (initialDark) ThemeMode.DARK else ThemeMode.LIGHT)
+class LabState {
+    /** Gallery-only demo override (labelled there). Every other style comes from the app's real appearance. */
     var density by mutableStateOf(UiDensity.COMFORTABLE)
-    /** One shared value for the whole lab; process lifetime (survives navigation, rotation and closing the lab). */
-    var lightSurface by mutableStateOf(LightSurface.STANDARD)
-    var moreStyles by mutableStateOf(false)
     var demo by mutableStateOf(LabDemo())
         private set
     /** Synthetic tracking records, drafts and form layouts shared by every preview, form and style. */
@@ -117,10 +101,12 @@ class LabState(initialDark: Boolean) {
     var previewEmpty by mutableStateOf(false)
     var resets by mutableLongStateOf(0L)
         private set
-    val stack = mutableStateListOf(LabRoute.ROOT)
+    val stack = mutableStateListOf(LabRoute.GALLERY)
     private val scrolls = mutableMapOf<LabRoute, ScrollState>()
 
     val route get() = stack.last()
+    /** Starts at an entry's root; Back from there closes the lab. */
+    fun enter(root: LabRoute) { stack.clear(); stack.add(root); scrolls.clear() }
     fun open(route: LabRoute) { stack.add(route) }
 
     /** Returns false at the root, so the caller closes the laboratory. */
@@ -128,15 +114,14 @@ class LabState(initialDark: Boolean) {
         if (stack.size <= 1) return false
         val left = stack.removeAt(stack.lastIndex)
         scrolls.remove(left)
-        if (demo.reopenDisclosure && left in DOCUMENTS) { demo.reopenDisclosure = false; demo.disclosureOpen = true }
         return true
     }
 
     fun scroll(route: LabRoute) = scrolls.getOrPut(route) { ScrollState(0) }
 
     /**
-     * Restores every demo example, including the synthetic tracking records, drafts, timer and reminders. Style
-     * choices (component style, layout, palette, mode, light surface, density) and form layouts are kept.
+     * Restores every demo example, including the synthetic tracking records, drafts, timer and reminders. The density
+     * override and form layouts are kept.
      */
     fun resetDemo() { demo = LabDemo(); tracking.resetRecords(LabClock.now()); previewEmpty = false; resets++ }
 
@@ -144,11 +129,10 @@ class LabState(initialDark: Boolean) {
     fun replace(route: LabRoute) { stack[stack.lastIndex] = route }
 
     companion object {
-        val DOCUMENTS = setOf(LabRoute.DOC_TERMS, LabRoute.DOC_PRIVACY, LabRoute.DOC_HEALTH)
         private var instance: LabState? = null
 
         /** One process-wide instance so choices survive closing and reopening the lab, and rotation. */
-        fun get(initialDark: Boolean): LabState = instance ?: LabState(initialDark).also { instance = it }
+        fun get(): LabState = instance ?: LabState().also { instance = it }
         internal fun resetForTest() { instance = null }
     }
 }
