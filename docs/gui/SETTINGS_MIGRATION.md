@@ -22,8 +22,8 @@ The last column records each checkpoint's local commit, which is also its rollba
 | 1 | Orthogonal appearance architecture (mode, palette, light surface, group style, icon style) | Complete | `2eb1858` |
 | 2 | Self-demonstrating Appearance page; font-aware two-pane Settings | Complete | this commit |
 | 3 | Permanent development Component Gallery and separate tracking playground | Done | `2cc612e` |
-| 4 | Synchronization reachable from Settings, intact (same activity, runtime, authorization) | Done | this commit |
-| 5 | Synchronization presentation refinement with shared components | Planned | |
+| 4 | Synchronization reachable from Settings, intact (same activity, runtime, authorization) | Done | `bf58271` |
+| 5 | Synchronization presentation refinement with shared components | Done | this commit |
 | 6 | Remaining Profile functions in Settings; "OG Profile" shortcut | Planned | |
 | 7 | Integrated qualification, documentation, one owner-review APK | Planned | |
 
@@ -116,3 +116,27 @@ Abbreviations:
 | PT-0032 structural false conflict, PT-0030, PT-0034, health-only HTTPS test | **Open engine/authorization items**; not changed by GUI work (see BUG_TRACKER.md and docs/sync) |
 | Legal finalization, F-Droid reproducibility, release, main integration | **Separate gates** |
 | Elimination Tracker | **Direction only**: separate identity, data, sync and build-time default palette; not implemented |
+
+## Synchronization presentation (CP5)
+
+The real `TrackingSynchronizationActivity` now renders with the shared foundation in the app's real appearance
+(`PumpingFoundationTheme`): `AppPage`, `AppGroup` sections (This device, status, Connections, Manage, Advanced),
+`SwitchRow`, shared buttons and `AppDialog`. Behavior is unchanged: the same states, handlers and runtime calls (verified
+by comparing every string literal and `runtime.*` call before and after), the legal disclosure text and its three
+independent, initially-off choices, and every existing test tag and accessibility label.
+
+| Action | Where | What it keeps or ends (stated beside the action) |
+|---|---|---|
+| Pause / Resume | Manage | Stops syncing until resumed; nothing removed |
+| Turn synchronization off | Manage | Keeps pairing, records and relay registration |
+| Withdraw Remote authorization | Advanced | Stops Remote; does not delete relay data |
+| Unpair device / Cancel linking | Danger zone (Manage) | Ends trust; records stay; pair again to sync |
+| Delete relay data | Danger zone (Advanced) | Deletes this device's relay registration and live data; records and pairing stay |
+| Reset synchronization identity | Danger zone (Advanced) | New keys, pairing ends; records stay; relay data not deleted |
+| Replace this device's records | Shared-history review | Always saves a verified recovery backup first; the other device must approve |
+
+Each consequential action still opens its own confirmation; Cancel changes nothing. No metric was added: the screen
+shows only what the runtime reports. Not changed (documented, not fixed): PT-0034 actionable prerequisite / minimal
+health probe, PT-0032 and PT-0030 pill semantics. The pairing QR screen and pairing approval dialog keep their earlier
+styling (separate files; a later step). Tests: `SyncPresentationTest` (Robolectric, sandboxed storage, sync off) and the
+opt-in phone-only `SettingsSyncRouteDeviceTest` (Danger zone confirmation, disclosure Cancel, screenshots).

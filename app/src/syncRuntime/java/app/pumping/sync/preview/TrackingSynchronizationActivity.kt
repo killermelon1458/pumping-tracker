@@ -50,9 +50,12 @@ import app.pumping.observability.LocalObservability
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import app.pumping.sync.TrackingSyncStatusStore
-import app.pumping.ui.CardBlock
-import app.pumping.ui.Heading
-import app.pumping.ui.PumpingTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.ui.graphics.vector.ImageVector
+import app.pumping.ui.PumpingFoundationTheme
+import app.pumping.ui.foundation.*
 import app.pumping.ui.dateTime
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
@@ -91,9 +94,9 @@ class TrackingSynchronizationActivity : ComponentActivity() {
         val runtime = TrackingSyncRuntime.get(this)
         setContent {
             val settings by (application as PumpingApp).settings.settings.collectAsStateWithLifecycle(Settings())
-            PumpingTheme(settings) {
+            PumpingFoundationTheme(settings) {
                 if (requiredUpdate) RequiredRemoteUpdate(runtime)
-                else Surface(Modifier.fillMaxSize().systemBarsPadding()) { SyncSettings(runtime, settings) }
+                else SyncSettings(runtime, settings)
             }
         }
     }
@@ -123,26 +126,22 @@ class TrackingSynchronizationActivity : ComponentActivity() {
             }
         }
         if (message != null) {
-            AlertDialog(onDismissRequest = ::finishPaused, title = { Text("Remote synchronization") },
-                text = { Text(message.orEmpty()) },
-                confirmButton = { TextButton(onClick = ::finishPaused) { Text("Continue") } })
+            AppDialog("Remote synchronization", ::finishPaused, listOf(DialogAction("Continue", ActionKind.PRIMARY, onClick = ::finishPaused)),
+                tag = "sync-required-message") { DialogText(message.orEmpty()) }
         } else if (confirmDelete) {
-            AlertDialog(
-                onDismissRequest = { if (!busy) confirmDelete = false },
-                title = { Text("Delete relay data?") },
-                text = { Text("Delete this device’s live relay registration and queued data at $origin. Local records, caregiver pairing and independently enabled IP stay available. This cannot recall peer copies or remove every log or other copy.") },
-                confirmButton = {
-                    TextButton(enabled = !busy && mayDelete, onClick = {
-                        perform {
-                            runtime.deferRemoteUpdate(origin)
-                            runtime.deleteRelayData(origin)
-                            if (runtime.relayDeletion.value == RelayDeletion.DELETED) finish()
-                            else message = "Relay deletion could not be confirmed. Retry in Synchronization settings. This device keeps its credential for that retry."
-                        }
-                    }) { Text("Delete relay data") }
+            AppDialog("Delete relay data?", { if (!busy) confirmDelete = false }, listOf(
+                DialogAction("Delete relay data", ActionKind.DESTRUCTIVE, enabled = !busy && mayDelete) {
+                    perform {
+                        runtime.deferRemoteUpdate(origin)
+                        runtime.deleteRelayData(origin)
+                        if (runtime.relayDeletion.value == RelayDeletion.DELETED) finish()
+                        else message = "Relay deletion could not be confirmed. Retry in Synchronization settings. This device keeps its credential for that retry."
+                    }
                 },
-                dismissButton = { TextButton(enabled = !busy, onClick = { confirmDelete = false }) { Text("Cancel") } },
-            )
+                DialogAction("Cancel", ActionKind.TEXT, enabled = !busy) { confirmDelete = false },
+            ), icon = Icons.Outlined.WarningAmber, iconTint = LocalAppRoles.current.destructive, tag = "sync-required-delete") {
+                DialogText("Delete this device’s live relay registration and queued data at $origin. Local records, caregiver pairing and independently enabled IP stay available. This cannot recall peer copies or remove every log or other copy.")
+            }
         } else {
             RemoteAuthorizationDialog(
                 origin = origin, title = "Updated Terms & Privacy",
@@ -371,315 +370,338 @@ class TrackingSynchronizationActivity : ComponentActivity() {
             notice = "Pairing cancelled. The invitation can no longer be used."
         }
 
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Heading("Synchronization") { TextButton(onClick = ::finish) { Text("Back") } }
-            CardBlock(Modifier.testTag("sync-device-name")) {
-                CardTitle("This device")
-                OutlinedTextField(deviceName, { deviceName = it.take(48) }, Modifier.fillMaxWidth().testTag("device-name"),
-                    label = { Text("Device name") }, singleLine = true,
-                    supportingText = { Text(if (pendingName() == null) "Shown on the paired device. Saved automatically." else "Shown on the paired device. Saving…") })
+        AppPage("Synchronization", rememberScrollState(), ::finish, backTag = "sync-back") {
+            AppGroup("This device", Modifier.testTag("sync-device-name")) {
+                row(leading = false) { ContentRow {
+                    AppTextField("Device name", deviceName, { deviceName = it.take(48) },
+                        helper = if (pendingName() == null) "Shown on the paired device. Saved automatically." else "Shown on the paired device. Saving…",
+                        tag = "device-name")
+                } }
             }
             notice?.let { NoticeText(it) }
-            CardBlock(Modifier.testTag("sync-status-card")) {
+            AppGroup(modifier = Modifier.testTag("sync-status-card")) {
                 when (screen) {
-                    SyncScreenState.CHECKING -> {
+                    SyncScreenState.CHECKING -> row(leading = false) { ContentRow {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                             CardTitle("Checking pairing…")
                         }
-                        Text("Reading this device's saved pairing. Pairing controls appear once it is known.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                        Supporting("Reading this device's saved pairing. Pairing controls appear once it is known.")
+                    } }
                     SyncScreenState.DISABLED -> {
-                        CardTitle("Sync between caregivers")
-                        Text("Keep pumping, feeding and stash records up to date on two devices, such as yours and another caregiver's. Updates are end‑to‑end encrypted for the one device you pair with.")
-                        Text("Devices connect directly over local Wi‑Fi or another IP network, including VPNs such as Tailscale. An optional remote relay holds encrypted updates while the other device is away.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        SettingToggle("Local network (IP)", "Same Wi‑Fi, hotspot or VPN", selectedIp, !busy) { selectedIp = it }
-                        SettingToggle("Remote synchronization", "Sync when the devices are apart", selectedRemote, !busy && remoteAvailable) { selectedRemote = it }
-                        if (selectedRemote) ReasonText("Uses the relay server set in Advanced: ${options.relayOrigin}")
-                        if (!remoteAvailable) ReasonText("Review relay deletion in Advanced before turning Remote on.")
-                        PrimaryAction("Enable synchronization and pair", !busy && (selectedIp || selectedRemote)) {
-                            if (selectedRemote && !runtime.hasRemoteAuthorization(options.relayOrigin)) {
-                                requestAuthorization(options.relayOrigin, "setup")
-                            } else run {
-                                flushName()
-                                runtime.configure(options.copy(enabled = true, paused = false, ip = selectedIp, remote = selectedRemote,
-                                    deviceName = cleanDeviceName(deviceName)))
+                        row(leading = false) { ContentRow {
+                            CardTitle("Sync between caregivers")
+                            Text("Keep pumping, feeding and stash records up to date on two devices, such as yours and another caregiver's. Updates are end‑to‑end encrypted for the one device you pair with.")
+                            Supporting("Devices connect directly over local Wi‑Fi or another IP network, including VPNs such as Tailscale. An optional remote relay holds encrypted updates while the other device is away.")
+                        } }
+                        row { SyncSwitch("Local network (IP)", "Same Wi‑Fi, hotspot or VPN", selectedIp, !busy, Icons.Outlined.Wifi) { selectedIp = it } }
+                        row { SyncSwitch("Remote synchronization", "Sync when the devices are apart", selectedRemote, !busy && remoteAvailable, Icons.Outlined.Cloud) { selectedRemote = it } }
+                        row(leading = false) { ContentRow {
+                            if (selectedRemote) ReasonText("Uses the relay server set in Advanced: ${options.relayOrigin}")
+                            if (!remoteAvailable) ReasonText("Review relay deletion in Advanced before turning Remote on.")
+                            PrimaryAction("Enable synchronization and pair", !busy && (selectedIp || selectedRemote)) {
+                                if (selectedRemote && !runtime.hasRemoteAuthorization(options.relayOrigin)) {
+                                    requestAuthorization(options.relayOrigin, "setup")
+                                } else run {
+                                    flushName()
+                                    runtime.configure(options.copy(enabled = true, paused = false, ip = selectedIp, remote = selectedRemote,
+                                        deviceName = cleanDeviceName(deviceName)))
+                                }
                             }
-                        }
-                        if (!selectedIp && !selectedRemote) ReasonText("Choose at least one way to connect.")
+                            if (!selectedIp && !selectedRemote) ReasonText("Choose at least one way to connect.")
+                        } }
                     }
-                    SyncScreenState.DISABLED_PAIRED -> {
+                    SyncScreenState.DISABLED_PAIRED -> row(leading = false) { ContentRow {
                         CardTitle("Synchronization is off")
                         Text("Paired with ${pairedName ?: "a device whose name has not been received"}. The pairing and your records are kept while sync is off.")
                         PrimaryAction("Turn synchronization on", !busy) {
                             if (options.remote && !options.remoteAuthorized) requestAuthorization(options.relayOrigin, "resume")
                             else run { runtime.configure(options.copy(enabled = true, paused = false)) }
                         }
-                    }
-                    SyncScreenState.UNPAIRED -> {
+                    } }
+                    SyncScreenState.UNPAIRED -> row(leading = false) { ContentRow {
                         CardTitle("Pair with the other device")
                         Text("Pairing links this device with one device you trust. With both devices together, one shows a QR code and the other scans it, then each approves the other. Nothing is shared until you review the shared history.")
                         PrimaryAction("Show invitation QR", canPair) { showInvitation() }
                         SecondaryAction("Scan pairing QR", canPair) { scan("Scan the invitation QR on the other device.") }
-                        TextButton(enabled = canPair, onClick = { manual = true }) { Text("Enter pairing data manually") }
+                        AppTextButton("Enter pairing data manually", { manual = true }, enabled = canPair)
                         if (!identityReady) ReasonText("Preparing this device's secure identity…")
-                        TextButton(enabled = !busy, onClick = { run { runtime.disable(); notice = "Setup cancelled. Synchronization is off and nothing was shared." } }) {
-                            Text("Cancel setup and turn sync off")
-                        }
-                    }
-                    SyncScreenState.PAIRING -> {
+                        AppTextButton("Cancel setup and turn sync off", {
+                            run { runtime.disable(); notice = "Setup cancelled. Synchronization is off and nothing was shared." }
+                        }, enabled = !busy)
+                    } }
+                    SyncScreenState.PAIRING -> row(leading = false) { ContentRow {
                         CardTitle("Pairing in progress")
                         Text("Your invitation is ready. When the other device shows its response code, scan it here to finish.")
                         PrimaryAction("Scan response", !busy) { scan("Scan the response QR on the other device.") }
                         SecondaryAction("Show invitation again", !busy) { pairing.qrOpen = true }
-                        TextButton(enabled = !busy, onClick = ::cancelPairing) { Text("Cancel pairing") }
-                    }
-                    SyncScreenState.LINKING -> {
+                        AppTextButton("Cancel pairing", ::cancelPairing, enabled = !busy)
+                    } }
+                    SyncScreenState.LINKING -> row(leading = false) { ContentRow {
                         CardTitle("Device trusted · review shared history")
                         Text("Paired with ${pairedName ?: "a device whose name has not been received yet"}. Records are shared only after both devices approve the shared history below.")
                         if (pairing.offered != null && pairing.offeredKind == OfferKind.RESPONSE) {
-                            Text("If the inviting device has not scanned your response yet, show it again.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Supporting("If the inviting device has not scanned your response yet, show it again.")
                             SecondaryAction("Show response QR again", !busy) { pairing.qrOpen = true }
                         }
-                    }
-                    SyncScreenState.OPERATIONAL, SyncScreenState.OFFLINE -> {
+                    } }
+                    SyncScreenState.OPERATIONAL, SyncScreenState.OFFLINE -> row(leading = false) { ContentRow {
                         CardTitle("Paired with ${pairedName ?: "your other device"}")
                         Text(status.lastSynced?.let { "Last synced ${dateTime(it, settings)}" } ?: "Waiting for the first sync with the paired device.")
-                        syncProgressSummary(status)?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                        if (screen == SyncScreenState.OFFLINE) Text("This device is offline. Changes sync when a connection returns.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        syncProgressSummary(status)?.let { Supporting(it) }
+                        if (screen == SyncScreenState.OFFLINE) Supporting("This device is offline. Changes sync when a connection returns.")
                         PrimaryAction("Sync now", options.running && !busy && !status.transferring) { run { runtime.syncNow() } }
-                    }
-                    SyncScreenState.PAUSED -> {
+                    } }
+                    SyncScreenState.PAUSED -> row(leading = false) { ContentRow {
                         CardTitle("Synchronization paused")
                         if (status.paired) Text("Paired with ${pairedName ?: "your other device"}.")
-                        Text("Nothing is sent or received until you resume. The pairing and your records are kept.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Supporting("Nothing is sent or received until you resume. The pairing and your records are kept.")
                         status.lastSynced?.let { Text("Last synced ${dateTime(it, settings)}") }
                         PrimaryAction("Resume", !busy) {
                             if (options.remote && !options.remoteAuthorized) requestAuthorization(options.relayOrigin, "resume")
                             else run { runtime.configure(options.copy(paused = false)) }
                         }
-                    }
-                    SyncScreenState.UNAVAILABLE -> {
+                    } }
+                    SyncScreenState.UNAVAILABLE -> row(leading = false) { ContentRow {
                         CardTitle("Synchronization couldn't start")
                         Text(status.actionable ?: "This device's synchronization storage could not be opened.")
-                        Text("Your tracking records are not affected.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Supporting("Your tracking records are not affected.")
                         PrimaryAction("Retry", !busy) { notice = null; runtime.start() }
-                    }
-                    SyncScreenState.RESET_REQUIRED -> {
+                    } }
+                    SyncScreenState.RESET_REQUIRED -> row(leading = false) { ContentRow {
                         CardTitle("Synchronization needs a reset")
                         Text("An earlier unpair or reset did not finish. Your tracking records stay on this device. Reset the synchronization identity to pair again.")
                         PrimaryAction("Reset synchronization identity", !busy) { resetIdentity = true }
-                    }
+                    } }
                 }
             }
             if (options.running && status.awaitingApproval) ReviewCard(runtime, preview, busy, ::run) { replaceReview = it }
             val determined = screen !in setOf(SyncScreenState.CHECKING, SyncScreenState.UNAVAILABLE, SyncScreenState.RESET_REQUIRED)
-            if (options.enabled && determined) CardBlock(Modifier.testTag("sync-connections")) {
-                CardTitle("Connections")
-                SettingToggle("Local network (IP)", "Same Wi‑Fi, hotspot or VPN", options.ip, !busy) { value ->
+            if (options.enabled && determined) AppGroup("Connections", Modifier.testTag("sync-connections")) {
+                row { SyncSwitch("Local network (IP)", "Same Wi‑Fi, hotspot or VPN", options.ip, !busy, Icons.Outlined.Wifi) { value ->
                     if (value || options.remote) run { runtime.configure(options.copy(ip = value)) }
                     else notice = "Keep at least one connection on, or turn synchronization off below."
-                }
-                Text("Finds the paired device automatically on the same Wi‑Fi or hotspot. Over a VPN such as Tailscale, Pumping uses the VPN address the other device shared when you paired; it does not discover new VPN addresses.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                val ipTest = ipPeerTest(options, status)
-                if (options.ip) CheckAction("Test local connection to paired device", ipTest.enabled && !busy, ipTest.reason, checks[ConnectionCheck.IP_PEER]) {
-                    run { runtime.testConnection(remote = false) }
-                }
-                HorizontalDivider()
-                SettingToggle("Remote synchronization", "Sync when the devices are apart", options.effectiveRemote, !busy && remoteAvailable) { value ->
+                } }
+                row(leading = false) { ContentRow {
+                    ReasonText("Finds the paired device automatically on the same Wi‑Fi or hotspot. Over a VPN such as Tailscale, Pumping uses the VPN address the other device shared when you paired; it does not discover new VPN addresses.")
+                    val ipTest = ipPeerTest(options, status)
+                    if (options.ip) CheckAction("Test local connection to paired device", ipTest.enabled && !busy, ipTest.reason, checks[ConnectionCheck.IP_PEER]) {
+                        run { runtime.testConnection(remote = false) }
+                    }
+                } }
+                row { SyncSwitch("Remote synchronization", "Sync when the devices are apart", options.effectiveRemote, !busy && remoteAvailable, Icons.Outlined.Cloud) { value ->
                     if (value && !runtime.hasRemoteAuthorization(options.relayOrigin)) requestAuthorization(options.relayOrigin, "enable")
                     else if (value || options.ip) run { runtime.configure(options.copy(remote = value)) }
                     else notice = "Keep at least one connection on, or turn synchronization off below."
-                }
-                Text("The relay holds end‑to‑end encrypted updates until the paired device collects them. It can see network addresses, timing and message sizes.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (options.remote && !options.remoteAuthorized && remoteAvailable) {
-                    ReasonText("Remote is paused until you authorize this relay. Local tracking and enabled IP are available.")
-                    SecondaryAction("Review Remote authorization", !busy) { requestAuthorization(options.relayOrigin, "enable") }
-                }
-                if (!remoteAvailable) ReasonText("Review relay deletion in Advanced before turning Remote on.")
+                } }
+                row(leading = false) { ContentRow {
+                    ReasonText("The relay holds end‑to‑end encrypted updates until the paired device collects them. It can see network addresses, timing and message sizes.")
+                    if (options.remote && !options.remoteAuthorized && remoteAvailable) {
+                        ReasonText("Remote is paused until you authorize this relay. Local tracking and enabled IP are available.")
+                        SecondaryAction("Review Remote authorization", !busy) { requestAuthorization(options.relayOrigin, "enable") }
+                    }
+                    if (!remoteAvailable) ReasonText("Review relay deletion in Advanced before turning Remote on.")
+                } }
                 if (options.effectiveRemote) {
-                    SettingToggle("Use cellular data", "Otherwise the relay is used only on unmetered networks", options.cellular, !busy) {
+                    row { SyncSwitch("Use cellular data", "Otherwise the relay is used only on unmetered networks", options.cellular, !busy, Icons.Outlined.SignalCellularAlt) {
                         run { runtime.configure(options.copy(cellular = it)) }
-                    }
-                    ReasonText("Relay server: ${options.relayOrigin}. Change it or test it in Advanced.")
+                    } }
+                    row(leading = false) { ContentRow { ReasonText("Relay server: ${options.relayOrigin}. Change it or test it in Advanced.") } }
                 }
-                val relayTest = relayPeerTest(options, status)
-                if (status.paired && !status.awaitingApproval) CheckAction("Test remote connection to paired device",
-                    !busy && remoteTest == null && remoteAvailable && (!options.remoteAuthorized || relayTest.enabled),
-                    if (!remoteAvailable) "Review relay deletion in Advanced." else relayTest.reason, checks[ConnectionCheck.RELAY_PEER]) {
-                    if (!options.remoteAuthorized) requestAuthorization(options.relayOrigin, "test-peer")
-                    else {
-                        remoteTest = scope.launch {
-                            try { runtime.testConnection(remote = true) }
-                            catch (cancel: CancellationException) { throw cancel }
-                            catch (_: Exception) { notice = "The remote connection test could not finish." }
-                            finally { remoteTest = null }
+                if (status.paired && !status.awaitingApproval || relayNotice != null) row(leading = false) { ContentRow {
+                    val relayTest = relayPeerTest(options, status)
+                    if (status.paired && !status.awaitingApproval) CheckAction("Test remote connection to paired device",
+                        !busy && remoteTest == null && remoteAvailable && (!options.remoteAuthorized || relayTest.enabled),
+                        if (!remoteAvailable) "Review relay deletion in Advanced." else relayTest.reason, checks[ConnectionCheck.RELAY_PEER]) {
+                        if (!options.remoteAuthorized) requestAuthorization(options.relayOrigin, "test-peer")
+                        else {
+                            remoteTest = scope.launch {
+                                try { runtime.testConnection(remote = true) }
+                                catch (cancel: CancellationException) { throw cancel }
+                                catch (_: Exception) { notice = "The remote connection test could not finish." }
+                                finally { remoteTest = null }
+                            }
                         }
                     }
+                    if (status.paired && !status.awaitingApproval && remoteAvailable) {
+                        when (repairStatus) {
+                            RelayRepairStatus.WAITING -> ReasonText("Waiting for the paired caregiver to verify this relay connection.")
+                            RelayRepairStatus.EXPIRED -> ReasonText("Relay reconnection expired. Ask the other device for a fresh code.")
+                            RelayRepairStatus.CLEANUP_PENDING -> ReasonText("A failed relay link is awaiting cleanup. Retry when the server is reachable.")
+                            RelayRepairStatus.ROUTE_UNAVAILABLE -> ReasonText("The previous relay route is unavailable. Reconnect to the existing caregiver.")
+                            RelayRepairStatus.RECONNECTED, RelayRepairStatus.IDLE -> Unit
+                        }
+                        if (repairStatus == RelayRepairStatus.WAITING) {
+                            if (repairOffer != null) SecondaryAction("Show link code again", !busy) { reconnect = true }
+                            SecondaryAction("Cancel relay reconnection", !busy) {
+                                run { runtime.cancelRelayRepair(); repairOffer = null; reconnect = false }
+                            }
+                        } else if (repairStatus == RelayRepairStatus.CLEANUP_PENDING) {
+                            SecondaryAction("Retry link cleanup", !busy && options.running) {
+                                run { runtime.retryRelayRepairCleanup() }
+                            }
+                        } else if (!healthyRelay) {
+                            SecondaryAction("Reconnect remote synchronization", !busy && (!options.remoteAuthorized || options.running && options.effectiveRemote) &&
+                                registration !in setOf(RelayRegistration.DENIED, RelayRegistration.UNREADABLE)) {
+                                if (!options.remoteAuthorized) requestAuthorization(options.relayOrigin, "reconnect")
+                                else reconnect = true
+                            }
+                            if (options.remoteAuthorized && !options.effectiveRemote) ReasonText("Turn on Remote to reconnect the paired device.")
+                        }
+                    }
+                    relayNotice?.let {
+                        NoticeText(it)
+                        SecondaryAction("Retry remote setup", options.running && options.remote && !busy &&
+                            registration !in setOf(RelayRegistration.DENIED, RelayRegistration.UNREADABLE)) { run { runtime.retryRelay() } }
+                    }
+                } }
+            }
+            // Ordinary controls first; consequential, separately confirmed actions in a Danger zone. Pause and Turn off
+            // keep the pairing and records; Unpair ends trust; each says what it keeps.
+            if (determined && (options.enabled || status.paired)) Column(Modifier.testTag("sync-manage"),
+                verticalArrangement = Arrangement.spacedBy(LocalAppTokens.current.groupGap)) {
+                if (options.enabled) AppGroup("Manage") {
+                    row(leading = false) { ContentRow {
+                        if (options.paused) SecondaryAction("Resume synchronization", !busy && (options.ip || options.remote)) {
+                            if (options.remote && !options.remoteAuthorized) requestAuthorization(options.relayOrigin, "resume")
+                            else run { runtime.configure(options.copy(paused = false)) }
+                        }
+                        else SecondaryAction("Pause synchronization", !busy) { run { runtime.configure(options.copy(paused = true)) } }
+                        ReasonText("Pause stops syncing on this device until you resume. Nothing is removed.")
+                        if (status.pairing != SyncPairing.ABSENT) {
+                            SecondaryAction("Turn synchronization off", !busy) { disable = true }
+                            ReasonText("Keeps the pairing and your records. Turn it back on to continue.")
+                        }
+                    } }
                 }
-                if (status.paired && !status.awaitingApproval && remoteAvailable) {
-                    when (repairStatus) {
-                        RelayRepairStatus.WAITING -> ReasonText("Waiting for the paired caregiver to verify this relay connection.")
-                        RelayRepairStatus.EXPIRED -> ReasonText("Relay reconnection expired. Ask the other device for a fresh code.")
-                        RelayRepairStatus.CLEANUP_PENDING -> ReasonText("A failed relay link is awaiting cleanup. Retry when the server is reachable.")
-                        RelayRepairStatus.ROUTE_UNAVAILABLE -> ReasonText("The previous relay route is unavailable. Reconnect to the existing caregiver.")
-                        RelayRepairStatus.RECONNECTED, RelayRepairStatus.IDLE -> Unit
-                    }
-                    if (repairStatus == RelayRepairStatus.WAITING) {
-                        if (repairOffer != null) SecondaryAction("Show link code again", !busy) { reconnect = true }
-                        SecondaryAction("Cancel relay reconnection", !busy) {
-                            run { runtime.cancelRelayRepair(); repairOffer = null; reconnect = false }
-                        }
-                    } else if (repairStatus == RelayRepairStatus.CLEANUP_PENDING) {
-                        SecondaryAction("Retry link cleanup", !busy && options.running) {
-                            run { runtime.retryRelayRepairCleanup() }
-                        }
-                    } else if (!healthyRelay) {
-                        SecondaryAction("Reconnect remote synchronization", !busy && (!options.remoteAuthorized || options.running && options.effectiveRemote) &&
-                            registration !in setOf(RelayRegistration.DENIED, RelayRegistration.UNREADABLE)) {
-                            if (!options.remoteAuthorized) requestAuthorization(options.relayOrigin, "reconnect")
-                            else reconnect = true
-                        }
-                        if (options.remoteAuthorized && !options.effectiveRemote) ReasonText("Turn on Remote to reconnect the paired device.")
-                    }
-                }
-                relayNotice?.let {
-                    NoticeText(it)
-                    SecondaryAction("Retry remote setup", options.running && options.remote && !busy &&
-                        registration !in setOf(RelayRegistration.DENIED, RelayRegistration.UNREADABLE)) { run { runtime.retryRelay() } }
+                if (status.paired) DangerZone {
+                    row(leading = false) { ContentRow {
+                        DestructiveAction(if (status.awaitingApproval) "Cancel linking" else "Unpair device", !busy) { unpair = true }
+                        ReasonText(if (status.awaitingApproval) "Ends this pairing before the histories are combined. To sync, you will need to pair again."
+                            else "Ends trust with the paired device and turns synchronization off. Records stay on both devices. To sync again, you will need to pair again.")
+                    } }
                 }
             }
-            if (determined && (options.enabled || status.paired)) CardBlock(Modifier.testTag("sync-manage")) {
-                CardTitle("Manage")
-                if (options.enabled) {
-                    if (options.paused) SecondaryAction("Resume synchronization", !busy && (options.ip || options.remote)) {
-                        if (options.remote && !options.remoteAuthorized) requestAuthorization(options.relayOrigin, "resume")
-                        else run { runtime.configure(options.copy(paused = false)) }
-                    }
-                    else SecondaryAction("Pause synchronization", !busy) { run { runtime.configure(options.copy(paused = true)) } }
-                    ReasonText("Pause stops syncing on this device until you resume. Nothing is removed.")
-                    if (status.pairing != SyncPairing.ABSENT) {
-                        SecondaryAction("Turn synchronization off", !busy) { disable = true }
-                        ReasonText("Keeps the pairing and your records. Turn it back on to continue.")
-                    }
-                }
-                if (status.paired) {
-                    DestructiveAction(if (status.awaitingApproval) "Cancel linking" else "Unpair device", !busy) { unpair = true }
-                }
-            }
-            CardBlock(Modifier.testTag("sync-advanced")) {
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { advanced = !advanced },
-                    verticalAlignment = Alignment.CenterVertically) {
-                    CardTitle("Advanced", Modifier.weight(1f))
-                    Icon(if (advanced) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, if (advanced) "Hide advanced" else "Show advanced")
-                }
-                if (advanced) {
-                    // Before registration, saving an address while sync is off stays local.
-                    Text("ARQS relay server", fontWeight = FontWeight.SemiBold)
-                    Text("Remote synchronization exchanges end‑to‑end encrypted updates through this ARQS server. You can use the default server or one you host.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    val typed = relayServerTest(server)
-                    OutlinedTextField(server, { server = it.take(255) }, Modifier.fillMaxWidth().testTag("relay-server"), singleLine = true,
-                        label = { Text("Server address") }, isError = !typed.enabled,
-                        supportingText = { Text(typed.reason ?: "Default: $DEFAULT_ARQS_RELAY") })
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SecondaryAction("Save address", !busy && !deletionUnresolved && typed.enabled && relayOrigin(server) != options.relayOrigin) {
-                            chooseServer(relayOrigin(server))
-                        }
-                        if (options.relayOrigin != DEFAULT_ARQS_RELAY || server != DEFAULT_ARQS_RELAY) TextButton(enabled = !busy && !deletionUnresolved, onClick = {
-                            server = DEFAULT_ARQS_RELAY
-                            chooseServer(DEFAULT_ARQS_RELAY)
-                        }) { Text("Restore default") }
-                    }
-                    val canTestServer = typed.enabled && !busy && remoteAvailable && relayOrigin(server) == options.relayOrigin
-                    CheckAction("Test relay server", canTestServer,
-                        if (canTestServer) null else "Save the selected address and resolve any relay deletion before testing.",
-                        checks[ConnectionCheck.RELAY_SERVER]) {
-                        if (!options.remoteAuthorized) requestAuthorization(options.relayOrigin, "test-server")
-                        else run { runtime.testRelayServer(options.relayOrigin) }
-                    }
-                    ReasonText("Checks only that the server answers. It does not register this device or test the paired device.")
-                    if (runtime.hasRemoteAuthorization(options.relayOrigin)) {
-                        SecondaryAction("Withdraw Remote authorization", !busy) { withdrawAuthorization = true }
-                    }
-                    HorizontalDivider()
-                    when (deletion) {
-                        RelayDeletion.NONE -> if (canDeleteRelay) {
-                            DestructiveAction("Delete relay data", !busy) { deleteRelayOrigin = options.relayOrigin }
-                        }
-                        RelayDeletion.PENDING -> {
-                            ReasonText("Deletion at ${options.relayOrigin} could not be confirmed. Remote sync is off and this device has kept its registration credential. Retry when the server is reachable. If it still cannot be confirmed, contact the relay operator privately. Keep your credentials and tracking records private.")
-                            SecondaryAction("Retry relay deletion", !busy) {
-                                run { runtime.deleteRelayData(options.relayOrigin) }
+            val failure = screen == SyncScreenState.UNAVAILABLE || screen == SyncScreenState.RESET_REQUIRED
+            Column(Modifier.testTag("sync-advanced"), verticalArrangement = Arrangement.spacedBy(LocalAppTokens.current.groupGap)) {
+                AppGroup {
+                    row { Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button) { advanced = !advanced }
+                        .padding(horizontal = LocalAppTokens.current.rowHorizontal), verticalAlignment = Alignment.CenterVertically) {
+                        LeadingIcon(Icons.Outlined.Tune, Accent.NEUTRAL)
+                        Spacer(Modifier.width(LocalAppTokens.current.iconGap))
+                        CardTitle("Advanced", Modifier.weight(1f))
+                        Icon(if (advanced) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, if (advanced) "Hide advanced" else "Show advanced")
+                    } }
+                    if (advanced) {
+                        row(leading = false) { ContentRow {
+                            // Before registration, saving an address while sync is off stays local.
+                            Text("ARQS relay server", style = MaterialTheme.typography.titleSmall)
+                            ReasonText("Remote synchronization exchanges end‑to‑end encrypted updates through this ARQS server. You can use the default server or one you host.")
+                            val typed = relayServerTest(server)
+                            AppTextField("Server address", server, { server = it.take(255) },
+                                helper = typed.reason ?: "Default: $DEFAULT_ARQS_RELAY",
+                                error = if (typed.enabled) null else typed.reason ?: "Enter a valid server address.",
+                                keyboard = androidx.compose.ui.text.input.KeyboardType.Uri, tag = "relay-server")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                SecondaryButton("Save address", { chooseServer(relayOrigin(server)) },
+                                    enabled = !busy && !deletionUnresolved && typed.enabled && relayOrigin(server) != options.relayOrigin)
+                                if (options.relayOrigin != DEFAULT_ARQS_RELAY || server != DEFAULT_ARQS_RELAY) AppTextButton("Restore default", {
+                                    server = DEFAULT_ARQS_RELAY
+                                    chooseServer(DEFAULT_ARQS_RELAY)
+                                }, enabled = !busy && !deletionUnresolved)
                             }
-                        }
-                        RelayDeletion.CONFIRMED -> {
-                            ReasonText("Relay deletion is confirmed. This device still needs to finish cleaning up its local relay setup.")
-                            SecondaryAction("Finish relay cleanup", !busy) {
-                                run { runtime.deleteRelayData(options.relayOrigin) }
+                            val canTestServer = typed.enabled && !busy && remoteAvailable && relayOrigin(server) == options.relayOrigin
+                            CheckAction("Test relay server", canTestServer,
+                                if (canTestServer) null else "Save the selected address and resolve any relay deletion before testing.",
+                                checks[ConnectionCheck.RELAY_SERVER]) {
+                                if (!options.remoteAuthorized) requestAuthorization(options.relayOrigin, "test-server")
+                                else run { runtime.testRelayServer(options.relayOrigin) }
                             }
-                        }
-                        RelayDeletion.DELETED -> {
-                            ReasonText("This device's live relay data was deleted at ${options.relayOrigin}. Remote sync is off.")
-                            SecondaryAction("Set up remote synchronization again", !busy) {
-                                if (runtime.hasRemoteAuthorization(options.relayOrigin)) {
-                                    run { runtime.reactivateRelay(options.relayOrigin) }
-                                } else requestAuthorization(options.relayOrigin, "reactivate")
+                            ReasonText("Checks only that the server answers. It does not register this device or test the paired device.")
+                            if (runtime.hasRemoteAuthorization(options.relayOrigin)) {
+                                SecondaryAction("Withdraw Remote authorization", !busy) { withdrawAuthorization = true }
+                                ReasonText("Stops Remote on this device. It does not delete relay data.")
                             }
-                        }
-                    }
-                    if (relayInventory.any { it.origin != options.relayOrigin }) {
-                        HorizontalDivider()
-                        Text("Relay registrations", fontWeight = FontWeight.SemiBold)
-                        for (entry in relayInventory.filter { it.origin != options.relayOrigin }) {
-                            if (entry.origin == null) {
-                                ReasonText("An older registration could not be identified. Its stored files are kept.")
-                                continue
-                            }
-                            Text(entry.origin, style = MaterialTheme.typography.bodySmall)
-                            when (entry.state) {
-                                RelayRegistration.DELETION_PENDING, RelayRegistration.DELETION_CONFIRMED -> {
-                                    ReasonText(if (entry.state == RelayRegistration.DELETION_PENDING)
-                                        "Deletion is unconfirmed." else "Server deletion is confirmed. Local cleanup is pending.")
-                                    SecondaryAction("Retry cleanup", !busy) {
-                                        run { runtime.cleanInactiveRelay(entry.origin) }
+                        } }
+                        if (deletion != RelayDeletion.NONE) row(leading = false) { ContentRow {
+                            when (deletion) {
+                                RelayDeletion.NONE -> Unit
+                                RelayDeletion.PENDING -> {
+                                    ReasonText("Deletion at ${options.relayOrigin} could not be confirmed. Remote sync is off and this device has kept its registration credential. Retry when the server is reachable. If it still cannot be confirmed, contact the relay operator privately. Keep your credentials and tracking records private.")
+                                    SecondaryAction("Retry relay deletion", !busy) {
+                                        run { runtime.deleteRelayData(options.relayOrigin) }
                                     }
                                 }
-                                RelayRegistration.ACTIVE, RelayRegistration.RETAINED, RelayRegistration.DENIED -> {
-                                    ReasonText("Stored registration. Ordinary sync uses the selected server.")
-                                    DestructiveAction("Delete stored relay data", !busy) { inactiveDeleteOrigin = entry.origin }
+                                RelayDeletion.CONFIRMED -> {
+                                    ReasonText("Relay deletion is confirmed. This device still needs to finish cleaning up its local relay setup.")
+                                    SecondaryAction("Finish relay cleanup", !busy) {
+                                        run { runtime.deleteRelayData(options.relayOrigin) }
+                                    }
                                 }
-                                RelayRegistration.ENROLLING, RelayRegistration.UNREADABLE ->
-                                    ReasonText("This registration could not be verified. Its stored files are kept.")
-                                RelayRegistration.DELETED -> ReasonText("Deletion confirmed.")
-                                RelayRegistration.NEVER -> Unit
+                                RelayDeletion.DELETED -> {
+                                    ReasonText("This device's live relay data was deleted at ${options.relayOrigin}. Remote sync is off.")
+                                    SecondaryAction("Set up remote synchronization again", !busy) {
+                                        if (runtime.hasRemoteAuthorization(options.relayOrigin)) {
+                                            run { runtime.reactivateRelay(options.relayOrigin) }
+                                        } else requestAuthorization(options.relayOrigin, "reactivate")
+                                    }
+                                }
                             }
-                        }
+                        } }
+                        if (relayInventory.any { it.origin != options.relayOrigin }) row(leading = false) { ContentRow {
+                            Text("Relay registrations", style = MaterialTheme.typography.titleSmall)
+                            for (entry in relayInventory.filter { it.origin != options.relayOrigin }) {
+                                if (entry.origin == null) {
+                                    ReasonText("An older registration could not be identified. Its stored files are kept.")
+                                    continue
+                                }
+                                Text(entry.origin, style = MaterialTheme.typography.bodySmall)
+                                when (entry.state) {
+                                    RelayRegistration.DELETION_PENDING, RelayRegistration.DELETION_CONFIRMED -> {
+                                        ReasonText(if (entry.state == RelayRegistration.DELETION_PENDING)
+                                            "Deletion is unconfirmed." else "Server deletion is confirmed. Local cleanup is pending.")
+                                        SecondaryAction("Retry cleanup", !busy) {
+                                            run { runtime.cleanInactiveRelay(entry.origin) }
+                                        }
+                                    }
+                                    RelayRegistration.ACTIVE, RelayRegistration.RETAINED, RelayRegistration.DENIED -> {
+                                        ReasonText("Stored registration. Ordinary sync uses the selected server.")
+                                        DestructiveAction("Delete stored relay data", !busy) { inactiveDeleteOrigin = entry.origin }
+                                    }
+                                    RelayRegistration.ENROLLING, RelayRegistration.UNREADABLE ->
+                                        ReasonText("This registration could not be verified. Its stored files are kept.")
+                                    RelayRegistration.DELETED -> ReasonText("Deletion confirmed.")
+                                    RelayRegistration.NEVER -> Unit
+                                }
+                            }
+                        } }
+                        if (options.enabled || identityReady || failure) row(leading = false) { ContentRow {
+                            if (options.enabled && determined && options.ip) {
+                                Text("This device's IP addresses", style = MaterialTheme.typography.titleSmall)
+                                val endpoints = remember(options) { runtime.currentIpCandidates() }
+                                SelectionContainer { Text(endpoints.takeIf { it.isNotEmpty() }?.joinToString(" · ") ?: "No usable address detected") }
+                            }
+                            fingerprint?.let {
+                                Text("This device's fingerprint", style = MaterialTheme.typography.titleSmall)
+                                SelectionContainer { Text(it, style = MaterialTheme.typography.bodySmall) }
+                            }
+                            if (options.enabled || identityReady || failure) {
+                                SecondaryAction("Export synchronization report", !busy) { export.launch("pumping-synchronization-report.json") }
+                                ReasonText("Connection and diagnostic events for troubleshooting. Review the file before sharing it.")
+                            }
+                        } }
                     }
-                    if (options.enabled && determined) {
-                        if (options.ip) {
-                            Text("This device's IP addresses", fontWeight = FontWeight.SemiBold)
-                            val endpoints = remember(options) { runtime.currentIpCandidates() }
-                            SelectionContainer { Text(endpoints.takeIf { it.isNotEmpty() }?.joinToString(" · ") ?: "No usable address detected") }
-                        }
-                    }
-                    fingerprint?.let {
-                        Text("This device's fingerprint", fontWeight = FontWeight.SemiBold)
-                        SelectionContainer { Text(it, style = MaterialTheme.typography.bodySmall) }
-                    }
-                    val failure = screen == SyncScreenState.UNAVAILABLE || screen == SyncScreenState.RESET_REQUIRED
-                    if (options.enabled || identityReady || failure) {
-                        SecondaryAction("Export synchronization report", !busy) { export.launch("pumping-synchronization-report.json") }
-                        ReasonText("Connection and diagnostic events for troubleshooting. Review the file before sharing it.")
-                    }
-                    if (identityReady || failure) {
+                }
+                val deleteRelay = deletion == RelayDeletion.NONE && canDeleteRelay
+                if (advanced && (deleteRelay || identityReady || failure)) DangerZone {
+                    if (deleteRelay) row(leading = false) { ContentRow {
+                        DestructiveAction("Delete relay data", !busy) { deleteRelayOrigin = options.relayOrigin }
+                        ReasonText("Deletes this device's registration and live data at ${options.relayOrigin} and turns Remote off. Records, pairing and the local network preference stay.")
+                    } }
+                    if (identityReady || failure) row(leading = false) { ContentRow {
                         DestructiveAction("Reset synchronization identity", !busy) { resetIdentity = true }
-                    }
+                        ReasonText("Replaces this device's synchronization keys and ends any pairing. Records stay; you will need to pair again. Relay data is not deleted.")
+                    } }
                 }
             }
         }
@@ -747,119 +769,108 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                 }
             }
         }
-        if (withdrawAuthorization) AlertDialog(
-            onDismissRequest = { withdrawAuthorization = false },
-            title = { Text("Withdraw Remote authorization?") },
-            text = { Text("This stops Remote on this device. Local records and any enabled IP connection remain available. Use Delete relay data separately to request removal of the live registration and queued material. Copies already delivered to the paired device remain there.") },
-            confirmButton = { TextButton(onClick = {
+        if (withdrawAuthorization) AppDialog("Withdraw Remote authorization?", { withdrawAuthorization = false }, listOf(
+            DialogAction("Withdraw", ActionKind.PRIMARY) {
                 withdrawAuthorization = false
                 run { runtime.withdrawRemoteAuthorization(); notice = "Remote authorization withdrawn." }
-            }) { Text("Withdraw") } },
-            dismissButton = { TextButton(onClick = { withdrawAuthorization = false }) { Text("Cancel") } },
-        )
+            },
+            DialogAction("Cancel", ActionKind.TEXT) { withdrawAuthorization = false },
+        ), tag = "sync-withdraw") {
+            DialogText("This stops Remote on this device. Local records and any enabled IP connection remain available. Use Delete relay data separately to request removal of the live registration and queued material. Copies already delivered to the paired device remain there.")
+        }
         migrationTarget?.let { target ->
-            AlertDialog(
-                onDismissRequest = { migrationTarget = null },
-                title = { Text("Change relay server?") },
-                text = { Text("Pumping will check $target first, then delete this device's registration and live relay data at ${options.relayOrigin} if a registration exists. If deletion cannot be confirmed, the old server stays selected. Caregiver pairing, local network sync settings and tracking records stay on this device.") },
-                confirmButton = { TextButton(onClick = {
+            AppDialog("Change relay server?", { migrationTarget = null }, listOf(
+                DialogAction("Change server", ActionKind.PRIMARY) {
                     migrationTarget = null
                     if (runtime.hasRemoteAuthorization(target)) changeServer(target)
                     else requestAuthorization(target, "migration")
-                }) { Text("Change server") } },
-                dismissButton = { TextButton(onClick = { migrationTarget = null }) { Text("Cancel") } },
-            )
+                },
+                DialogAction("Cancel", ActionKind.TEXT) { migrationTarget = null },
+            ), tag = "sync-migration") {
+                DialogText("Pumping will check $target first, then delete this device's registration and live relay data at ${options.relayOrigin} if a registration exists. If deletion cannot be confirmed, the old server stays selected. Caregiver pairing, local network sync settings and tracking records stay on this device.")
+            }
         }
         inactiveDeleteOrigin?.let { origin ->
-            AlertDialog(
-                onDismissRequest = { inactiveDeleteOrigin = null },
-                title = { Text("Delete stored relay data?") },
-                text = { Text("Delete this device's registration and associated live data at $origin. The selected relay, caregiver pairing and tracking records stay as they are.") },
-                confirmButton = { TextButton(onClick = {
+            AppDialog("Delete stored relay data?", { inactiveDeleteOrigin = null }, listOf(
+                DialogAction("Delete relay data", ActionKind.DESTRUCTIVE) {
                     inactiveDeleteOrigin = null
                     run { runtime.cleanInactiveRelay(origin) }
-                }) { Text("Delete relay data") } },
-                dismissButton = { TextButton(onClick = { inactiveDeleteOrigin = null }) { Text("Cancel") } },
-            )
+                },
+                DialogAction("Cancel", ActionKind.TEXT) { inactiveDeleteOrigin = null },
+            ), icon = Icons.Outlined.WarningAmber, iconTint = LocalAppRoles.current.destructive, tag = "sync-delete-stored") {
+                DialogText("Delete this device's registration and associated live data at $origin. The selected relay, caregiver pairing and tracking records stay as they are.")
+            }
         }
         if (reconnect) {
             val offer = repairOffer.takeIf { repairStatus == RelayRepairStatus.WAITING }
-            AlertDialog(
-                onDismissRequest = { reconnect = false },
-                title = { Text("Reconnect remote synchronization") },
-                text = {
-                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Both devices need remote sync on and the same relay server, ${options.relayOrigin}. Open Reconnect remote synchronization on both devices. One device creates the code and the other scans it or enters it.")
-                        if (offer != null) {
-                            SelectionContainer { Text(offer.code, style = MaterialTheme.typography.headlineSmall) }
-                            Image(remember(offer) { pairingQr(offer.qr()).asImageBitmap() },
-                                contentDescription = "Relay reconnection QR code",
-                                modifier = Modifier.size(175.dp).align(Alignment.CenterHorizontally))
-                            Text("Keep this code private and share it only with your paired caregiver. Waiting for verification.")
-                        } else if (repairStatus == RelayRepairStatus.WAITING) {
-                            Text("A reconnection is already in progress.")
-                        } else if (repairStatus != RelayRepairStatus.CLEANUP_PENDING) {
-                            OutlinedTextField(repairCode, { repairCode = it.take(64) }, singleLine = true,
-                                label = { Text("Link code") })
-                            SecondaryAction("Scan relay QR", !busy) {
-                                repairScanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                                    .setCaptureActivity(PairingScannerActivity::class.java)
-                                    .setPrompt("Scan the paired caregiver's relay QR.").setBeepEnabled(false))
-                            }
-                            SecondaryAction("Create link code", !busy) {
-                                run { repairOffer = runtime.offerRelayRepair() }
-                            }
-                        }
+            val entering = offer == null && repairStatus !in setOf(RelayRepairStatus.WAITING, RelayRepairStatus.CLEANUP_PENDING)
+            AppDialog("Reconnect remote synchronization", { reconnect = false }, listOf(
+                if (entering) DialogAction("Use code", ActionKind.PRIMARY,
+                    enabled = !busy && runCatching { RelayRepairCode.manual(repairCode) }.isSuccess) { redeemRepair(repairCode, false) }
+                else DialogAction("Done", ActionKind.PRIMARY) { reconnect = false },
+                DialogAction("Close", ActionKind.TEXT) { reconnect = false },
+            ), tag = "sync-reconnect") {
+                DialogText("Both devices need remote sync on and the same relay server, ${options.relayOrigin}. Open Reconnect remote synchronization on both devices. One device creates the code and the other scans it or enters it.")
+                if (offer != null) {
+                    SelectionContainer { Text(offer.code, style = MaterialTheme.typography.headlineSmall) }
+                    Image(remember(offer) { pairingQr(offer.qr()).asImageBitmap() },
+                        contentDescription = "Relay reconnection QR code",
+                        modifier = Modifier.size(175.dp).align(Alignment.CenterHorizontally))
+                    DialogText("Keep this code private and share it only with your paired caregiver. Waiting for verification.")
+                } else if (repairStatus == RelayRepairStatus.WAITING) {
+                    DialogText("A reconnection is already in progress.")
+                } else if (repairStatus != RelayRepairStatus.CLEANUP_PENDING) {
+                    AppTextField("Link code", repairCode, { repairCode = it.take(64) }, tag = "link-code")
+                    SecondaryAction("Scan relay QR", !busy) {
+                        repairScanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                            .setCaptureActivity(PairingScannerActivity::class.java)
+                            .setPrompt("Scan the paired caregiver's relay QR.").setBeepEnabled(false))
                     }
-                },
-                confirmButton = {
-                    if (offer == null && repairStatus !in setOf(RelayRepairStatus.WAITING, RelayRepairStatus.CLEANUP_PENDING)) {
-                        TextButton(enabled = !busy && runCatching { RelayRepairCode.manual(repairCode) }.isSuccess,
-                            onClick = { redeemRepair(repairCode, false) }) { Text("Use code") }
-                    } else TextButton(onClick = { reconnect = false }) { Text("Done") }
-                },
-                dismissButton = { TextButton(onClick = { reconnect = false }) { Text("Close") } },
-            )
+                    SecondaryAction("Create link code", !busy) {
+                        run { repairOffer = runtime.offerRelayRepair() }
+                    }
+                }
+            }
         }
         deleteRelayOrigin?.let { origin ->
-            AlertDialog(
-                onDismissRequest = { deleteRelayOrigin = null },
-                title = { Text("Delete relay data?") },
-                text = { Text("This permanently deletes this device's registration and associated live data at $origin and turns off remote sync. Your tracking records, caregiver pairing and local network preference stay on this device. Copies already on other devices or in backups, infrastructure logs and registrations on other servers are outside this deletion.") },
-                confirmButton = { TextButton(onClick = {
+            AppDialog("Delete relay data?", { deleteRelayOrigin = null }, listOf(
+                DialogAction("Delete relay data", ActionKind.DESTRUCTIVE) {
                     deleteRelayOrigin = null
                     run { runtime.deleteRelayData(origin) }
-                }) { Text("Delete relay data") } },
-                dismissButton = { TextButton(onClick = { deleteRelayOrigin = null }) { Text("Cancel") } },
-            )
+                },
+                DialogAction("Cancel", ActionKind.TEXT) { deleteRelayOrigin = null },
+            ), icon = Icons.Outlined.WarningAmber, iconTint = LocalAppRoles.current.destructive, tag = "sync-delete-relay") {
+                DialogText("This permanently deletes this device's registration and associated live data at $origin and turns off remote sync. Your tracking records, caregiver pairing and local network preference stay on this device. Copies already on other devices or in backups, infrastructure logs and registrations on other servers are outside this deletion.")
+            }
         }
-        if (disable) AlertDialog(onDismissRequest = { disable = false },
-            title = { Text("Turn synchronization off?") },
-            text = { Text("This device stops syncing. Your records, the pairing and the relay registration are kept, so turning sync back on continues with the same device. To stop sharing with that device permanently, unpair instead.") },
-            confirmButton = { TextButton(onClick = { disable = false; run { runtime.disable() } }) { Text("Turn off") } },
-            dismissButton = { TextButton(onClick = { disable = false }) { Text("Cancel") } })
+        if (disable) AppDialog("Turn synchronization off?", { disable = false }, listOf(
+            DialogAction("Turn off", ActionKind.PRIMARY) { disable = false; run { runtime.disable() } },
+            DialogAction("Cancel", ActionKind.TEXT) { disable = false },
+        ), tag = "sync-disable") {
+            DialogText("This device stops syncing. Your records, the pairing and the relay registration are kept, so turning sync back on continues with the same device. To stop sharing with that device permanently, unpair instead.")
+        }
         replaceReview?.let { stamp ->
-            AlertDialog(
-                onDismissRequest = { replaceReview = null },
-                title = { Text("Replace this device's records?") },
-                text = { Text("This device will adopt the other device's shared tracking history. Save a recovery backup of your current records first. The other device must also approve.") },
-                confirmButton = { TextButton(onClick = {
+            AppDialog("Replace this device's records?", { replaceReview = null }, listOf(
+                DialogAction("Save backup and request replacement", ActionKind.PRIMARY) {
                     replaceReview = null
                     replacementBackupStamp = stamp
                     replacementBackup.launch("Pumping-before-replacement-" + System.currentTimeMillis() + ".json")
-                }) { Text("Save backup and request replacement") } },
-                dismissButton = { TextButton(onClick = { replaceReview = null }) { Text("Cancel") } },
-            )
+                },
+                DialogAction("Cancel", ActionKind.TEXT) { replaceReview = null },
+            ), icon = Icons.Outlined.WarningAmber, iconTint = LocalAppRoles.current.warning, tag = "sync-replace") {
+                DialogText("This device will adopt the other device's shared tracking history. Save a recovery backup of your current records first. The other device must also approve.")
+            }
         }
-        if (manual) AlertDialog(onDismissRequest = { manual = false; manualText = "" },
-            title = { Text("Enter pairing data") },
-            text = { OutlinedTextField(manualText, { manualText = it.take(1800) }, label = { Text("Pairing data") }) },
-            confirmButton = { TextButton(onClick = {
+        if (manual) AppDialog("Enter pairing data", { manual = false; manualText = "" }, listOf(
+            DialogAction("Review", ActionKind.PRIMARY) {
                 setReview(PairingReview(manualText.trim(), true))
                 manual = false
                 manualText = ""
-            }) { Text("Review") } },
-            dismissButton = { TextButton(onClick = { manual = false; manualText = "" }) { Text("Cancel") } })
+            },
+            DialogAction("Cancel", ActionKind.TEXT) { manual = false; manualText = "" },
+        ), tag = "sync-manual") {
+            AppTextField("Pairing data", manualText, { manualText = it.take(1800) }, lines = 3, tag = "pairing-data")
+        }
         pairing.scanned?.let { artifact ->
             val scan = review ?: return@let
             PairingApprovalDialog(invitation = artifact is InspectedInvitation,
@@ -877,28 +888,28 @@ class TrackingSynchronizationActivity : ComponentActivity() {
                     }
                 })
         }
-        if (resetIdentity) AlertDialog(
-            onDismissRequest = { resetIdentity = false },
-            title = { Text("Reset synchronization identity?") },
-            text = { Text("This replaces this device's synchronization keys and ends any pairing on this device. Your tracking records stay here. Synchronization turns off, and you will need to pair again. It does not delete the relay registration from the server.") },
-            confirmButton = { TextButton(onClick = {
+        if (resetIdentity) AppDialog("Reset synchronization identity?", { resetIdentity = false }, listOf(
+            DialogAction("Reset identity", ActionKind.DESTRUCTIVE) {
                 resetIdentity = false
                 run {
                     runtime.resetIdentity()
                     pairing.clearOffer()
                     notice = "Synchronization identity reset. Enable synchronization to pair again."
                 }
-            }) { Text("Reset identity") } },
-            dismissButton = { TextButton(onClick = { resetIdentity = false }) { Text("Cancel") } },
-        )
-        if (unpair) AlertDialog(onDismissRequest = { unpair = false },
-            title = { Text(if (status.awaitingApproval) "Cancel linking with this device?" else "Unpair this device?") },
-            text = { Text("This device stops trusting ${pairedName ?: "the paired device"} and synchronization turns off. Your records stay on this device. Records the other device already received stay there. To sync again, you will need to pair again.") },
-            confirmButton = { TextButton(onClick = {
+            },
+            DialogAction("Cancel", ActionKind.TEXT) { resetIdentity = false },
+        ), icon = Icons.Outlined.WarningAmber, iconTint = LocalAppRoles.current.destructive, tag = "sync-reset-identity") {
+            DialogText("This replaces this device's synchronization keys and ends any pairing on this device. Your tracking records stay here. Synchronization turns off, and you will need to pair again. It does not delete the relay registration from the server.")
+        }
+        if (unpair) AppDialog(if (status.awaitingApproval) "Cancel linking with this device?" else "Unpair this device?", { unpair = false }, listOf(
+            DialogAction(if (status.awaitingApproval) "Cancel linking" else "Unpair", ActionKind.DESTRUCTIVE) {
                 unpair = false
                 run { runtime.unpair(); pairing.clearOffer(); notice = "Unpaired. Synchronization is off." }
-            }) { Text(if (status.awaitingApproval) "Cancel linking" else "Unpair") } },
-            dismissButton = { TextButton(onClick = { unpair = false }) { Text("Cancel") } })
+            },
+            DialogAction("Cancel", ActionKind.TEXT) { unpair = false },
+        ), icon = Icons.Outlined.WarningAmber, iconTint = LocalAppRoles.current.destructive, tag = "sync-unpair") {
+            DialogText("This device stops trusting ${pairedName ?: "the paired device"} and synchronization turns off. Your records stay on this device. Records the other device already received stay there. To sync again, you will need to pair again.")
+        }
     }
 }
 
@@ -906,40 +917,39 @@ class TrackingSynchronizationActivity : ComponentActivity() {
 private fun ReviewCard(
     runtime: TrackingSyncRuntime, preview: TrackingMergePreview?, busy: Boolean,
     run: (suspend () -> Unit) -> Unit, replace: (String) -> Unit,
-) = CardBlock(Modifier.testTag("sync-review")) {
-    CardTitle("Review shared history")
-    if (preview == null) Text("Waiting for an authenticated history preview from the paired device. Keep both devices' sync on.")
-    preview?.let { reviewState ->
-        val count = reviewState.counts
-        if (count.comparisonAvailable) {
-            Text("${count.existingRows} existing items · ${count.newRows} new · ${count.identicalRows} identical")
-            Text("${count.differingRows} differing items · ${count.peerDeletionMarkers} deletion markers on the other device")
-        } else {
-            Text("${count.existingRows} items on this device · ${count.peerRows} on the other device")
-            Text("${count.peerDeletionMarkers} deletion markers on the other device")
-            Text("This larger history will be compared during synchronization. Conflicts appear for review.")
-        }
-        Text("Both devices must approve. Similar entries may need review after the histories are combined.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (reviewState.approved) Text(when (reviewState.choice) {
-            JoinChoice.MERGE -> "Merge approved. Waiting for the other device."
-            JoinChoice.REPLACE -> "Replacement approved. Waiting for the other device's records."
-            JoinChoice.SHARE -> "Sharing approved. Waiting for the other device to finish replacing its records."
-        })
-        if (!reviewState.approved && (!reviewState.choiceLocked || reviewState.choice == JoinChoice.MERGE)) {
-            PrimaryAction("Merge records", !busy) { run { runtime.approveMerge(reviewState.stamp) } }
-        }
-        if (!reviewState.approved && (!reviewState.choiceLocked || reviewState.choice == JoinChoice.REPLACE)) {
-            if (reviewState.choiceLocked) Text("Review your current records and save a new recovery backup to continue replacing them.")
-            TextButton(enabled = !busy, onClick = { replace(reviewState.stamp) }) { Text("Replace this device's records") }
-        }
-        if (reviewState.requestedReplacement && !reviewState.approved && (!reviewState.choiceLocked || reviewState.choice == JoinChoice.SHARE)) {
-            Text("The other device asked to replace its history with yours. Your own records will be kept.")
-            TextButton(enabled = !busy, onClick = { run { runtime.approveMerge(reviewState.stamp, JoinChoice.SHARE) } }) {
-                Text("Share this device's history")
+) = AppGroup("Review shared history", Modifier.testTag("sync-review")) {
+    row(leading = false) { ContentRow {
+        if (preview == null) Text("Waiting for an authenticated history preview from the paired device. Keep both devices' sync on.")
+        preview?.let { reviewState ->
+            val count = reviewState.counts
+            if (count.comparisonAvailable) {
+                Text("${count.existingRows} existing items · ${count.newRows} new · ${count.identicalRows} identical")
+                Text("${count.differingRows} differing items · ${count.peerDeletionMarkers} deletion markers on the other device")
+            } else {
+                Text("${count.existingRows} items on this device · ${count.peerRows} on the other device")
+                Text("${count.peerDeletionMarkers} deletion markers on the other device")
+                Text("This larger history will be compared during synchronization. Conflicts appear for review.")
+            }
+            Supporting("Both devices must approve. Similar entries may need review after the histories are combined.")
+            if (reviewState.approved) Text(when (reviewState.choice) {
+                JoinChoice.MERGE -> "Merge approved. Waiting for the other device."
+                JoinChoice.REPLACE -> "Replacement approved. Waiting for the other device's records."
+                JoinChoice.SHARE -> "Sharing approved. Waiting for the other device to finish replacing its records."
+            })
+            if (!reviewState.approved && (!reviewState.choiceLocked || reviewState.choice == JoinChoice.MERGE)) {
+                PrimaryAction("Merge records", !busy) { run { runtime.approveMerge(reviewState.stamp) } }
+            }
+            if (!reviewState.approved && (!reviewState.choiceLocked || reviewState.choice == JoinChoice.REPLACE)) {
+                if (reviewState.choiceLocked) Text("Review your current records and save a new recovery backup to continue replacing them.")
+                // Replacing local records always saves a verified recovery backup first (next dialog).
+                AppTextButton("Replace this device's records", { replace(reviewState.stamp) }, icon = Icons.Outlined.WarningAmber, enabled = !busy)
+            }
+            if (reviewState.requestedReplacement && !reviewState.approved && (!reviewState.choiceLocked || reviewState.choice == JoinChoice.SHARE)) {
+                Text("The other device asked to replace its history with yours. Your own records will be kept.")
+                AppTextButton("Share this device's history", { run { runtime.approveMerge(reviewState.stamp, JoinChoice.SHARE) } }, enabled = !busy)
             }
         }
-    }
+    } }
 }
 
 private const val NAME_SAVE_DELAY_MS = 700L
@@ -949,7 +959,13 @@ internal fun cleanDeviceName(raw: String): String = raw.trim().take(48).filterNo
 
 @Composable
 private fun CardTitle(text: String, modifier: Modifier = Modifier) =
-    Text(text, modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+    Text(text, modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+
+@Composable
+private fun Supporting(text: String) = Text(text, color = LocalAppRoles.current.supporting)
+
+@Composable
+private fun DialogText(text: String) = Text(text, style = MaterialTheme.typography.bodyMedium)
 
 @Composable
 private fun RemoteAuthorizationDialog(
@@ -969,63 +985,61 @@ private fun RemoteAuthorizationDialog(
     var terms by rememberSaveable(origin) { mutableStateOf(false) }
     var collection by rememberSaveable(origin) { mutableStateOf(false) }
     var sharing by rememberSaveable(origin) { mutableStateOf(false) }
-    AlertDialog(
-        onDismissRequest = dismiss,
-        title = { Text(title) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Development review only. Local tracking and IP synchronization are available without Remote.")
-                explanation?.let { Text(it) }
-                Text("Remote sends pumping, feeding and stash updates between the devices you approve over the internet, including in the background. Records come from your entries, imports and paired devices. Only devices with authorized keys can read the encrypted records.")
-                if (hosted) {
-                    Text("Voidpoint operates $origin and uses Cloudflare for HTTPS connectivity and protection. The relay and its infrastructure process connection details, device and routing identifiers, timing and delivery metadata to authenticate devices and hold and forward encrypted packets.")
-                    Text("Relay delivery can remove queued packets on acknowledgement. Registration and service logs can outlast delivery. In Advanced, withdraw authorization to stop Remote or request deletion of this device's live relay data. This cannot recall copies on the paired device or remove every log or other copy. Contact support@voidpoint.us for privacy requests.")
-                } else {
-                    Text("Selected server: $origin. Its operator processes encrypted messages and transport details under its own practices. Review that operator's retention, privacy and deletion practices before continuing. Withdraw in Advanced. Delete relay data separately if the server supports it.")
-                }
-                LegalDocument.entries.forEach { document ->
-                    TextButton(onClick = { context.startActivity(document.intent(context)) }) { Text(document.title) }
-                }
-                if (hosted) SettingToggle("Agree to the hosted Terms of Service", null, terms, BuildConfig.DEBUG) { terms = it }
-                SettingToggle("Authorize collection for Remote", "The relay receives the information described above to provide Remote.", collection, BuildConfig.DEBUG) { collection = it }
-                SettingToggle("Authorize sharing for Remote", "Allow the described transport providers and your approved paired device to receive the applicable data.", sharing, BuildConfig.DEBUG) { sharing = it }
-                if (!BuildConfig.DEBUG) Text("Remote remains unavailable in this build pending approval of the service disclosures.")
+    // One recommended action, the local-only alternative, then decline and cancel; each choice stays separate.
+    AppDialog(title, dismiss, buildList {
+        add(DialogAction("Accept and continue", ActionKind.PRIMARY,
+            enabled = !busy && BuildConfig.DEBUG && collection && sharing && (!hosted || terms)) { authorize(terms, collection, sharing) })
+        add(DialogAction(alternative, ActionKind.SECONDARY, enabled = !busy, onClick = onAlternative))
+        decline?.let { add(DialogAction("Decline and delete relay data", ActionKind.DESTRUCTIVE, enabled = !busy, onClick = it)) }
+        cancelLabel?.let { add(DialogAction(it, ActionKind.TEXT, enabled = !busy, onClick = dismiss)) }
+    }, icon = Icons.Outlined.CloudSync, tag = "remote-authorization") {
+        DialogText("Development review only. Local tracking and IP synchronization are available without Remote.")
+        explanation?.let { DialogText(it) }
+        DialogText("Remote sends pumping, feeding and stash updates between the devices you approve over the internet, including in the background. Records come from your entries, imports and paired devices. Only devices with authorized keys can read the encrypted records.")
+        if (hosted) {
+            DialogText("Voidpoint operates $origin and uses Cloudflare for HTTPS connectivity and protection. The relay and its infrastructure process connection details, device and routing identifiers, timing and delivery metadata to authenticate devices and hold and forward encrypted packets.")
+            DialogText("Relay delivery can remove queued packets on acknowledgement. Registration and service logs can outlast delivery. In Advanced, withdraw authorization to stop Remote or request deletion of this device's live relay data. This cannot recall copies on the paired device or remove every log or other copy. Contact support@voidpoint.us for privacy requests.")
+        } else {
+            DialogText("Selected server: $origin. Its operator processes encrypted messages and transport details under its own practices. Review that operator's retention, privacy and deletion practices before continuing. Withdraw in Advanced. Delete relay data separately if the server supports it.")
+        }
+        Column {
+            LegalDocument.entries.forEach { document ->
+                AppTextButton(document.title, { context.startActivity(document.intent(context)) }, icon = Icons.AutoMirrored.Outlined.OpenInNew)
             }
-        },
-        confirmButton = {
-            TextButton(enabled = !busy && BuildConfig.DEBUG && collection && sharing && (!hosted || terms),
-                onClick = { authorize(terms, collection, sharing) }) { Text("Accept and continue") }
-        },
-        dismissButton = {
-            Column {
-                TextButton(enabled = !busy, onClick = onAlternative) { Text(alternative) }
-                decline?.let { TextButton(enabled = !busy, onClick = it) { Text("Decline and delete relay data") } }
-                cancelLabel?.let { TextButton(enabled = !busy, onClick = dismiss) { Text(it) } }
-            }
-        },
-    )
+        }
+        if (hosted) SyncSwitch("Agree to the hosted Terms of Service", null, terms, BuildConfig.DEBUG) { terms = it }
+        SyncSwitch("Authorize collection for Remote", "The relay receives the information described above to provide Remote.", collection, BuildConfig.DEBUG) { collection = it }
+        SyncSwitch("Authorize sharing for Remote", "Allow the described transport providers and your approved paired device to receive the applicable data.", sharing, BuildConfig.DEBUG) { sharing = it }
+        if (!BuildConfig.DEBUG) DialogText("Remote remains unavailable in this build pending approval of the service disclosures.")
+    }
 }
 
 @Composable
 private fun PrimaryAction(label: String, enabled: Boolean, onClick: () -> Unit) =
-    Button(onClick, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = enabled) { Text(label) }
+    PrimaryButton(label, onClick, Modifier.fillMaxWidth(), enabled = enabled)
 
 @Composable
 private fun SecondaryAction(label: String, enabled: Boolean, onClick: () -> Unit) =
-    OutlinedButton(onClick, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = enabled) { Text(label) }
+    SecondaryButton(label, onClick, Modifier.fillMaxWidth(), enabled = enabled)
 
 @Composable
 private fun DestructiveAction(label: String, enabled: Boolean, onClick: () -> Unit) =
-    OutlinedButton(onClick, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = enabled,
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(label) }
+    DestructiveButton(label, onClick, Modifier.fillMaxWidth(), enabled = enabled)
 
 @Composable
 private fun ReasonText(text: String) =
-    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(text, style = MaterialTheme.typography.bodySmall, color = LocalAppRoles.current.supporting)
 
+/** Outcome of the last action: announced politely, set apart without relying on color. */
 @Composable
-private fun NoticeText(text: String) = Text(text, Modifier.fillMaxWidth().testTag("sync-notice"),
-    color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium)
+private fun NoticeText(text: String) = Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+    color = LocalAppRoles.current.infoContainer, contentColor = LocalAppRoles.current.onInfoContainer) {
+    Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(Icons.Outlined.Info, null, Modifier.size(20.dp))
+        Text(text, Modifier.fillMaxWidth().testTag("sync-notice").semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.bodyMedium)
+    }
+}
 
 /** A manual check with its disabled reason and its own latest result. */
 @Composable
@@ -1035,15 +1049,7 @@ private fun CheckAction(label: String, enabled: Boolean, reason: String?, result
     result?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall) }
 }
 
+/** Shared switch row; keeps the switch's established accessibility label (its title). */
 @Composable
-private fun SettingToggle(label: String, detail: String?, value: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = value, enabled = enabled, role = Role.Switch, onValueChange = change)
-        .semantics { contentDescription = label },
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(label)
-            detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
-        Switch(value, null, enabled = enabled)
-    }
-}
+private fun SyncSwitch(label: String, detail: String?, value: Boolean, enabled: Boolean, icon: ImageVector? = null, change: (Boolean) -> Unit) =
+    SwitchRow(label, value, change, summary = detail, icon = icon, accent = Accent.INFO, enabled = enabled, description = label)

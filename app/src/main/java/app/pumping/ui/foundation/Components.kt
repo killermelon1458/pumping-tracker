@@ -274,10 +274,13 @@ fun SwitchRow(
     reason: String? = null,
     resolveLabel: String? = null,
     resolve: (() -> Unit)? = null,
+    /** Accessibility label replacing the read-out title, for screens whose existing contract names the switch. */
+    description: String? = null,
 ) {
     Column {
         RowFrame(
-            Modifier.toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange).testTag("switch-$title"),
+            Modifier.toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange).testTag("switch-$title")
+                .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier),
             icon, accent, enabled,
             {
                 Switch(checked, null, enabled = enabled, thumbContent = if (checked) {

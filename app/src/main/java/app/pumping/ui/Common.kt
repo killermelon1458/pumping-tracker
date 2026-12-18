@@ -46,6 +46,17 @@ fun PumpingTheme(settings: Settings, content: @Composable () -> Unit) =
         PumpingTheme(settings.darkTheme(androidx.compose.foundation.isSystemInDarkTheme()), a.light, a.palette(PUMPING_IDENTITY), content)
     }
 
+/**
+ * The shared foundation theme (palette, mode, light surface, group and icon style) from stored appearance preferences,
+ * for screens built from the shared components outside the shell, such as the synchronization activity.
+ */
+@Composable
+fun PumpingFoundationTheme(settings: Settings, content: @Composable () -> Unit) {
+    val a = appearanceOf(settings)
+    app.pumping.ui.foundation.AppTheme(a.palette(PUMPING_IDENTITY), settings.darkTheme(androidx.compose.foundation.isSystemInDarkTheme()),
+        a.layout, light = a.light, icons = a.icons, content = content)
+}
+
 fun clock(time: Long, s: Settings): String =
     Instant.ofEpochMilli(time)
         .atZone(ZoneId.systemDefault())
