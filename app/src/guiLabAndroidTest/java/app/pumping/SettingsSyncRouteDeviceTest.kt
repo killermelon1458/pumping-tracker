@@ -33,6 +33,11 @@ class SettingsSyncRouteDeviceTest {
     @Before fun disposablePhonesOnly() {
         assumeTrue(BuildConfig.TRACKING_SYNC && InstrumentationRegistry.getArguments().getString("syncRoute") == "1")
         assumeFalse("never on the owner's tablet", Build.MODEL.startsWith("SM-T"))
+        // Only with synchronization off and no Remote authorization: opening the screen then starts no transport and
+        // pressing "Enable" can only show the disclosure, so the test can never reach a relay.
+        val runtime = app.pumping.sync.preview.TrackingSyncRuntime.get(InstrumentationRegistry.getInstrumentation().targetContext)
+        assumeFalse("synchronization already enabled on this installation", runtime.options.value.enabled)
+        assumeFalse("Remote already authorized on this installation", runtime.hasRemoteAuthorization(runtime.options.value.relayOrigin))
     }
 
     private fun resumed(): String? {
