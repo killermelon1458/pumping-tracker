@@ -103,6 +103,8 @@ class DesignLabDeviceTest {
         tap("theme-SYSTEM"); shot("appearance-system")
         // Follow system on a dark device hides the light surfaces: return to Light before restoring Standard.
         tap("theme-LIGHT"); tap("light-STANDARD"); tap("layout-HYBRID"); tap("theme-DARK")
+        // The mode is stored asynchronously (DataStore); wait for it to come back rather than for the UI to be idle.
+        runCatching { compose.waitUntil(5_000) { compose.onAllNodesWithTag("light-group", useUnmergedTree = true).fetchSemanticsNodes().isEmpty() } }
         assertTrue("light surface hidden while dark", compose.onAllNodesWithTag("light-group", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         runCatching { node("appearance-back").performClick() }; compose.waitForIdle()
         tap("settings-pumps"); shot("settings-opens-existing-feature")

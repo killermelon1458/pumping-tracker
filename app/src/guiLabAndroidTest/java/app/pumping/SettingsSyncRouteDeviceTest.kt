@@ -93,6 +93,9 @@ class SettingsSyncRouteDeviceTest {
         compose.onNodeWithTag("remote-authorization").assertExists(); shot("sync-remote-disclosure")
         compose.onNodeWithText("Cancel").performClick()
         assertEquals("Cancel leaves synchronization off", false, runtime.options.value.enabled)
+        // Back must reach the activity, not the closing dialog.
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("remote-authorization").fetchSemanticsNodes().isEmpty() }
+        compose.waitForIdle()
         Espresso.pressBack()
         compose.waitUntil(10_000) { resumed() == MainActivity::class.java.name }
         compose.onNodeWithTag("settings").assertExists()
