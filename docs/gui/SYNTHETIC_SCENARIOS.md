@@ -320,4 +320,56 @@ Conflict review itself is practised in **Settings → Development → Pumping Sy
 
 ## 8. Owner guide
 
-Added at CP4.
+Synthetic scenarios let you try every page with realistic invented records, including real conflict reviews,
+without touching your own records. They exist only in the **Pumping GUI** development build (from 1.6.39-gui). The
+ordinary development build and every release build contain none of them.
+
+### 8.1 Opening and leaving
+
+1. **Open the chooser:** Settings → **Development** → **Pumping Synthetic Scenarios**.
+2. **Choose a scenario and tap Open.** The app starts in a separate store.
+   - A banner at the top reads **"Synthetic scenario · <name>"** while you are in it.
+   - **Your records are not shown or changed.** Reminders and notifications stay off. Synchronization is off.
+   - The Development section is hidden.
+3. **Use the app normally.** Your changes stay in that scenario, also after you leave.
+4. **Tap Exit in the banner** to return to the chooser. The scenario process ends.
+5. **Tap Reset** (in the banner, or on a scenario's card) to restore that scenario to its prepared state.
+
+### 8.2 The scenarios
+
+| Scenario | What to look at |
+|---|---|
+| **Full tracking history · mL, 24-hour** | Six weeks of pumps (every pump type, split left/right, power sessions with phases, a midnight crossing), feeds of every source, Stash bags in fridge, freezer and deep freezer, partial withdrawals, transfers, expired and archived items, and a few empty days. Good for Pump history, Feeding, Stash and every Stats period. |
+| **Full tracking history · oz, 12-hour** | The same history shown in oz and 12-hour time. The stored amounts are identical. |
+| **Conflicts · records and equipment** | Seven reviews: competing edits to a pump record, a feed, pump times, a saved pump, a formula and the journey goal, and an edit against a deletion. Two edits that agree raise no review. |
+| **Conflicts · power-pump routine** | Two devices changed the same power session's phases. |
+| **Conflicts · Stash** | A bag overdrawn by two devices. A bag both devices allocated. Bags sharing a number. A withdrawal recorded twice. The held bags show why they are held, and Keep both is refused where it would be wrong. |
+| **Possible duplicates · pumps and feeds** | The same pump (one with a linked bag) and the same feed logged on two devices. Try Merge and Keep both. |
+| **Conflicts · competing resolutions** | Each device resolved the same review differently. |
+| **Known defect PT-0032 (false conflict)** | A routine review that should **not** appear: both versions are identical. It is kept so the defect can be seen and later verified. |
+
+### 8.3 Practising conflict review
+
+1. Open a conflict scenario. The Pump header shows **"N unresolved conflicts"**. Tap it, then **Review**.
+2. Open a review, choose a version (or Merge, Keep both, or Correct), and confirm.
+3. Exit and reopen the scenario: the count stays reduced. Reset brings every review back.
+
+**Expect these known issues:**
+- **PT-0028:** review cards say only "Competing changes need review" until opened. Routine versions show no phase
+  details.
+- **PT-0032:** the false routine conflict above.
+- **Cosmetic:** a small gap below the scenario banner.
+
+None of these is fixed in this build.
+
+### 8.4 Two-device synchronization
+
+Scenarios do not synchronize: each scenario is local to one device.
+
+For a real two-phone check over Wi-Fi with invented records and the relay disabled, use **Pumping Synthetic Sync**
+(§5.2). Use test phones only.
+
+### 8.5 Removing scenario data
+
+Reset clears a scenario. Uninstalling the Pumping GUI test build removes all scenarios. Neither affects the ordinary
+Pumping app.
