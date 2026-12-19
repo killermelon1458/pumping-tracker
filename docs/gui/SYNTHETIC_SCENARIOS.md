@@ -1,0 +1,225 @@
+# Synthetic owner testing scenarios (followup 18)
+
+Status: **CP0 design and inventory** (2026-12-19). This document records the plan, the inventory it rests on and the
+coverage matrices. Later checkpoints update the Status column and add the owner guide (§8).
+
+**Goal:** reusable synthetic data that the owner can open in the **real** Pump, Feeding, Stash, Stats, equipment and
+Settings screens, real conflict reviews produced by the **real** synchronization engine, and a reproducible two-peer
+conflict exercise.
+
+**Not in scope:**
+- Settings polish, the logging redesign, the conflict-review redesign and engine fixes.
+- Reminder/notification/scheduling scenarios.
+- Hosted relay contact.
+
+## 1. Source inventory (dev/gui at 9ecdc1c; schema 9; native backup version 7)
+
+### 1.1 Synchronized record tables (`SyncRows.tables`, parent-before-child order)
+
+| Table | Kind | Fields (bookkeeping fields `created`/`updated`/`revision` are ignored when comparing versions) |
+|---|---|---|
+| `pump_profiles` | equipment | type (STATIONARY, MOBILE_OR_WEARABLE, MANUAL, OTHER), nickname (unique, case-insensitive), customType (OTHER only), brand, model, notes, archived |
+| `formula_profiles` | equipment | name, brand, variant, notes, archived |
+| `sessions` | pump record | start, end, activeSeconds, volume, left/right (optional split), notes, mode, breastfedBefore (YES/NO/UNKNOWN), pumpProfileId (RESTRICT), powerStatus (NORMAL/POWER/UNKNOWN), elapsedKnown |
+| `session_phases` | power-pump routine | sessionId (CASCADE), position (unique per session), kind PUMP/REST, seconds; boundaries derived from the parent start |
+| `bags` | stash | number, stored, initial, location Fridge/Freezer/Deep Freezer, expires, notes, sourceSession (SET NULL), originId |
+| `movements` | stash ledger | bagId, time, kind ADD/TRANSFER/RETURN/CORRECTION/Feeding/Donation/Other/Discard, delta, notes, oldLocation/newLocation |
+| `feedings` | feed record | start, end?, total, source UNKNOWN/BREAST_MILK/FORMULA/MIXED, breastMilk?, formula?, formulaProfileId (SET NULL), formulaName, notes, breastfeeding, breastfeedingVolume? |
+| `feeding_withdrawals` | feed ↔ stash link | feeding, bag and movement IDs plus immutable snapshots (record IDs, bag number, feeding start), amount, time, reversal fields |
+| `legacy_records` | iOS import remnants | kind, id, payload |
+| `deletions` | tombstones | kind, id |
+| `shared_journey` | Profile journey | name, start, end (goal dates) |
+| `sync_*` (corrections, aliases, imports, reviews, decisions) | engine bookkeeping | written only by resolutions, imports and reviews |
+
+**Device-local, never synchronized:** settings in DataStore. These are units, clock, appearance, storage durations
+(fridge/freezer/deep days), the deep-freezer switch, reminder intervals and state, pump/feeding reference, savings
+cost, time-picker style and editor layouts. Some of them shape what records look like (units, durations, savings,
+deep freezer, picker style), so the fixtures set them in the scenario's own store.
+
+### 1.2 Write paths the fixtures use (real domain, no hand-written rows)
+
+- **Equipment:** `Repository.savePumpProfile`/`archivePumpProfile`; `saveFormula`/`archiveFormula`.
+- **Pump records:** `saveSession(session, allocations, phases)`. Validation runs on every write: phases, split, volumes and linked bag allocations.
+- **Stash:** `addBag`, `useBag` (Feeding/Donation/Other/Discard, partial amounts), `transfer` (location change).
+- **Feeds:** `saveFeeding(feeding, withdrawalRequests)`, which creates the withdrawal, movement and snapshot together.
+- **Deletions:** `deletionPlan`/`delete`, which write tombstones and handle linked records.
+- **Journey:** `saveSharedJourney`. **Backup:** `Backup(repo, settings).export`/`import` (native v7) and `LegacyBackup` (`.pumping`).
+
+### 1.3 What already exists, and what each is
+
+| Existing asset | What it is | Use here |
+|---|---|---|
+| **Tracking playground** (`src/guiLab`, Settings → Development) | The **real** Pump and Feeding composables over **process-local demo state** with simulated actions. No Room, engine, reminders or backup. | Not a scenario host. It stays a design preview, and the scenarios never call it "real data". |
+| **Component gallery** | Components only | Unchanged |
+| **Pumping Synthetic Sync** (`src/securePreview`, `SecurePreviewActivity`) | A **real** `SyncEngine` and E2EE transport over its own Room file (`noBackupFiles/secure-preview/<slot>.db`), its own identity alias and dataset. LAN, plus an optional ARQS relay. Its own lab UI, not the tracking screens. | CP3 transport path (LAN only; the relay must stay off) |
+| `SecurePreviewDeviceTest.twoDeviceFixture` | Instrumented two-device harness over USB pairing cards and real TCP, using the preview slots | CP3 executed two-device path |
+| `SyncEngineTest` helpers (`pair`, `exchange`, `routine`, `mergeAfterSeparation`) | Two real `Repository` replicas in one process, groups delivered with `receive` | CP2 and CP3 generation pattern |
+| `SyntheticTestApplication` (androidTest) | In-memory database and temporary preferences, but it runs inside the installed package | Automated tests only |
+| `HistoricalBackupFixture`, `synthetic_fixture.pumping` | Legacy/iOS compatibility fixtures | Backup round-trip reference |
+
+### 1.4 Real conflicts (`SyncEngine.reconcile`, `SemanticConflicts.detect`, imports)
+
+| Kind / summary | Produced when | Resolution handlers (real) |
+|---|---|---|
+| `STRUCTURAL` "Competing changes need review" | Two concurrent heads for the same row with different semantic values (any synchronized table) | `selectVersion(group)` writes the **whole** chosen group; `manual` (edit record) for sessions and feedings |
+| `DELETE_EDIT` | One concurrent head deletes the row, the other edits it | `selectVersion` |
+| `RESOLUTION` | Two peers record different decisions for the same conflict | `selectVersion` |
+| `STRUCTURAL` "Competing power-pump routines" | Concurrent phase groups for one parent session. Also fires for **identical** fresh baselines after separation and Merge: **PT-0032 false conflict** | `selectVersion` (full group) |
+| `STRUCTURAL` "Backup versions need review" / `DELETE_EDIT` "Backup restoration needs review" | Importing a backup whose rows compete with shared history, or restoring deleted rows | `selectVersion` (retain-current or accept-backup) |
+| `SEMANTIC` pump: "Possible duplicate pumps", "Pump times overlap" (nominal variant) | Two **distinct** session IDs starting within 2 min with similar duration/volume, or overlapping by ≥1 min | `keepBoth`, `mergeDuplicateSessions(survivor)`, edit |
+| `SEMANTIC` feeds: "Possible duplicate feeds", "Feeding times overlap" | Same rule for feedings | `keepBoth`, `mergeDuplicateFeedings`, edit |
+| `SEMANTIC` stash: "Possible duplicate Stash withdrawals", "Bags share a numerical label", "Possible duplicate bags" | Equal withdrawals within 1 min; same bag number; similar bags | `keepBoth`, `correctWithdrawal` (amount, source bag, duplicate), bag correction, `mergeDuplicateBags` |
+| `ALLOCATION` "Linked bags exceed measured pump output" | Concurrent allocations from one session exceed its volume | Edit the pump or bags (keep-both refused) |
+| `INVENTORY` "Bag #n inventory needs reconciliation" | A bag's merged ledger is invalid (for example, concurrent withdrawals overdraw it); bags held | `correctWithdrawal`; `keepBoth` only if the ledger validates |
+
+**What the matrices assume:**
+- **Semantic candidates need no network.** They are recomputed on every audit from the local projection, so
+  overlapping records entered on one device also raise them.
+- **The CP1 baseline must avoid them deliberately** (gaps over 2 min, no shared bag numbers, no near-duplicates).
+  Its tests assert zero conflicts.
+- **Settings tables never conflict** (not synchronized).
+- **Shared journey and equipment** conflict only as STRUCTURAL same-row edits.
+- **Phase rows** conflict as routines (whole group), never as single fields.
+
+## 2. Isolation design: the scenario host (decision)
+
+**Constraint:** production screens read application singletons. `PumpViewModel` uses `app.repository`,
+`app.settings`, `app.reminders` and `app.feedingReminders`. `Root` reaches the synchronization runtime through
+reflection bridges, and reminders schedule package-wide alarms. Pointing the normal process at other files would risk
+the real records.
+
+**Decision: a developer-only scenario host in a separate Android process.**
+- **Process and activity:**
+  - `ScenarioActivity` is declared with `android:process=":scenario"`, in the GUI debug identity only, from a
+    `src/guiLab` manifest.
+  - Separate process means separate `PumpingApp` singletons: database, settings, reminders, observability and the sync
+    status store.
+- **Store selection:**
+  - `PumpingApp` asks a `ScenarioIsolation` hook (real in `src/guiLab`, a stub returning null in `src/noGuiLab`, the
+    same pattern as `designLabAvailable`).
+  - In the scenario process it selects stores under `noBackupFiles/scenarios/<scenario>/`:
+    - Room file(s);
+    - an isolated preferences DataStore (the store already accepts one);
+    - an observability context redirected to that folder.
+  - The scenario process never opens `pumping.db`, `pumping_settings`, the sync runtime stores, identity or keys.
+- **Release and other builds:** they compile the stub, so the scenario path cannot run in a normal or release APK.
+  Tests check this (§6).
+- **Reminders:** inert in that process. They compute state in the scenario store, but never set an alarm, post or
+  cancel a notification, or create channels.
+- **Synchronization runtime:** in scenario mode the bridges that would start it (synchronization page, consent,
+  device name) return "unavailable". The Settings sync row shows only Conflict review, which uses the scenario
+  database's real engine and handlers. Development-tool rows (other activities in the main process) are hidden.
+- **What the owner sees:**
+  - The activity hosts the **real `PumpingRoot`** under a persistent "Synthetic scenario · <name>" banner with
+    **Reset** and **Exit**.
+  - **Exit** finishes and ends the scenario process, so every entry starts clean and nothing stays bound.
+  - **Reset** deletes the scenario folder and regenerates it, before any store is opened.
+- **Entry:** Settings → Development → **Synthetic scenarios** (main process) lists the scenarios. No launcher icon.
+- **Generation:**
+  - Inside the scenario process, deterministic, through the real repository APIs (§1.2).
+  - Conflict scenarios use a second replica database in the same folder, paired and exchanged with the real engine
+    (`adoptDataset`, `groups`, `receive`). Conflicts are therefore real engine output in the hosted database.
+- **Not used, and why:**
+  - **Importing into the normal install:** it would replace or merge real records. It is never offered.
+  - **A separate app identity:** not needed, given process isolation; no owner decision is required.
+  - **Instrumentation hosting:** it is not owner-friendly, and it runs inside the package's main stores.
+  - **The tracking playground:** it is a mock.
+
+**Residual risks, each with a test or a check:**
+- Package-wide resources (alarms, notification channels, shared preferences) are reached only through guarded paths.
+- A device check compares the real files' checksums and modification times before and after a scenario session.
+
+## 3. CP1 full tracking dataset (baseline): coverage matrix
+
+**Determinism:**
+- fixed seed and fixed IDs (`fixture-v1-…`);
+- an anchor date, by default "relative to today" (day 0 = local today), with an optional fixed anchor for tests;
+- fixed local times per day.
+
+**Contents:**
+- about 6 weeks of history: dense days (5–6 pumps, 8 feeds) and sparse days (0–1 records);
+- no thousands of records.
+
+| Feature | Fixture content |
+|---|---|
+| Units and goals | Scenario settings: entry/display units (mL on one preset, oz on another), 12/24 h, a journey name and goal dates spanning the history |
+| Equipment | 4 pump types (one Other/Custom with a custom type), one **archived** pump still referenced by old sessions; 3 formulas, one archived but referenced |
+| Pump sessions | timed and manual; left/right split; total only; zero-volume; notes; breastfedBefore yes/no/unknown; nominal timing (`elapsedKnown=false`); spans across midnight; profile-linked and unlinked |
+| Power pumping | Routines with PUMP/REST phases (2 and 3 rounds), one with `powerStatus=POWER` and no phases (summary only) |
+| Stash | bags in Fridge, Freezer and Deep Freezer; allocations from a session (linked) and standalone; transfers (fridge→freezer); partial withdrawals of each reason (Feeding/Donation/Other/Discard); an emptied bag; expired and near-expiry bags |
+| Feeds | every source (unknown, breast milk, formula, mixed); with and without end; breastfeeding only; breastfeeding plus bottle with a measured volume; formula by profile and by name; feeds drawing from a bag (withdrawal link), including a two-bag feed |
+| Deletion | one deleted session and one deleted feed (tombstones present; nothing visible) |
+| Statistics and savings | savings cost set; enough daily totals for day/week charts; empty and zero days |
+| Backup | Export from the scenario and re-import into a fresh scenario: identical counts, totals and links |
+
+**Expected values** (counts, per-day totals in mL, bag balances, links) are computed by the generator and asserted by
+tests and in the guide.
+
+## 4. CP2 conflict scenarios: coverage matrix
+
+Each scenario starts from a small baseline subset. Replica A (hosted) and replica B (side file) are paired with the
+real engine and exchange the baseline. Both then make offline edits, and the groups are exchanged. Conflicts are
+whatever the engine produces; each scenario asserts the expected kind, summary and affected IDs.
+
+| # | Scenario | Engine result | Owner actions to try |
+|---|---|---|---|
+| C1 | Same pump session, different volume/notes/profile | STRUCTURAL | choose A or B; edit manually; leave undecided |
+| C2 | Same session: A edits, B deletes | DELETE_EDIT | keep the edit or keep the deletion |
+| C3 | Same feed: different source/amount/formula | STRUCTURAL | choose version; edit |
+| C4 | Pump profile renamed and archived differently | STRUCTURAL | choose version |
+| C5 | Formula profile edited on both peers | STRUCTURAL | choose version |
+| C6 | Session time/end/duration changed on both | STRUCTURAL | choose version; check the daily totals afterwards |
+| C7 | Power routine: different phase durations or order on each peer | STRUCTURAL "Competing power-pump routines" | choose a full routine (affects the parent session) |
+| C8 | Bag withdrawn concurrently beyond its balance | INVENTORY (bag held) | correct an allocation; keep both refused |
+| C9 | Concurrent allocations from one session exceed its volume | ALLOCATION | edit the pump or bags |
+| C10 | Distinct pumps entered on both peers at the same time | SEMANTIC duplicate/overlap | keep both; merge (survivor chosen); linked bags move |
+| C11 | Distinct feeds overlapping | SEMANTIC | keep both; merge |
+| C12 | Same bag number on both peers | SEMANTIC bag label | correct the label; merge |
+| C13 | Shared journey goal changed on both | STRUCTURAL | choose version |
+| C14 | Each peer resolves C1 differently | RESOLUTION | choose the final resolution |
+| R1 | **Control:** identical edits on both peers | no conflict | none (shows equal values merge silently) |
+| R2 | **Control:** independent records (distinct IDs, different times) | no conflict | none |
+| R3 | **Regression, not a legitimate conflict:** PT-0032 identical routine baselines after separation and Merge | STRUCTURAL "Competing power-pump routines" (false) | labelled known defect; choosing either restores the same routine |
+
+**Plan constraints:**
+- Exact handler coverage, stale-choice checks and restart persistence are verified in CP2.
+- Fields not listed are covered by C1/C3-style same-row conflicts (one field difference is enough; the engine
+  compares whole rows).
+- Any review that renders poorly is reported against the existing defects (PT-0028 routine detail) and is **not**
+  fixed here.
+
+## 5. CP3 two-peer synchronization (plan)
+
+1. **Automated qualification (always):** two real replicas share the CP1 baseline, diverge offline, exchange through
+   the real engine (`groups`/`receive`, in process), resolve on one replica, then re-exchange. Checks: convergence,
+   no reappearance, restart persistence and linked consequences, for a subset of C1, C2, C7, C8, C10.
+2. **Real local transport:** the existing two-device harness (`SecurePreviewDeviceTest.twoDeviceFixture`) moves the
+   same divergent groups between two lab phones over **LAN only**, through the Synthetic Sync lab's separate stores,
+   identities and dataset. The relay stays disabled. CP3 reports whether this ran and what it proved.
+3. **Owner-run guide:** steps on two permitted test devices, without any household install. CP3 states exactly what
+   is and is not real transport.
+
+## 6. Safety checks (planned tests)
+
+- **Boundary:**
+  - no scenario classes in primary debug or any release variant;
+  - the scenario manifest entry is absent there.
+- **Isolation:**
+  - in scenario mode the database, settings and observability paths are under `scenarios/`;
+  - the bridges return unavailable;
+  - reminders are inert.
+- **Device:** checksums and modification times of the real database, preferences and sync files are unchanged after
+  entering a scenario, editing, resolving and exiting.
+- **Determinism:** generating twice gives the same IDs and values; reset restores them.
+- **Network:** no socket is opened in the scenario process (no runtime, no transport).
+
+## 7. Status
+
+| CP | Status |
+|---|---|
+| 0 | This document; owner 1.6.38 review recorded in the backlog and standards |
+| 1–4 | Pending |
+
+## 8. Owner guide
+
+Added at CP4.
