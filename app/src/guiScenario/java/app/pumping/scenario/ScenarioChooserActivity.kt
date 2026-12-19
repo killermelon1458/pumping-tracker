@@ -103,8 +103,7 @@ class ScenarioChooserActivity : ComponentActivity() {
             try {
                 withContext(Dispatchers.IO) {
                     stopScenarioProcess(this@ScenarioChooserActivity)
-                    if (reset) ScenarioFiles.reset(this@ScenarioChooserActivity, spec.id)
-                    ScenarioFiles.select(this@ScenarioChooserActivity, spec.id)
+                    ScenarioFiles.choose(this@ScenarioChooserActivity, spec.id, reset)
                 }
                 startActivity(Intent(this@ScenarioChooserActivity, ScenarioActivity::class.java)
                     .putExtra(ScenarioActivity.EXTRA_ID, spec.id))

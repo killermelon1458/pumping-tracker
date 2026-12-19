@@ -57,6 +57,19 @@ class FullTrackingDatasetTest {
         return Triple(repo, settings, FullTrackingDataset.generate(repo, settings, FullTrackingDataset.Options(anchor, zone, unit)))
     }
 
+    /** The catalog preset prepares the same content as direct generation, settings included. */
+    @Test fun catalogPreparationMatchesDirectGeneration() = runBlocking {
+        val app = context as PumpingApp
+        val summary = kotlinx.coroutines.withContext(Dispatchers.IO) {
+            kotlinx.coroutines.withTimeout(120_000) { ScenarioCatalog.find("full-ml")!!.prepare(app, anchor, zone) }
+        }
+        val (direct, _, result) = generated()
+        assertEquals(result.sessions.size, summary.getInt("sessions"))
+        assertEquals(result.bags.size, summary.getInt("bags"))
+        assertSameRecords(recordProjection(direct), recordProjection(app.repository))
+        assertEquals("mL", app.settings.settings.first().displayUnit)
+    }
+
     @Test fun deterministicForTheSameAnchor() = runBlocking {
         val (a, _, ra) = generated()
         val (b, _, rb) = generated()

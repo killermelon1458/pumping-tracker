@@ -58,6 +58,15 @@ internal object ScenarioFiles {
         check(partial.renameTo(File(root, "active")))
     }
 
+    /**
+     * Selects [id] for the next scenario process, which must not be running. An interrupted or failed preparation
+     * leaves records without the ready marker, so such a folder starts afresh, like an explicit [reset].
+     */
+    fun choose(context: Context, id: String, reset: Boolean) {
+        if (reset || !ready(context, id)) reset(context, id)
+        select(context, id)
+    }
+
     fun ready(context: Context, id: String) = File(folder(context, id), READY).isFile
     fun prefsPrefix(id: String) = "scenario-$id-"
 

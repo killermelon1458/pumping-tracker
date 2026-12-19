@@ -55,6 +55,20 @@ class ScenarioIsolationTest {
         assertTrue(prefs.contains("local-observability.xml"))
     }
 
+    @Test fun choosingDiscardsAnInterruptedPreparationButKeepsAPreparedOne() {
+        val interrupted = File(ScenarioFiles.folder(app, "full-ml").apply { mkdirs() }, "tracking.db").apply { writeText("partial") }
+        ScenarioFiles.choose(app, "full-ml", reset = false)
+        assertFalse("records without a ready marker start afresh", interrupted.exists())
+        assertEquals("full-ml", ScenarioFiles.active(app))
+        val folder = ScenarioFiles.folder(app, "full-oz").apply { mkdirs() }
+        val prepared = File(folder, "tracking.db").apply { writeText("prepared") }
+        File(folder, ScenarioFiles.READY).writeText("{}")
+        ScenarioFiles.choose(app, "full-oz", reset = false)
+        assertEquals("prepared", prepared.readText())
+        ScenarioFiles.choose(app, "full-oz", reset = true)
+        assertFalse(prepared.exists())
+    }
+
     @Test fun selectionAndIdsAreValidated() {
         ScenarioFiles.select(app, "full-oz")
         assertEquals("full-oz", ScenarioFiles.active(app))
