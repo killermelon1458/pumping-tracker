@@ -41,7 +41,7 @@ class ObservabilityWorkflowTest {
         }
         instrumentation.addMonitor(monitor)
         try {
-            compose.onNodeWithText("Save diagnostic logs").performClick()
+            compose.onNodeWithText("Save diagnostic logs").performScrollTo().performClick()
             compose.waitUntil(15_000) {
                 compose.onAllNodesWithText("Report saved.").fetchSemanticsNodes().isNotEmpty()
             }
@@ -53,7 +53,7 @@ class ObservabilityWorkflowTest {
             instrumentation.removeMonitor(monitor)
         }
 
-        compose.onNodeWithText("Reset connection analytics").performClick()
+        compose.onNodeWithText("Reset connection analytics").performScrollTo().performClick()
         compose.onNodeWithText("Clear", substring = false).performClick()
         compose.waitUntil(10_000) {
             compose.onAllNodesWithText("Local report cleared.").fetchSemanticsNodes().isNotEmpty()

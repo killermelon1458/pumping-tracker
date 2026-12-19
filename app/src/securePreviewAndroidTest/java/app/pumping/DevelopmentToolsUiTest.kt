@@ -1,12 +1,11 @@
 package app.pumping
 
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.hasScrollAction
-import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.espresso.Espresso.pressBack
 import org.junit.Rule
 import org.junit.Test
@@ -14,23 +13,23 @@ import org.junit.Test
 class DevelopmentToolsUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
-    @Test fun profileReopensBothDevelopmentActivities() {
-        compose.onNodeWithText("Profile").performClick()
+    /** The Profile tab is retired (followup 17): the development activities are rows in Settings → Development. */
+    @Test fun settingsReopensBothDevelopmentActivities() {
+        compose.openSettings()
         repeat(2) {
-            open("Pumping Synthetic Sync", "Synthetic synchronization")
-            open("Pumping Transport Lab", "Transport Lab")
+            open("dev-pumping-synthetic-sync", "Synthetic synchronization")
+            open("dev-pumping-transport-lab", "Transport Lab")
         }
     }
 
-    private fun open(label: String, title: String) {
-        compose.onNode(hasScrollAction()).performScrollToNode(hasText(label))
-        compose.onNodeWithText(label).performClick()
+    private fun open(row: String, title: String) {
+        compose.onNodeWithTag(row).performScrollTo().performClick()
         compose.waitUntil(10_000) {
             compose.onAllNodesWithText(title).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
         pressBack()
         compose.waitUntil(10_000) {
-            compose.onAllNodesWithText("Development tools").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+            compose.onAllNodesWithTag(row).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
     }
 }

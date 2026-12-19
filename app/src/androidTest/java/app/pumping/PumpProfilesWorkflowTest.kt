@@ -29,7 +29,7 @@ class PumpProfilesWorkflowTest {
             compose.onNodeWithTag("pump-add").performScrollTo().performClick()
             compose.onNodeWithText(type.label,substring=false).performClick()
             compose.onNodeWithTag("Nickname").assertTextContains(type.shortLabel)
-            compose.onNodeWithText("Save").performClick()
+            compose.onNodeWithTag("pump-save").performScrollTo().performClick() // end of the form (followup 17 CP5)
             compose.waitUntil(15000){profiles().size==index+1 && compose.onAllNodesWithTag("pump-editor-back").fetchSemanticsNodes().isEmpty()}
         }
         assertEquals(PumpType.entries.toSet(),profiles().map{it.type}.toSet())
@@ -47,7 +47,7 @@ class PumpProfilesWorkflowTest {
         compose.onNodeWithTag("Nickname").performScrollTo().assertTextContains("Morning pump")
         compose.onNodeWithTag("Model (optional)").performScrollTo().performTextInput("Synthetic model")
         compose.onNodeWithTag("Pump notes (optional)").performScrollTo().performTextInput("Synthetic note")
-        compose.onNodeWithText("Save").performClick()
+        compose.onNodeWithTag("pump-save").performScrollTo().performClick() // end of the form (followup 17 CP5)
         compose.waitUntil(15000){profiles().size==1&&compose.onAllNodesWithTag("pump-editor-back").fetchSemanticsNodes().isEmpty()}
         val p=profiles().single();assertEquals("Morning pump",p.nickname);assertEquals("Travel",p.customType)
         assertEquals("Momcozy",p.brand);assertEquals("Synthetic model",p.model);assertEquals("Synthetic note",p.notes)

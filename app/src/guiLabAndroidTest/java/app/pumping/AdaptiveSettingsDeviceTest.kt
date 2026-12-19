@@ -61,7 +61,12 @@ class AdaptiveSettingsDeviceTest {
         if (twoPane) node("list-pane").assertIsDisplayed()
         else if (backTag != null) topLeft(backTag)
         nested?.invoke()
-        if (!twoPane) { back(); await("settings-$row") }
+        if (!twoPane) { back(); awaitOrShot("settings-$row", "after-back-$row") }
+    }
+
+    /** Waits for [tag]; on timeout saves a diagnostic screenshot first. */
+    private fun awaitOrShot(tag: String, name: String) {
+        runCatching { await(tag) }.onFailure { shot("FAIL-$name"); throw it }
     }
 
     @Test fun everySettingsRouteFollowsTheAdaptiveStandard() {
