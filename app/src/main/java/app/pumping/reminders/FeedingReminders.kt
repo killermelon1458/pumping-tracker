@@ -11,11 +11,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /** One pending occurrence, independent of Pump. Automatic delivery consumes a feeding event. */
-class FeedingReminders(private val context:Context) {
+/** [systemEffects]: as in [Reminders]; false only in the synthetic scenario process. */
+class FeedingReminders(private val context:Context, private val systemEffects:Boolean=true) {
     private val mutex=Mutex()
     private fun key(f:Feeding?)=f?.let{"${it.id}:${it.start}"}.orEmpty()
     private fun recordKey(event:String)=event.substringBeforeLast(':',event)
-    private fun cancelVisible()=context.getSystemService(NotificationManager::class.java).cancel("feeding".hashCode())
+    private fun cancelVisible(){if(systemEffects)context.getSystemService(NotificationManager::class.java).cancel("feeding".hashCode())}
     private fun arm(app:PumpingApp,state:FeedingAlarmState) {
         app.reminders.schedule("feeding",if(state.enabled)state.due else 0,state.token)
         app.reminders.schedule("feeding-snooze",if(state.enabled)state.snoozeAt else 0,state.snoozeToken)

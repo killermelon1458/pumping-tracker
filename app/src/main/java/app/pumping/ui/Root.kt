@@ -98,7 +98,9 @@ fun PumpingRoot(vm: PumpViewModel) {
         setPalette = { p -> vm.launch { vm.store.saveAppearance(PALETTE_KEY, p.name) } },
         setIcons = { i -> vm.launch { vm.store.saveAppearance(ICON_STYLE_KEY, i.name) } },
     )
-    val showSync = BuildConfig.TRACKING_SYNC && (syncStatus.enabled || syncStatus.paired)
+    // A synthetic scenario (docs/gui/SYNTHETIC_SCENARIOS.md) has no synchronization runtime, only its own conflict review.
+    val scenario = vm.app.scenario != null
+    val showSync = BuildConfig.TRACKING_SYNC && !scenario && (syncStatus.enabled || syncStatus.paired)
     val controls: (@Composable () -> Unit)? =
         if (showSync || conflicts.isNotEmpty()) {
             { CompactSyncControls(syncStatus, showSync, conflicts.size, now, s,
@@ -171,9 +173,9 @@ fun PumpingRoot(vm: PumpViewModel) {
         share = { context.startActivity(shareIntent()) },
         legal = { context.startActivity(legalDocumentsIntent(context)) },
         devTools = devTools,
-        designLab = if (designLabAvailable) ({ entry: String -> designLab = entry }) else null,
+        designLab = if (designLabAvailable && !scenario) ({ entry: String -> designLab = entry }) else null,
         // The same activity, controller and authorization as the former Profile Synchronization button (followup 16 CP4).
-        sync = SettingsSyncRows(BuildConfig.TRACKING_SYNC, syncLabel, conflicts.size,
+        sync = SettingsSyncRows(BuildConfig.TRACKING_SYNC && !scenario, syncLabel, conflicts.size,
             openActivity = { context.startActivity(trackingSyncIntent(context)) },
             // Followup 17 CP8: the runtime's own screen as a Settings page; the invitation rule follows the page.
             page = syncPage?.let { source -> { onBack -> source.Page(onBack) { !(shell.settingsOpen && shell.settingsPage == "sync") } } },

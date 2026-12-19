@@ -166,6 +166,10 @@ android {
     // release build compiles a stub that reports it unavailable, so no route, gear or lab code is present.
     sourceSets.getByName("debug").kotlin.directories += if (guiDevelopment) "src/guiLab/java" else "src/noGuiLab/java"
     sourceSets.getByName("release").kotlin.directories += "src/noGuiLab/java"
+    // Synthetic owner testing scenarios (docs/gui/SYNTHETIC_SCENARIOS.md): real screens over isolated stores, so kept
+    // apart from the design lab, whose sources reach nothing real. GUI debug only; elsewhere a stub.
+    sourceSets.getByName("debug").kotlin.directories += if (guiDevelopment) "src/guiScenario/java" else "src/noGuiScenario/java"
+    sourceSets.getByName("release").kotlin.directories += "src/noGuiScenario/java"
     if (guiDevelopment) {
         sourceSets.getByName("testDebug").kotlin.directories += "src/guiLabTest/java"
         sourceSets.getByName("androidTest").kotlin.directories += "src/guiLabAndroidTest/java"
@@ -272,6 +276,8 @@ androidComponents.onVariants { variant ->
             it.versionCode.set(requireNotNull(guiVersionCode).toInt())
         }
         variant.sources.manifests.addStaticManifestFile("src/gui/AndroidManifest.xml")
+        // Synthetic scenario chooser and its separate-process host (docs/gui/SYNTHETIC_SCENARIOS.md).
+        variant.sources.manifests.addStaticManifestFile("src/guiScenario/AndroidManifest.xml")
     }
     val capitalized = variant.name.replaceFirstChar { it.uppercase() }
     val apkDirectory = variant.artifacts.get(SingleArtifact.APK)

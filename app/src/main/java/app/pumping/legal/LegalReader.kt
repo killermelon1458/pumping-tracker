@@ -46,7 +46,7 @@ interface SyncConsentSource {
 }
 
 fun syncConsentSource(context: Context): SyncConsentSource? {
-    if (!app.pumping.BuildConfig.TRACKING_SYNC) return null
+    if (!app.pumping.BuildConfig.TRACKING_SYNC || app.pumping.isScenarioProcess(context)) return null
     return runCatching {
         Class.forName("app.pumping.sync.preview.SyncConsentBridge").getMethod("create", Context::class.java)
             .invoke(null, context.applicationContext) as SyncConsentSource

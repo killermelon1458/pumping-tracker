@@ -23,7 +23,12 @@ open class PumpingApp : Application() {
             }
         }).build()
 
+    /** Non-null only in the GUI debug identity's synthetic scenario process (docs/gui/SYNTHETIC_SCENARIOS.md). */
+    val scenario: ScenarioStores? by lazy { app.pumping.scenario.openScenarioStores(this) }
+
     open val db by lazy {
+        val isolated = scenario
+        if (isolated != null) return@lazy database(isolated.database.absolutePath)
         val normal = database("pumping.db")
         val former = File(noBackupFilesDir, "sync-interface/tracking.db")
         if (former.isFile) runBlocking(Dispatchers.IO) {
@@ -36,16 +41,18 @@ open class PumpingApp : Application() {
         }
         normal
     }
-    val observability by lazy { LocalObservability(this) }
+    val observability by lazy { LocalObservability(scenario?.context ?: this) }
     val repository by lazy { Repository(db, observe = observability::connection) }
     open val settings by lazy {
-        SettingsStore(this, db.dao(), sharedJourneyWriter = { value, initial -> repository.saveSharedJourney(value, initial) })
+        SettingsStore(this, db.dao(), scenario?.settings, sharedJourneyWriter = { value, initial -> repository.saveSharedJourney(value, initial) })
     }
-    val feedingReminders by lazy { app.pumping.reminders.FeedingReminders(this) }
-    val reminders by lazy { Reminders(this) }
+    val feedingReminders by lazy { app.pumping.reminders.FeedingReminders(this, systemEffects = scenario == null) }
+    val reminders by lazy { Reminders(this, systemEffects = scenario == null) }
 
     override fun onCreate() {
         super.onCreate()
+        // Decide the process's stores before anything can open them.
+        scenario
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         if (previous != null) {
             Thread.setDefaultUncaughtExceptionHandler { thread, failure ->

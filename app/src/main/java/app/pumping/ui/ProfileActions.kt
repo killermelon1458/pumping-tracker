@@ -50,12 +50,14 @@ fun shareIntent(): Intent = Intent.createChooser(
 fun legalDocumentsIntent(context: Context) = Intent(context, app.pumping.legal.LegalDocumentsActivity::class.java)
 
 /** Debug-only development tools that exist in this build (resolved, so absent activities never show). */
-fun developmentLaunchers(context: Context): List<Pair<String, Intent>> = if (!BuildConfig.DEBUG) emptyList() else listOf(
+fun developmentLaunchers(context: Context): List<Pair<String, Intent>> = if (!BuildConfig.DEBUG || app.pumping.isScenarioProcess(context)) emptyList() else listOf(
+    "Pumping Synthetic Scenarios" to "app.pumping.scenario.ScenarioChooserActivity",
     "Pumping Synthetic Sync" to "app.pumping.sync.preview.SecurePreviewActivity",
     "Pumping Transport Lab" to "app.pumping.sync.transport.TransportLabActivity",
 ).mapNotNull { (label, className) ->
     val intent = Intent().setComponent(ComponentName(context, className))
-    if (intent.resolveActivity(context.packageManager) != null) label to intent else null
+    // Ask the package manager: Intent.resolveActivity returns an explicit component without checking it exists (PT-0043).
+    if (context.packageManager.resolveActivity(intent, 0) != null) label to intent else null
 }
 
 /** Profile's footer lines (version; build track), shown in Profile and under Settings → About. */

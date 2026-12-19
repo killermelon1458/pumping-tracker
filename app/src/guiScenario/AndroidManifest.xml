@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- GUI development identity, debug only (followup 18, docs/gui/SYNTHETIC_SCENARIOS.md). -->
+    <application>
+        <activity android:name="app.pumping.scenario.ScenarioChooserActivity" android:exported="false"
+            android:launchMode="singleTop" android:label="Pumping Synthetic Scenarios" />
+        <!-- Separate process: its own application instance, stores and singletons. -->
+        <activity android:name="app.pumping.scenario.ScenarioActivity" android:exported="false"
+            android:process=":scenario" android:label="Synthetic scenario"
+            android:windowSoftInputMode="adjustResize" />
+    </application>
+</manifest>

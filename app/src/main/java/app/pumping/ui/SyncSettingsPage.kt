@@ -18,7 +18,7 @@ interface SyncSettingsPageSource {
     fun Page(onBack: (() -> Unit)?, leaving: () -> Boolean)
 }
 
-fun syncSettingsPageSource(context: Context): SyncSettingsPageSource? = if (!BuildConfig.TRACKING_SYNC) null else runCatching {
+fun syncSettingsPageSource(context: Context): SyncSettingsPageSource? = if (!BuildConfig.TRACKING_SYNC || app.pumping.isScenarioProcess(context)) null else runCatching {
     Class.forName("app.pumping.sync.preview.SyncSettingsBridge")
         .getMethod("create", Context::class.java).invoke(null, context.applicationContext) as SyncSettingsPageSource
 }.getOrNull()

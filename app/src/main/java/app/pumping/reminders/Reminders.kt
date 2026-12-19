@@ -18,7 +18,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-class Reminders(private val context: Context) {
+/**
+ * [systemEffects] false (the synthetic scenario process only, docs/gui/SYNTHETIC_SCENARIOS.md): reminder state is still
+ * computed and stored in that process's own settings, but no alarm, notification or channel is created, changed or
+ * cancelled. Alarms and notifications belong to the whole package, so a scenario must never touch the real ones.
+ */
+class Reminders(private val context: Context, internal val systemEffects: Boolean = true) {
     companion object {
         const val LEGACY_CHANNEL = "pumping"
         const val PUMP_CHANNEL = "pump-reminders"
@@ -39,8 +44,13 @@ class Reminders(private val context: Context) {
     private val alarms
         get() = context.getSystemService(AlarmManager::class.java)
 
+    private fun cancelShown(id: Int) {
+        if (systemEffects) manager.cancel(id)
+    }
+
     /** An existing user's channel is never replaced or raised without explicit opt-in. */
     fun createChannels() {
+        if (!systemEffects) return
         if (manager.getNotificationChannel(FEED_CHANNEL) == null)
             manager.createNotificationChannel(NotificationChannel(FEED_CHANNEL,"Feeding reminders",NotificationManager.IMPORTANCE_HIGH).apply {
                 description="Your chosen feeding reminders";enableVibration(true)
@@ -66,6 +76,7 @@ class Reminders(private val context: Context) {
     }
 
     fun createDedicatedChannel() {
+        if (!systemEffects) return
         if (manager.getNotificationChannel(PUMP_CHANNEL) != null) return
         manager.createNotificationChannel(
             NotificationChannel(
@@ -139,6 +150,10 @@ class Reminders(private val context: Context) {
         val signature = Triple(time, token, exact)
         synchronized(scheduled) {
             if (scheduled[kind] == signature) return
+            if (!systemEffects) {
+                scheduled[kind] = signature
+                return
+            }
             alarms.cancel(pending(kind))
             alarms.cancel(pending(kind, fallback = true))
             scheduled[kind] = signature
@@ -177,6 +192,7 @@ class Reminders(private val context: Context) {
         )
 
     fun notify(kind: String, title: String, message: String, token: String = ""): Boolean {
+        if (!systemEffects) return false
         if (!canNotify()) return false
         val channel =
             if (kind == "feeding") FEED_CHANNEL
@@ -246,7 +262,7 @@ class Reminders(private val context: Context) {
                     basis = signature,
                 )
             )
-            manager.cancel(PUMP_NOTIFICATION_ID)
+            cancelShown(PUMP_NOTIFICATION_ID)
             armPump(app.settings.pumpAlarm.first())
         }
 
@@ -283,7 +299,7 @@ class Reminders(private val context: Context) {
                     snoozeToken = "",
                     visibleToken = "",
                 )
-            manager.cancel(PUMP_NOTIFICATION_ID)
+            cancelShown(PUMP_NOTIFICATION_ID)
         }
         if (
             state.enabled &&
@@ -298,9 +314,7 @@ class Reminders(private val context: Context) {
                 )
         }
         if (state.due > 0 && state.token.isEmpty()) {
-            manager.cancel(
-                PUMP_NOTIFICATION_ID
-            ) // Remove any pre-generation notification on upgrade.
+            cancelShown(PUMP_NOTIFICATION_ID) // Remove any pre-generation notification on upgrade.
             state = state.copy(token = newId())
         }
         state = state.copy(basis = signature)
@@ -401,7 +415,7 @@ class Reminders(private val context: Context) {
                             )
                         else state.copy(visibleToken = "")
                     app.settings.savePumpAlarm(next)
-                    manager.cancel(PUMP_NOTIFICATION_ID)
+                    cancelShown(PUMP_NOTIFICATION_ID)
                     armPump(next)
                     return@withLock
                 }

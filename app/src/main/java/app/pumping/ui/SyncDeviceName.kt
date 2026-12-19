@@ -22,7 +22,7 @@ interface SyncDeviceNameSource {
 }
 
 /** The runtime-backed source, or null in builds without the synchronization runtime. */
-fun syncDeviceNameSource(context: Context): SyncDeviceNameSource? = if (!BuildConfig.TRACKING_SYNC) null else runCatching {
+fun syncDeviceNameSource(context: Context): SyncDeviceNameSource? = if (!BuildConfig.TRACKING_SYNC || app.pumping.isScenarioProcess(context)) null else runCatching {
     Class.forName("app.pumping.sync.preview.SyncDeviceNameBridge")
         .getMethod("create", Context::class.java).invoke(null, context.applicationContext) as SyncDeviceNameSource
 }.getOrNull()
