@@ -450,13 +450,16 @@ fun BackupActions(
     AppGroup("Back up and restore",
         footer = "Export backup saves every record to one private file (native JSON). Import backup reads a Pumping .pumping or JSON backup and shows what will change before anything is saved. No files are uploaded.") {
         row(leading = false) { ContentRow {
-            val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
-            val buttons: @Composable (Modifier) -> Unit = { m ->
-                PrimaryButton("Import backup", onImport, m.testTag("backup-import"), icon = Icons.Outlined.Download, enabled = !busy)
-                PrimaryButton("Export backup", onExport, m.testTag("backup-export"), icon = Icons.Outlined.Upload, enabled = !busy)
+            // Side by side when the pane (not the window) fits both labels at the current font scale.
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val wide = maxWidth >= 440.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
+                val buttons: @Composable (Modifier) -> Unit = { m ->
+                    PrimaryButton("Import backup", onImport, m.testTag("backup-import"), icon = Icons.Outlined.Download, enabled = !busy)
+                    PrimaryButton("Export backup", onExport, m.testTag("backup-export"), icon = Icons.Outlined.Upload, enabled = !busy)
+                }
+                if (wide) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { buttons(Modifier.weight(1f)) }
+                else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { buttons(Modifier.fillMaxWidth()) }
             }
-            if (wide) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { buttons(Modifier.weight(1f)) }
-            else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { buttons(Modifier.fillMaxWidth()) }
         } }
     }
     if (busy) AppProgress("Working…")
