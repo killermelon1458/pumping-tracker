@@ -65,16 +65,22 @@ import us.voidpoint.arqs.e2ee.InspectedInvitation
 
 class TrackingSynchronizationActivity : ComponentActivity() {
     private val requiredUpdate get() = intent.getBooleanExtra("requiredRemoteUpdate", false)
+    /** Opened from Terms & Privacy (followup 17 CP7): only the authorization dialog; no foreground pass or settings. */
+    private val authorizeOnly get() = intent.getBooleanExtra(AUTHORIZE_ONLY, false)
+
+    companion object {
+        const val AUTHORIZE_ONLY = "authorizeRemoteOnly"
+    }
     private val pairing by viewModels<PairingUiState>()
     private val owner = "synchronization:${System.identityHashCode(this)}"
 
     override fun onStart() {
         super.onStart()
-        if (BuildConfig.TRACKING_SYNC && !requiredUpdate) TrackingSyncRuntime.get(this).setForeground(owner, true)
+        if (BuildConfig.TRACKING_SYNC && !requiredUpdate && !authorizeOnly) TrackingSyncRuntime.get(this).setForeground(owner, true)
     }
 
     override fun onStop() {
-        if (BuildConfig.TRACKING_SYNC && !requiredUpdate) TrackingSyncRuntime.get(this).setForeground(owner, false)
+        if (BuildConfig.TRACKING_SYNC && !requiredUpdate && !authorizeOnly) TrackingSyncRuntime.get(this).setForeground(owner, false)
         super.onStop()
     }
 
@@ -96,7 +102,50 @@ class TrackingSynchronizationActivity : ComponentActivity() {
             val settings by (application as PumpingApp).settings.settings.collectAsStateWithLifecycle(Settings())
             PumpingFoundationTheme(settings) {
                 if (requiredUpdate) RequiredRemoteUpdate(runtime)
+                else if (authorizeOnly) AuthorizeOnly(runtime)
                 else SyncSettings(runtime, settings)
+            }
+        }
+    }
+
+    /**
+     * Terms & Privacy's consent entry: the existing authorization dialog and grant for the selected origin, nothing else.
+     * Accepting records the grant. Only when Remote was already turned on (waiting for authorization) does it resume,
+     * exactly as the updated-terms prompt does; otherwise nothing is enabled, registered or contacted. "Not now" closes.
+     */
+    @Composable
+    private fun AuthorizeOnly(runtime: TrackingSyncRuntime) {
+        val options by runtime.options.collectAsStateWithLifecycle()
+        val scope = rememberCoroutineScope()
+        val origin = options.relayOrigin
+        var busy by remember { mutableStateOf(false) }
+        var message by rememberSaveable { mutableStateOf<String?>(null) }
+        val waiting = options.enabled && options.remote && !options.paused
+        if (message != null) {
+            AppDialog("Remote synchronization", ::finish, listOf(DialogAction("Close", ActionKind.PRIMARY, onClick = ::finish)),
+                tag = "sync-authorize-message") { DialogText(message.orEmpty()) }
+        } else RemoteAuthorizationDialog(
+            origin = origin, title = "Remote synchronization authorization",
+            dismiss = { if (!busy) finish() },
+            alternative = "Not now",
+            onAlternative = ::finish,
+            cancelLabel = null,
+            explanation = if (waiting) "Remote is turned on and waiting for this authorization. Accepting lets it resume with your paired device."
+                else "Accepting records your authorization for this server only. It does not turn on Remote, register this device or contact the server. Turn on Remote in Synchronization when you want it.",
+            busy = busy,
+        ) { terms, collection, sharing ->
+            if (!busy) {
+                busy = true
+                scope.launch {
+                    try {
+                        runtime.authorizeRemote(origin, terms, collection, sharing)
+                        val current = runtime.options.value
+                        if (current.relayOrigin == origin && current.enabled && current.remote && !current.paused) runtime.configure(current)
+                        finish()
+                    } catch (cancel: CancellationException) { throw cancel }
+                    catch (_: Exception) { message = "The authorization could not be saved. Nothing was changed." }
+                    finally { busy = false }
+                }
             }
         }
     }

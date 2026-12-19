@@ -55,6 +55,7 @@ class SettingsVisualTest {
             backupPage = { onBack -> app.pumping.ui.foundation.AppPage("Backup & restore", androidx.compose.foundation.rememberScrollState(), onBack) {
                 app.pumping.ui.BackupActions(false, "", {}, {}, {}, {}) } },
             diagnosticsPage = {}, designLab = { _ -> },
+            legalPage = { onBack -> app.pumping.legal.LegalPage(onBack, app.pumping.ui.FakeConsent()) },
             sync = SettingsSyncRows(true, "Sync off", 0) {},
             footer = "Pumping 0.0.0 · Local-first · Free · No ads", version = "0.0.0",
             profilePage = { onBack -> app.pumping.ui.ProfilePage(app.pumping.ui.JourneyActions({}, {}), journeySettings,
@@ -234,5 +235,22 @@ class SettingsVisualTest {
     @Test fun aboutCompactLight() {
         settings(AppearanceChoice(ThemeMode.LIGHT, GroupLayout.HYBRID, LightSurface.STANDARD), page = "privacy")
         compose.verifyVisual("settings-about-compact-light")
+    }
+
+    // Followup 17 CP7: Terms & Privacy owns both panes when wide (chooser | reader); compact reader with top-left Back.
+    @Config(qualifiers = "w1138dp-h712dp-xhdpi")
+    @Test fun legalExpandedDark() {
+        settings(AppearanceChoice(), page = "legal", sub = "PRIVACY")
+        compose.verifyVisual("settings-legal-expanded-dark")
+    }
+
+    @Test fun legalReaderCompactLight() {
+        settings(AppearanceChoice(ThemeMode.LIGHT, GroupLayout.HYBRID, LightSurface.STANDARD), page = "legal", sub = "TERMS")
+        compose.verifyVisual("settings-legal-reader-compact-light")
+    }
+
+    @Test fun legalChooserCompactDark() {
+        settings(AppearanceChoice(), page = "legal")
+        compose.verifyVisual("settings-legal-chooser-compact-dark")
     }
 }

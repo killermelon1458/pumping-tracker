@@ -122,6 +122,11 @@ class SettingsEntry(
     val page: (@Composable (onBack: (() -> Unit)?) -> Unit)? = null,
     val checked: Boolean = false,
     val onCheckedChange: ((Boolean) -> Unit)? = null,
+    /**
+     * A page with its own list and detail (Terms & Privacy: document chooser and reader). On wide windows it takes the
+     * whole Settings area (two panes, never three) and its Back returns to the Settings list; compact as usual.
+     */
+    val ownsPanes: Boolean = false,
 ) {
     init {
         require(listOfNotNull(action, page, onCheckedChange).size == 1) { "Settings entry $id needs exactly one of page, action or switch" }

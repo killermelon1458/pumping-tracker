@@ -150,6 +150,7 @@ fun PumpingRoot(vm: PumpViewModel) {
     val prefs = remember(vm) { PreferenceActions(vm.store, vm::launch) }
     val devTools = remember(context) { developmentLaunchers(context).map { (label, intent) -> label to { context.startActivity(intent) } } }
     val deviceName = remember(context) { syncDeviceNameSource(context) }
+    val consent = remember(context) { app.pumping.legal.syncConsentSource(context) }
     val settingsHooks = PumpingSettingsHooks(
         open = { sheet = it },
         // Settings rows host these sheets as pages (detail pane on wide windows), not as a full-window overlay.
@@ -165,6 +166,7 @@ fun PumpingRoot(vm: PumpViewModel) {
         sync = SettingsSyncRows(BuildConfig.TRACKING_SYNC, syncLabel, conflicts.size) {
             context.startActivity(trackingSyncIntent(context))
         },
+        legalPage = { onBack -> app.pumping.legal.LegalPage(onBack, consent) },
         storagePage = { close -> StoragePage(storageActions(vm, requestNotification), s, close) },
         savingsPage = { close -> SavingsPage(savingsActions(vm), s, close) },
         profilePage = { onBack -> ProfilePage(JourneyActions(vm::launch) { vm.repo.saveSharedJourney(it) }, s, deviceName, onBack) },
@@ -332,6 +334,8 @@ class PumpingSettingsHooks(
     val savingsPage: (@Composable (onBack: () -> Unit) -> Unit)? = null,
     /** About footer; tests pass a fixed text so references do not depend on the version name. */
     val footer: String = aboutFooter(),
+    /** Settings → Terms & Privacy as a page owning both panes when wide (followup 17 CP7); null: the activity ([legal]). */
+    val legalPage: (@Composable (onBack: (() -> Unit)?) -> Unit)? = null,
     /** Version shown on Privacy & About; tests pass a fixed value. */
     val version: String = BuildConfig.VERSION_NAME,
 )
@@ -409,7 +413,9 @@ fun pumpingSettingsSections(s: Settings, h: PumpingSettingsHooks) = buildList {
     ))) }
     add(SettingsSection("About", listOf(
         SettingsEntry("privacy", "Privacy & About", null, Icons.Outlined.PrivacyTip, Accent.NEUTRAL, page = { onBack -> AboutPage(onBack, h.version) }),
-        SettingsEntry("legal", "Terms & Privacy", "Terms of Service and Privacy Policy", Icons.Outlined.Gavel, Accent.NEUTRAL, action = h.legal),
+        h.legalPage?.let { SettingsEntry("legal", "Terms & Privacy", "Terms of Service and Privacy Policy", Icons.Outlined.Gavel, Accent.NEUTRAL,
+            page = it, ownsPanes = true) }
+            ?: SettingsEntry("legal", "Terms & Privacy", "Terms of Service and Privacy Policy", Icons.Outlined.Gavel, Accent.NEUTRAL, action = h.legal),
         SettingsEntry("share", "Share Pumping", null, Icons.Outlined.Share, Accent.NEUTRAL, action = h.share),
     ), footer = h.footer))
     val dev = buildList {

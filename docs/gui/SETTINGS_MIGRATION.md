@@ -196,8 +196,8 @@ every sheet Profile opens. Visual: `settings-root-full-dark` (whole list), `sett
 | 3 | Retire the Profile tab and OG Profile after parity proof | Done | `533f688` |
 | 4 | Storage durations and Savings assumptions on shared adaptive pages | Done | `1ed5ba4` |
 | 5 | My pumps and My formulas: compact rows, Add tile, direct optional details | Done | `2a3f6d8` |
-| 6 | Backup & restore emphasis, About without Save, Share link, polish | Done | (CP6 commit) |
-| 7 | Terms & Privacy reader (list/reader), Download, consent entry via the existing workflow | Planned | |
+| 6 | Backup & restore emphasis, About without Save, Share link, polish | Done | `da4bbfc` |
+| 7 | Terms & Privacy reader (list/reader), Download, consent entry via the existing workflow | Done | (CP7 commit) |
 | 8 | Synchronization and Conflict review in the shared adaptive host | Planned | |
 | 9 | Qualification, one GUI APK, delivery, final reconciliation | Planned | |
 

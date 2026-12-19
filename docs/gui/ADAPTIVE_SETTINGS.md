@@ -22,8 +22,11 @@ Robolectric evidence at expanded and compact widths. Root-list screenshots alone
   restoration after rotation, resizing and process recreation. Pages do not open their own full-screen windows to
   navigate. Allowed overlays: transient confirmations, permission requests, system pickers (SAF, share chooser,
   QR scanner) and genuinely separate experiences (development tools).
-- **Never three panes.** A nested detail (for example a pump editor inside My pumps, or a document inside Terms &
-  Privacy) replaces its parent page in the detail pane, with a top-left Back to the parent. The Settings list stays.
+- **Never three panes.** A nested detail (for example a pump editor inside My pumps) replaces its parent page in the
+  detail pane, with a top-left Back to the parent. The Settings list stays.
+- **A page that is itself a list** (Terms & Privacy: document chooser and reader) may **own both panes** on wide
+  windows (`SettingsEntry.ownsPanes`, owner tablet review 2026-12-18): its chooser on the left, the selected item on
+  the right, Back (button and system) to the Settings list. Compact: chooser → item with top-left Back.
 - **Readable widths.** Content in a detail pane stays inside `AdaptivePane` (640 dp cap) and scrolls vertically.
 
 ### 1.2 Back and Save
@@ -53,6 +56,7 @@ guard), `SettingsHost`, `SettingsPageScope`, `AppPage`, `ListDetail`. A new page
 | `ShellState.leave` + `SettingsLeaveGuard(dirty)` | `Shell.kt` | Back, choosing another row and closing Settings wait for "Discard changes?" while a form is dirty |
 | `SettingsPageScope` (`LocalSettingsPage`) | `Shell.kt` | Given to every page: `twoPane`, `sub`, `openSub`, `closeSub`, `finishSub`, `done` |
 | `SettingsHost` | `ui/shell/SettingsHost.kt` | Renders every page in the detail pane (or alone on one pane); re-choosing the shown page keeps it |
+| `SettingsEntry.ownsPanes` | `Shell.kt`, `SettingsHost.kt` | (CP7) On wide windows the page takes the whole Settings area (`settings-whole-page`) and renders its own two panes; Back returns to the Settings list |
 | `HostedSheetPage` | `SettingsHost.kt` | Hosts an existing full-screen sheet as a page, width-capped (720 dp), so it no longer covers the list |
 | `SettingsSheet` + `PumpingSettingsHooks.sheet` | `ui/Root.kt` | One implementation of the Settings sheets for both the Settings pages and the remaining overlay entry points |
 
@@ -124,7 +128,7 @@ Columns: **Owner** = owner tablet observation of 1.6.37-gui (2026-12-18). **Targ
 | Backup & restore | shell page | Works (Robolectric expanded/compact font 1.5) | CP6: primary Import/Export, secondary formats | Pass (device check at CP9) |
 | Privacy & About | sheet `privacy` (needless Save) | Not reported; check | CP6: read-only shell page `AboutPage`, no Save | Pass (device check at CP9) |
 | Share Pumping | chooser | n/a (system overlay) | CP6: public latest-release URL, verified | Pass |
-| Terms & Privacy (+ reader, consent entry) | activity, Back top-right | Fails; Back top-right | CP7 | Open |
+| Terms & Privacy (+ reader, consent entry) | activity, Back top-right | Fails; Back top-right | CP7: Settings page owning both panes when wide; shared `LegalReader` | Pass (Robolectric; device check at CP9) |
 | Synchronization (+ nested: pairing, advanced) | activity | Fails | CP8 | Open |
 | Conflict review | sheet `sync`, Back top-right | Fails; Back top-right | CP8 hosting + top-left Back; redesign deferred | Open |
 | Component gallery, Tracking playground, Synthetic Sync, Transport Lab | dev overlays/activities | n/a | keep (development-only) | Not a release route |
@@ -232,6 +236,35 @@ and 2.0 fallbacks; rotation restoring the same page and nested route.
   confirmation and safety-backup source, About read-only with top-left Back and no affiliation text, share URL);
   parity (About as a page); instrumentation labels updated ("Import backup"); visual
   `settings-backup-expanded-dark`, `settings-backup-compact-font15-light`, `settings-about-compact-light`.
+
+## 4.6 Terms & Privacy reader and consent entry (CP7)
+
+- **Reader:** one implementation, `LegalReader` (`legal/LegalReader.kt`), used by Settings → Terms & Privacy
+  (`LegalPage`) and by `LegalDocumentsActivity` (documents opened from the remote authorization dialog). Wide: the
+  page owns both Settings panes, the document chooser (Terms of Service, Privacy Policy, Consumer Health Data Privacy
+  Policy) on the left with the shown document marked, the document on the right; one tap switches documents; Back
+  (top-left button or system) returns to the Settings list. Compact: chooser → reader with top-left Back. The selected
+  document is the page's nested route (restored after rotation). Document text is the unchanged asset, selectable.
+- **Download:** the save-a-copy action is labelled **Download** (top bar of the reader). Same export: a
+  `text/markdown` document with the asset's file name and exact bytes; "Copy saved." / "Could not save the copy."
+  shown as a status banner.
+- **Consent entry** (synchronization builds only): group "Remote synchronization" shows the existing grant for the
+  selected relay origin ("Accepted for …", "Not accepted", or "Not available in this build" in builds that cannot
+  grant) and a **Review and accept…** button. The button opens `TrackingSynchronizationActivity` in a new
+  authorize-only mode that shows **only** the existing `RemoteAuthorizationDialog` (same disclosures, document links,
+  three explicit switches, development-only gating) and calls the existing `runtime.authorizeRemote` grant. No new
+  store, checkbox or grant mechanism; no legal text change. In this mode the activity does not take the foreground
+  synchronization pass. Accepting records the grant only; it does not turn on Remote, register, pair or contact the
+  relay. If Remote was already turned on and waiting for authorization, accepting resumes it exactly as the existing
+  updated-terms prompt does, and both the page and the dialog say so first. "Not now" and dismissing change nothing.
+  Reading and downloading never authorize anything. The startup/upgrade prompt, Remote toggle onboarding, pause,
+  delete and migration flows are unchanged.
+- Tests: `LegalReaderTest` (wide two panes and exact contents of all three documents, quick switch, Download label,
+  top-left Back to the Settings list, system Back, compact chooser → reader → chooser → list, browsing never opens
+  the authorization, the entry opens only the review intent, unavailable and waiting states, a source check that
+  authorize-only reuses the dialog and grant and calls nothing else); `RemoteAuthorizationDeviceTest` updated
+  (Download, top-left Back, layout-independent); visual `settings-legal-expanded-dark`,
+  `settings-legal-chooser-compact-dark`, `settings-legal-reader-compact-light`.
 
 ## 5. Deferred, with owner approval to defer (not release-cleared by deferral)
 

@@ -61,11 +61,11 @@ class RemoteAuthorizationDeviceTest {
                 sharing.performScrollTo().assertIsOff()
                 enable.assertIsNotEnabled()
                 compose.onNodeWithText(document.title).performScrollTo().performClick()
-                compose.onNodeWithText("Save a copy").performClick()
+                compose.onNodeWithTag("legal-download").performClick() // labelled "Download" (followup 17 CP7)
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("Copy saved.").fetchSemanticsNodes().isNotEmpty() }
                 val exported = app.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
                 assertArrayEquals(document.bytes(app), exported)
-                compose.onNodeWithText("Back").performClick()
+                compose.onNodeWithTag("legal-reader-back").performClick()
                 terms.performScrollTo().assertIsOn()
                 collection.performScrollTo().assertIsOn()
                 sharing.performScrollTo().assertIsOff().performClick()
@@ -94,10 +94,12 @@ class RemoteAuthorizationDeviceTest {
         ActivityScenario.launch<LegalDocumentsActivity>(intent).use {
             compose.onNodeWithText("Terms & Privacy").assertIsDisplayed()
             for (document in LegalDocument.entries) {
-                compose.onNodeWithText(document.title).performClick()
-                compose.onNodeWithText("Save a copy").assertIsDisplayed()
+                // Same reader as Settings: compact chooser → reader with top-left Back; wide chooser | reader.
+                compose.onNodeWithTag("legal-doc-${document.name}").performClick()
+                compose.onNodeWithText("Download").assertIsDisplayed()
                 compose.onNodeWithText(document.bytes(app).decodeToString()).assertExists()
-                compose.onNodeWithText("Back").performClick()
+                if (compose.onAllNodesWithTag("legal-reader-back").fetchSemanticsNodes().isNotEmpty())
+                    compose.onNodeWithTag("legal-reader-back").performClick()
             }
         }
     }

@@ -67,7 +67,21 @@ internal fun SettingsHost(
     AppTheme(v.palette(identity), dark, v.layout, light = v.light, icons = v.icons) {
         // A Surface supplies the page's content color (onBackground) to titles and icons outside group cards.
         Surface(Modifier.fillMaxSize().testTag("settings"), color = MaterialTheme.colorScheme.background) {
-            ListDetail(
+          androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+            val selected = state.settingsPage?.let { pages[it] }
+            val whole = selected?.ownsPanes == true &&
+                app.pumping.ui.foundation.twoPaneFits(maxWidth, androidx.compose.ui.platform.LocalDensity.current.fontScale)
+            if (whole) {
+                // The page shows its own list and detail across the Settings area; its Back returns to the Settings list.
+                val scope = remember(state) { SettingsPageScope(state, true) }
+                // System Back matches the page's Back: to the Settings list (its own selection is not a history).
+                androidx.activity.compose.BackHandler { state.leave { state.openPage(null) } }
+                CompositionLocalProvider(LocalSettingsPage provides scope) {
+                    Box(Modifier.fillMaxSize().testTag("settings-whole-page")) {
+                        key(selected!!.id) { selected.page!!.invoke { state.leave { state.openPage(null) } } }
+                    }
+                }
+            } else ListDetail(
                 showDetail = state.settingsPage != null,
                 list = { twoPane ->
                     // Two panes: the page beside the list is the chosen one, else the first (Appearance).
@@ -100,6 +114,7 @@ internal fun SettingsHost(
                     }
                 },
             )
+          }
             if (state.pendingLeave != null) DiscardDialog({ state.keepEditing() }, { state.confirmLeave() }, tag = "settings-discard")
         }
     }
