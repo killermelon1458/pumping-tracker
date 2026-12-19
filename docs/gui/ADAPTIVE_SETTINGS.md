@@ -322,6 +322,13 @@ and 2.0 fallbacks; rotation restoring the same page and nested route.
 | All CP1–CP8 routes | Qualified on devices in 1.6.38-gui (CP9): Tab S6 portrait and landscape at 1.0/1.3/1.5; S21 portrait 1.0–2.0 and landscape 1.0; S7 (API 26) portrait 1.0/1.3 and landscape 1.0. Synchronization page not exercised on the owner tablet. | Owner acceptance on the tablet |
 | Phone landscape at font 1.3 or larger | Not exercised on a phone (the S21 kept portrait under automation); exercised on the tablet | Verify when convenient |
 
+**Owner review of 1.6.38-gui (2026-12-19, d5fdf10):**
+- **Provisionally accepted:** the production Settings migration, including adaptive landscape behaviour and the
+  retirement of OG Profile. Owner acceptance of PT-0040 is provisional; the release gates above remain.
+- **New defect:** PT-0042, Terms & Privacy Authorization label wrapping when a grant is present.
+- **Development screens:** they are not two-pane, which is accepted for now and is not a release gate (DEV-BACK).
+- **Polish items:** recorded in NEXT_PROTOTYPE_BACKLOG.md ("Owner review of 1.6.38-gui").
+
 ## 5. Deferred, with owner approval to defer (not release-cleared by deferral)
 
 - **Reminders** (pumping, feeding, pump parts): substantive redesign deferred to a dedicated reminder refresh; only

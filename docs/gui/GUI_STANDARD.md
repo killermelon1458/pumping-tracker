@@ -121,6 +121,18 @@ Every form follows one contract.
   Both migrate in Phase 4.
 - Appearance settings apply immediately and reversibly, so they need no draft (by design).
 
+**Settings commit convention (owner direction 2026-12-19; not yet implemented, NEXT_PROTOTYPE_BACKLOG SET-AUTOCOMMIT):**
+- **Simple independent settings auto-commit valid completed edits:**
+  - the commit point is an explicit date confirmation or a focus/commit/debounce boundary;
+  - empty or invalid intermediate input is never persisted;
+  - a valid edit is never silently discarded.
+- **Multi-field transactional forms keep explicit Save and Cancel:**
+  - record create/edit, equipment, reminder schedules and dependent or consequential operations;
+  - their inline controls change only the draft.
+- **Time pickers:**
+  - an inline scroll-wheel picker updates the draft as it moves, and Done is optional;
+  - the clock face stays a modal with explicit confirm and cancel (LOG-WHEEL-INLINE, LOG-CLOCK-MODAL).
+
 ### Goal 4: Automated visual regression testing
 
 Visual regressions are caught automatically against reviewed reference images.
@@ -171,6 +183,12 @@ in the app's real appearance. Adding a shared component includes adding its gall
 - Custom is limited to the owner-preferred grouped rows, the dialog hierarchy, the status/prerequisite/acknowledgment patterns and the synchronization design.
 - Do not force native `SegmentedListItem` for groups.
 - Do not add a second implementation for comparison. Old exact APKs serve as the visual history.
+
+**Reflow rule (owner direction 2026-12-19, PT-0042):**
+- Under width or font pressure, layouts reflow: stacked status lines, separate hostnames, wrapping at word
+  boundaries.
+- Labels are never squeezed to single letters, and text is never shrunk to fit.
+- Touch targets stay at least 48 dp.
 
 ## 3. Choice group rules (adopted)
 
