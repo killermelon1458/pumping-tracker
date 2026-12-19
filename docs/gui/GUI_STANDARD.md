@@ -159,6 +159,7 @@ in the app's real appearance. Adding a shared component includes adding its gall
 | Progress | `AppProgress` | Native `LinearWavyProgressIndicator` |
 | Switch / radio rows / checkbox | `SwitchRow`, `RadioRows`, `AckRow` | Native controls inside custom rows |
 | Groups and rows | `AppGroup`, `NavRow`, `ChoiceRow`, `InfoRow`, `ContentRow` | **Custom** (owner preference): Flow / Mosaic / Harmony |
+| Managed item lists | `AddRow` (whole-row "Add new …"), `ItemRow` + `RowAction` (name with Edit/Archive on the right when there is room, beneath otherwise) | Custom (followup 17 CP5); state an action's consequence in the group footer or action description |
 | Dialogs | `AppDialog` + `DialogAction` | **Custom** hierarchy (owner preference): stacked full-width actions |
 | Status | `StatusChip`, `StatusBanner`, `PrerequisiteNote` | Custom, using fixed semantic status roles |
 | Page scaffold | `AppPage` | Custom top bar, inside an `AdaptivePane` |

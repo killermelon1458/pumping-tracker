@@ -62,6 +62,32 @@ class SettingsVisualTest {
         )
     }
 
+    /** Followup 17 CP5: the managers hosted as Settings pages, over synthetic items (nothing is written). */
+    private val managerHooks by lazy {
+        val pumps = listOf(
+            app.pumping.data.PumpProfile(id = "p1", nickname = "Synthetic home pump", brand = "BrandA", model = "Model 1"),
+            app.pumping.data.PumpProfile(id = "p2", type = app.pumping.data.PumpType.MOBILE_OR_WEARABLE, nickname = "Synthetic travel pump"),
+            app.pumping.data.PumpProfile(id = "p3", type = app.pumping.data.PumpType.MANUAL, nickname = "Synthetic old pump", archived = true))
+        val formulas = listOf(app.pumping.data.FormulaProfile(id = "f1", name = "Synthetic formula", brand = "BrandF", variant = "Sensitive"))
+        PumpingSettingsHooks(footer = "Pumping 0.0.0 · Local-first · Free · No ads", sheet = { id, close ->
+            when (id) {
+                "pumps" -> app.pumping.ui.PumpManagerContent(pumps, app.pumping.ui.PumpActions({}, {}, { _, _ -> }), close)
+                "formulas" -> app.pumping.ui.FormulaManagerContent(formulas, app.pumping.ui.FormulaActions({}, {}, { _, _ -> }, {}), close)
+                else -> androidx.compose.material3.Text(id)
+            }
+        })
+    }
+
+    private fun managers(choice: AppearanceChoice, page: String, sub: String? = null, scale: Float = 1f) = compose.setContent {
+        val d = LocalDensity.current
+        CompositionLocalProvider(LocalDensity provides Density(d.density, scale)) {
+            val state = remember { ShellState("pump", settingsOpen = true, page = page, sub = sub) }
+            AppShell(ShellIdentity("Pumping", ProductPalette.PINK),
+                listOf(ShellDestination("pump", "Pump", { Icon(Icons.Outlined.Star, "Pump") }) {}),
+                state, AppearanceController(choice, {}, {}, {}), pumpingSettingsSections(Settings(), managerHooks))
+        }
+    }
+
     /** Synthetic journey (no owner data). */
     private val journeySettings = Settings(child = "Synthetic journey", goalStart = "2026-01-05", goalEnd = "2026-07-05")
 
@@ -164,5 +190,29 @@ class SettingsVisualTest {
     @Test fun storageCompactLargestFont() {
         settings(AppearanceChoice(), page = "storage", scale = 1.5f)
         compose.verifyVisual("settings-storage-compact-font15-dark")
+    }
+
+    // Followup 17 CP5: My pumps beside the list, the nested editor, and the compact list at font 1.5 (stacked actions).
+    @Config(qualifiers = "w1138dp-h712dp-xhdpi")
+    @Test fun pumpsExpandedDark() {
+        managers(AppearanceChoice(), "pumps")
+        compose.verifyVisual("settings-pumps-expanded-dark")
+    }
+
+    @Config(qualifiers = "w1138dp-h712dp-xhdpi")
+    @Test fun pumpEditorNestedExpandedLight() {
+        managers(AppearanceChoice(ThemeMode.LIGHT, GroupLayout.HYBRID, LightSurface.STANDARD), "pumps", sub = "edit:p1")
+        compose.verifyVisual("settings-pump-editor-expanded-light")
+    }
+
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    @Test fun pumpsCompactLargestFont() {
+        managers(AppearanceChoice(), "pumps", scale = 1.5f)
+        compose.verifyVisual("settings-pumps-compact-font15-dark")
+    }
+
+    @Test fun formulasCompactLightMosaic() {
+        managers(AppearanceChoice(ThemeMode.LIGHT, GroupLayout.SEGMENTED, LightSurface.STANDARD), "formulas")
+        compose.verifyVisual("settings-formulas-compact-light-mosaic")
     }
 }

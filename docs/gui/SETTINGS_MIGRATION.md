@@ -194,8 +194,8 @@ every sheet Profile opens. Visual: `settings-root-full-dark` (whole list), `sett
 | 1 | Shared adaptive Settings navigation, nested routes, leave guard, top-left Back; legacy sheets hosted in the detail pane | Done | `2d39ad8` |
 | 2 | Profile category (top of Settings): Journey & goal rebuilt; synchronization device name shared with Synchronization | Done | `88b7030` |
 | 3 | Retire the Profile tab and OG Profile after parity proof | Done | `533f688` |
-| 4 | Storage durations and Savings assumptions on shared adaptive pages | Done | (CP4 commit) |
-| 5 | My pumps and My formulas: compact rows, Add tile, direct optional details | Planned | |
+| 4 | Storage durations and Savings assumptions on shared adaptive pages | Done | `1ed5ba4` |
+| 5 | My pumps and My formulas: compact rows, Add tile, direct optional details | Done | (CP5 commit) |
 | 6 | Backup & restore emphasis, About without Save, Share link, polish | Planned | |
 | 7 | Terms & Privacy reader (list/reader), Download, consent entry via the existing workflow | Planned | |
 | 8 | Synchronization and Conflict review in the shared adaptive host | Planned | |

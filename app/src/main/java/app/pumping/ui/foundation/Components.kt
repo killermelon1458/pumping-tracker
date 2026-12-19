@@ -262,6 +262,65 @@ fun NavRow(
     }
 }
 
+/** An action on a managed item ([ItemRow]): a text button with a stable tag and an optional spoken description. */
+data class RowAction(val label: String, val tag: String, val description: String? = null, val onClick: () -> Unit)
+
+/**
+ * A managed item (a pump, a formula): its name and summary open it; its actions (Edit, Archive…) sit on the right when
+ * the row has room at the current text size, otherwise beneath the name. Compact: no card per item.
+ */
+@Composable
+fun ItemRow(
+    title: String,
+    summary: String?,
+    icon: ImageVector?,
+    accent: Accent = Accent.PRIMARY,
+    tag: String,
+    actions: List<RowAction>,
+    onClick: () -> Unit,
+) {
+    val t = LocalAppTokens.current
+    val font = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val buttons: @Composable () -> Unit = {
+        actions.forEach { a ->
+            TextButton(a.onClick, modifier = Modifier.heightIn(min = 48.dp).testTag(a.tag)
+                .then(if (a.description != null) Modifier.semantics { contentDescription = a.description } else Modifier),
+                shapes = ButtonDefaults.shapes(), colors = ButtonDefaults.textButtonColors(contentColor = LocalAppRoles.current.accentText)) {
+                Text(a.label, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+    val main: @Composable (Modifier) -> Unit = { m ->
+        Box(m) {
+            RowFrame(Modifier.clickable(role = Role.Button, onClickLabel = "Edit", onClick = onClick).testTag(tag), icon, accent, true, null) {
+                RowTitle(title)
+                if (summary != null) RowSummary(summary)
+            }
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Side by side needs room for the name plus the buttons at this text size; otherwise the actions stack.
+        if (maxWidth >= 300.dp * font + 80.dp * (actions.size - 2).coerceAtLeast(0)) {
+            Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                main(Modifier.weight(1f)); buttons()
+            }
+        } else Column(Modifier.fillMaxWidth()) {
+            main(Modifier.fillMaxWidth())
+            FlowRow(Modifier.fillMaxWidth().padding(start = t.rowHorizontal + if (icon != null) t.iconBox + t.iconGap - 12.dp else 0.dp,
+                end = 8.dp, bottom = 4.dp)) { buttons() }
+        }
+    }
+}
+
+/** The whole row adds a new item ("Add new pump"): a plus icon and accent title, never a small corner button. */
+@Composable
+fun AddRow(title: String, summary: String? = null, tag: String, onClick: () -> Unit) {
+    RowFrame(Modifier.clickable(role = Role.Button, onClick = onClick).testTag(tag), Icons.Outlined.Add, Accent.PRIMARY, true, null) {
+        RowTitle(title, LocalAppRoles.current.accentText)
+        if (summary != null) RowSummary(summary)
+    }
+}
+
 /**
  * Persistent on/off setting. The whole row toggles; the thumb shows a check when on so state does not depend on
  * color. A disabled switch always states why and, when the cause can be resolved, offers the way to resolve it.

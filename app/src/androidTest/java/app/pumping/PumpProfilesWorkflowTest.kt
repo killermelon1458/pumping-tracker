@@ -26,17 +26,17 @@ class PumpProfilesWorkflowTest {
     @Test fun createEachTypeWithOptionalFieldsAndGeneratedNickname(){
         manage()
         PumpType.entries.forEachIndexed { index,type ->
-            compose.onNodeWithText("Add pump").performClick()
+            compose.onNodeWithTag("pump-add").performScrollTo().performClick()
             compose.onNodeWithText(type.label,substring=false).performClick()
             compose.onNodeWithTag("Nickname").assertTextContains(type.shortLabel)
             compose.onNodeWithText("Save").performClick()
-            compose.waitUntil(15000){profiles().size==index+1 && compose.onAllNodesWithText("Add Pump",substring=false).fetchSemanticsNodes().isEmpty()}
+            compose.waitUntil(15000){profiles().size==index+1 && compose.onAllNodesWithTag("pump-editor-back").fetchSemanticsNodes().isEmpty()}
         }
         assertEquals(PumpType.entries.toSet(),profiles().map{it.type}.toSet())
         assertTrue(profiles().all{it.brand.isEmpty()&&it.model.isEmpty()&&it.notes.isEmpty()})
     }
     @Test fun generatedNicknameFollowsBrandUntilCustomized(){
-        manage();compose.onNodeWithText("Add pump").performClick()
+        manage();compose.onNodeWithTag("pump-add").performScrollTo().performClick()
         compose.onNodeWithText("Optional details").performClick()
         compose.onNodeWithTag("Brand (optional)").performScrollTo().performTextInput("Spectra")
         compose.onNodeWithTag("Nickname").performScrollTo().assertTextContains("Stationary Spectra")
@@ -48,7 +48,7 @@ class PumpProfilesWorkflowTest {
         compose.onNodeWithTag("Model (optional)").performScrollTo().performTextInput("Synthetic model")
         compose.onNodeWithTag("Pump notes (optional)").performScrollTo().performTextInput("Synthetic note")
         compose.onNodeWithText("Save").performClick()
-        compose.waitUntil(15000){profiles().size==1&&compose.onAllNodesWithText("Add Pump",substring=false).fetchSemanticsNodes().isEmpty()}
+        compose.waitUntil(15000){profiles().size==1&&compose.onAllNodesWithTag("pump-editor-back").fetchSemanticsNodes().isEmpty()}
         val p=profiles().single();assertEquals("Morning pump",p.nickname);assertEquals("Travel",p.customType)
         assertEquals("Momcozy",p.brand);assertEquals("Synthetic model",p.model);assertEquals("Synthetic note",p.notes)
     }
@@ -65,12 +65,12 @@ class PumpProfilesWorkflowTest {
         compose.onNodeWithTag("Brand (optional)").performScrollTo().performTextReplacement("Momcozy")
         compose.onNodeWithTag("Nickname").performScrollTo().assertTextContains("My own pump")
         compose.onNodeWithText("Save").performClick()
-        compose.waitUntil(15000){profiles().single().nickname=="My own pump"&&compose.onAllNodesWithText("Edit Pump",substring=false).fetchSemanticsNodes().isEmpty()}
+        compose.waitUntil(15000){profiles().single().nickname=="My own pump"&&compose.onAllNodesWithTag("pump-editor-back").fetchSemanticsNodes().isEmpty()}
         compose.onNodeWithTag("pump-archive-${p.id}").performScrollTo().performClick()
         compose.waitUntil(15000){profiles().single().archived}
         assertEquals(s,runBlocking{app().repository.dao.session(s.id)})
         assertEquals(bags,runBlocking{app().repository.dao.allBags()});assertEquals(moves,runBlocking{app().repository.dao.allMovements()})
-        compose.onNodeWithText("Back").performClick();compose.onNodeWithText("Pump",substring=false).performClick()
+        compose.onNodeWithTag("pumps-back").performClick();compose.closeSettings();compose.onNodeWithText("Pump",substring=false).performClick()
         editSession(s.id)
         compose.onNodeWithTag("pump-selector").performScrollTo().assertTextContains("My own pump (archived)")
         compose.onNodeWithText("No",substring=false).assertIsSelected()

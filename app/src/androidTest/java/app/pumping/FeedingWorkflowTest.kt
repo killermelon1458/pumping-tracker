@@ -88,10 +88,10 @@ class FeedingWorkflowTest {
         compose.waitUntil(10000){stored().isEmpty()};runBlocking{assertTrue(app().repository.dao.isDeleted("feeding",f.id))}
     }
     @Test fun formulaHistorySurvivesManagementRenameArchiveAndEditing(){
-        compose.openSettingsRow("formulas");compose.onNodeWithText("Add formula").performClick()
+        compose.openSettingsRow("formulas");compose.onNodeWithTag("formula-add").performClick()
         field("Formula name","Synthetic first formula");compose.onNodeWithText("Save",substring=false).performClick()
-        compose.waitUntil(10000){runBlocking{app().repository.feeding.allFormulas().size==1} && compose.onAllNodesWithText("Add formula",substring=false).fetchSemanticsNodes().isNotEmpty()}
-        compose.onNodeWithText("Back",substring=false).performClick();open()
+        compose.waitUntil(10000){runBlocking{app().repository.feeding.allFormulas().size==1} && compose.onAllNodesWithTag("formula-add").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithTag("formulas-back").performClick();compose.closeSettings();open()
         chooseSource("Formula")
         val p=runBlocking{app().repository.feeding.allFormulas().single()}
         compose.onNodeWithTag("formula-selector").performScrollTo().performClick();compose.onNodeWithTag("formula-option-${p.id}").performClick();field("Total consumed (mL)","90");save()
@@ -285,9 +285,9 @@ class FeedingWorkflowTest {
     @Test fun managePumpsCreatesAndRefreshesWithoutLosingPumpDraft() {
         compose.onNodeWithTag("tab-pump").performClick();compose.onNodeWithText("Quick Log",substring=false).performClick()
         field("Volume (mL)","70");field("Notes (optional)","Synthetic pump draft retained")
-        compose.onNodeWithText("Manage Pumps",substring=false).performScrollTo().performClick();compose.onNodeWithText("Add pump",substring=false).performClick();field("Nickname","Synthetic inline pump")
+        compose.onNodeWithText("Manage Pumps",substring=false).performScrollTo().performClick();compose.onNodeWithTag("pump-add").performClick();field("Nickname","Synthetic inline pump")
         compose.onNode(hasText("Save",substring=false) and hasAnyAncestor(hasTestTag("pump-manager"))).performClick();compose.waitUntil(10000){runBlocking{app().repository.dao.allPumpProfiles().size==1}}
-        compose.onNodeWithText("Back",substring=false).performClick();compose.onNodeWithTag("Notes (optional)").performScrollTo().assertTextContains("Synthetic pump draft retained")
+        compose.onNodeWithTag("pumps-back").performClick();compose.onNodeWithTag("Notes (optional)").performScrollTo().assertTextContains("Synthetic pump draft retained")
         compose.onNodeWithTag("pump-selector").performScrollTo().performClick();val p=runBlocking{app().repository.dao.allPumpProfiles().single()};compose.onNodeWithTag("pump-option-${p.id}").performClick()
         compose.onNodeWithTag("Volume (mL)").performScrollTo().assertTextContains("70")
         compose.onNodeWithText("Save",substring=false).performClick();compose.waitUntil(10000){runBlocking{app().repository.dao.allSessions().size==1}}
@@ -302,7 +302,7 @@ class FeedingWorkflowTest {
     }
     @Test fun manageFormulasReturnsToCompleteDraftAndSelectsNewProfile() {
         open();chooseSource("Formula");field("Total consumed (mL)","80");field("Feeding notes","Synthetic formula draft retained")
-        compose.onNodeWithText("Manage formulas",substring=false).performScrollTo().performClick();compose.onNodeWithText("Add formula",substring=false).performClick();field("Formula name","Synthetic inline formula")
+        compose.onNodeWithText("Manage formulas",substring=false).performScrollTo().performClick();compose.onNodeWithTag("formula-add").performClick();field("Formula name","Synthetic inline formula")
         compose.onNode(hasText("Save",substring=false) and hasAnyAncestor(hasTestTag("formula-manager"))).performClick()
         compose.waitUntil(10000){compose.onAllNodesWithText("Use",substring=false).fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithText("Use",substring=false).performClick();compose.onNodeWithTag("Total consumed (mL)").performScrollTo().assertTextContains("80");compose.onNodeWithTag("Feeding notes").performScrollTo().assertTextContains("Synthetic formula draft retained")

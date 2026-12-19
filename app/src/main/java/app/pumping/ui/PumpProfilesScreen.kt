@@ -15,8 +15,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.WaterDrop
 import app.pumping.PumpViewModel
 import app.pumping.data.*
+import app.pumping.ui.foundation.*
 
 @Composable
 fun PumpSelector(profiles: List<PumpProfile>, selected: String?, original: String?, change: (String?) -> Unit) {
@@ -38,87 +41,123 @@ fun PumpSelector(profiles: List<PumpProfile>, selected: String?, original: Strin
     }
 }
 
+/** How the pump manager reads and writes: the repository's existing pump functions. */
+class PumpActions(
+    val launch: (suspend () -> Unit) -> Unit,
+    val save: suspend (PumpProfile) -> Unit,
+    val archive: suspend (id: String, archived: Boolean) -> Unit,
+)
+
 @Composable
 fun PumpManager(vm: PumpViewModel, close: () -> Unit) {
     val profiles by vm.pumps.collectAsStateWithLifecycle()
-    var adding by rememberSaveable { mutableStateOf(false) }
-    var editing by rememberSaveable { mutableStateOf<String?>(null) }
-    val selected = profiles.find { it.id == editing }
-    if (adding || editing != null) {
-        if (adding || selected != null) PumpProfileEditor(vm, selected, profiles) { adding = false; editing = null }
-        else Text("Loading pump…")
+    PumpManagerContent(profiles, remember(vm) { PumpActions(vm::launch, { vm.repo.savePumpProfile(it) }, { id, a -> vm.repo.archivePumpProfile(id, a) }) }, close)
+}
+
+/**
+ * My pumps (followup 17 CP5): compact rows with Edit and Archive, a whole-row "Add new pump", the archive consequence
+ * stated beside the action, and the editor as a nested page. Same records and repository calls as before.
+ */
+@Composable
+fun PumpManagerContent(profiles: List<PumpProfile>, actions: PumpActions, close: () -> Unit) {
+    val nav = rememberManagerNav()
+    if (nav.sub != null) {
+        val existing = profiles.find { it.id == nav.editing }
+        if (nav.adding || existing != null) androidx.compose.runtime.key(nav.sub) { PumpProfileEditor(existing, profiles, actions, nav) }
+        else AppPage("Edit pump", rememberScrollState(), nav.finish) { Text("Loading pump…") }
         return
     }
-    BackHandler(onBack = close)
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(close) { Text("Back") }
-            TextButton({ adding = true }) { Text("Add pump") }
+    if (!nav.inSettings) BackHandler(onBack = close)
+    AppPage("My pumps", rememberScrollState(), close, backTag = "pumps-back") {
+        AppGroup("Active pumps",
+            footer = "Choose a pump when logging. Archive hides a pump from new sessions; past sessions keep it, and you can restore it.") {
+            row { AddRow("Add new pump", if (profiles.isEmpty()) "Brand and model are optional" else null, "pump-add") { nav.open(ManagerNav.ADD) } }
+            profiles.filter { !it.archived }.forEach { p -> row { PumpRow(p, actions, nav) } }
         }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Heading("My Pumps")
-            Text("Choose a pump when logging. Archived pumps stay linked to past sessions.")
-            if (profiles.isEmpty()) Text("No pumps yet. Brand and model are optional.")
-            listOf(false, true).forEach { archived ->
-                val rows = profiles.filter { it.archived == archived }
-                if (rows.isNotEmpty()) Text(if (archived) "Archived pumps" else "Active pumps", style = MaterialTheme.typography.titleMedium)
-                rows.forEach { p ->
-                    CardBlock {
-                        Column(Modifier.fillMaxWidth().testTag("pump-profile-${p.id}").clickable { editing = p.id }) {
-                            Text(p.nickname, style = MaterialTheme.typography.titleMedium)
-                            Text(listOf(p.type.label, p.customType, p.brand, p.model).filter { it.isNotBlank() }.joinToString(" · "))
-                        }
-                        Row {
-                            TextButton({ editing = p.id }) { Text("Edit") }
-                            TextButton({ vm.launch { vm.repo.archivePumpProfile(p.id, !p.archived) } }, Modifier.testTag("pump-archive-${p.id}").semantics {
-                                contentDescription = "${if (p.archived) "Restore" else "Archive"} ${p.nickname}"
-                            }) { Text(if (p.archived) "Restore" else "Archive") }
-                        }
-                    }
-                }
-            }
+        val archived = profiles.filter { it.archived }
+        if (archived.isNotEmpty()) AppGroup("Archived pumps",
+            footer = "Not offered when logging. Past sessions stay linked to them. Restore a pump to offer it again.") {
+            archived.forEach { p -> row { PumpRow(p, actions, nav) } }
         }
     }
 }
 
 @Composable
-private fun PumpProfileEditor(vm: PumpViewModel, existing: PumpProfile?, profiles: List<PumpProfile>, close: () -> Unit) {
-    val id = rememberSaveable { existing?.id ?: newId() }
-    var typeName by rememberSaveable { mutableStateOf((existing?.type ?: PumpType.STATIONARY).name) }
-    val type = PumpType.valueOf(typeName)
-    var customType by rememberSaveable { mutableStateOf(existing?.customType ?: "") }
-    var brand by rememberSaveable { mutableStateOf(existing?.brand ?: "") }
-    var model by rememberSaveable { mutableStateOf(existing?.model ?: "") }
-    var notes by rememberSaveable { mutableStateOf(existing?.notes ?: "") }
-    var nickname by rememberSaveable { mutableStateOf(existing?.nickname ?: "") }
-    var customized by rememberSaveable { mutableStateOf(existing != null) }
-    var details by rememberSaveable { mutableStateOf(existing?.let { it.brand.isNotBlank() || it.model.isNotBlank() || it.notes.isNotBlank() } ?: false) }
-    var discard by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    val displayName = if (customized) nickname else suggestedPumpNickname(type, brand, customType, profiles.filter { it.id != id })
-    BackHandler { discard = true }
-    EditorLayout(if (existing == null) "Add Pump" else "Edit Pump", { discard = true }, {
-        busy = true
-        vm.launch {
-            try {
-                vm.repo.savePumpProfile(PumpProfile(id, type, displayName.trim(), if (type == PumpType.OTHER) customType.trim() else "",
-                    brand.trim(), model.trim(), notes, existing?.archived ?: false))
-                close()
-            } finally { busy = false }
-        }
-    }, !busy && displayName.isNotBlank()) {
-        CardBlock {
-            Text("Pump type")
-            Choices(PumpType.entries.map { it.label }, type.label) { label -> typeName = PumpType.entries.first { it.label == label }.name }
-            if (type == PumpType.OTHER) Field("Custom type (optional)", customType, { customType = it })
-            Field("Nickname", displayName, { nickname = it; customized = true })
-        }
-        TextButton({ details = !details }) { Text(if (details) "Hide optional details" else "Optional details") }
-        if (details) CardBlock {
-            Field("Brand (optional)", brand, { brand = it })
-            Field("Model (optional)", model, { model = it })
-            Field("Pump notes (optional)", notes, { notes = it }, lines = 3)
-        }
+private fun PumpRow(p: PumpProfile, actions: PumpActions, nav: ManagerNav) {
+    val edit = { nav.open(ManagerNav.EDIT + p.id) }
+    val toggle = RowAction(if (p.archived) "Restore" else "Archive", "pump-archive-${p.id}",
+        if (p.archived) "Restore ${p.nickname}" else "Archive ${p.nickname}. Past sessions keep it.") {
+        actions.launch { actions.archive(p.id, !p.archived) }
     }
-    if (discard) Confirm("Discard pump changes?", "Unsaved pump changes will be lost.", { discard = false }, close)
+    ItemRow(p.nickname, listOf(p.type.label, p.customType, p.brand, p.model).filter { it.isNotBlank() }.joinToString(" · "),
+        Icons.Outlined.WaterDrop, if (p.archived) Accent.NEUTRAL else Accent.PRIMARY, "pump-profile-${p.id}",
+        listOf(RowAction("Edit", "pump-edit-${p.id}", "Edit ${p.nickname}", edit), toggle), edit)
+}
+
+@androidx.compose.runtime.Immutable
+data class PumpDraft(val type: PumpType, val customType: String, val nickname: String, val customized: Boolean,
+                     val brand: String, val model: String, val notes: String)
+
+private val PumpDraftSaver = androidx.compose.runtime.saveable.Saver<PumpDraft, Any>(
+    save = { arrayListOf(it.type.name, it.customType, it.nickname, it.customized.toString(), it.brand, it.model, it.notes) },
+    restore = { @Suppress("UNCHECKED_CAST") (it as List<String>).let { v ->
+        PumpDraft(PumpType.valueOf(v[0]), v[1], v[2], v[3].toBoolean(), v[4], v[5], v[6]) } },
+)
+
+/** A typed nickname may not be blank; the suggested one never is. */
+fun pumpErrors(d: PumpDraft): Map<String, String> =
+    if (d.customized && d.nickname.isBlank()) mapOf("nickname" to "Enter a nickname") else emptyMap()
+
+@Composable
+private fun PumpProfileEditor(existing: PumpProfile?, profiles: List<PumpProfile>, actions: PumpActions, nav: ManagerNav) {
+    val id = rememberSaveable { existing?.id ?: newId() }
+    val initial = remember {
+        PumpDraft(existing?.type ?: PumpType.STATIONARY, existing?.customType ?: "", existing?.nickname ?: "", existing != null,
+            existing?.brand ?: "", existing?.model ?: "", existing?.notes ?: "")
+    }
+    val draft = rememberFormDraft(initial, PumpDraftSaver, ::pumpErrors)
+    val guard = rememberSaveGuard()
+    val back = app.pumping.ui.shell.guardedLeave(draft.dirty, nav.close)
+    val d = draft.draft
+    val displayName = if (d.customized) d.nickname else suggestedPumpNickname(d.type, d.brand, d.customType, profiles.filter { it.id != id })
+    AppPage(if (existing == null) "New pump" else "Edit pump", rememberScrollState(), back, backTag = "pump-editor-back") {
+        AppGroup("Pump") {
+            row(leading = false) { ChoiceRow("Pump type") {
+                ChoiceGroup(PumpType.entries, d.type, { it.label }, { v -> draft.update { it.copy(type = v) } }, tag = "pump-type", tagKey = { it.name })
+            } }
+            row(leading = false) { ContentRow {
+                if (d.type == PumpType.OTHER) AppTextField("Custom type (optional)", d.customType, { v -> draft.update { it.copy(customType = v) } },
+                    tag = "Custom type (optional)")
+                AppTextField("Nickname", displayName, { v -> draft.update("nickname") { it.copy(nickname = v, customized = true) } },
+                    error = draft.visibleError("nickname"), helper = if (d.customized) null else "Suggested from the type and brand",
+                    tag = "Nickname")
+            } }
+        }
+        AppGroup("Optional details") {
+            row(leading = false) { ContentRow {
+                AppTextField("Brand (optional)", d.brand, { v -> draft.update { it.copy(brand = v) } }, tag = "Brand (optional)")
+                AppTextField("Model (optional)", d.model, { v -> draft.update { it.copy(model = v) } }, tag = "Model (optional)")
+                AppTextField("Pump notes (optional)", d.notes, { v -> draft.update { it.copy(notes = v) } }, lines = 3, tag = "Pump notes (optional)")
+            } }
+        }
+        PrimaryButton("Save", {
+            guard.run {
+                if (!draft.attemptSave()) false else {
+                    val value = draft.draft
+                    val name = displayName.trim()
+                    actions.launch {
+                        var ok = false
+                        try {
+                            actions.save(PumpProfile(id, value.type, name, if (value.type == PumpType.OTHER) value.customType.trim() else "",
+                                value.brand.trim(), value.model.trim(), value.notes, existing?.archived ?: false))
+                            ok = true
+                        } finally { guard.completed(ok) }
+                        draft.committed(value)
+                        nav.finish()
+                    }
+                    null
+                }
+            }
+        }, Modifier.fillMaxWidth().testTag("pump-save"), busy = guard.saving)
+    }
 }

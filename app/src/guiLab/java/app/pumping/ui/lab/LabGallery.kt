@@ -50,6 +50,13 @@ internal fun GalleryPage(lab: LabState, back: () -> Unit) {
             row { InfoRow("Information row", "Read only", Icons.Outlined.Info, Accent.INFO) }
             row { NavRow("Selected row", "Marks the page shown beside a list", Icons.Outlined.CheckCircle, Accent.SUCCESS, selected = true) {} }
         }
+        AppGroup("Managed items", footer = "A list of the user's items: a whole-row add tile, then compact rows whose actions sit on the right when there is room and beneath the name otherwise. State an action's consequence here.") {
+            row { AddRow("Add new item", "Whole row adds", "gallery-add") { d.lastOutcome = "Add row pressed." } }
+            row { ItemRow("Synthetic item", "Type · brand", Icons.Outlined.WaterDrop, Accent.PRIMARY, "gallery-item", listOf(
+                RowAction("Edit", "gallery-item-edit") { d.lastOutcome = "Edit pressed." },
+                RowAction("Archive", "gallery-item-archive", "Archive Synthetic item. Past records keep it.") { d.lastOutcome = "Archive pressed." },
+            )) { d.lastOutcome = "Item opened." } }
+        }
         Text("Group styles side by side (isolated comparison)", style = MaterialTheme.typography.labelLarge)
         GroupLayout.entries.forEach { l ->
             CompositionLocalProvider(LocalGroupTreatment provides groupTreatment(l)) {

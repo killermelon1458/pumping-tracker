@@ -116,8 +116,8 @@ Columns: **Owner** = owner tablet observation of 1.6.37-gui (2026-12-18). **Targ
 | Profile (new, top of Settings) → Journey & goal (nested), device name | sheet `goal` | Fails split pane | CP2: shell page + nested form, shared components, leave guard | Pass (Robolectric expanded/compact; device check at CP9) |
 | Storage durations (+ Deep freezer switch) | sheet `storage` | Fails | CP4: shared page `StoragePage` (switch stays inline in the list) | Pass (Robolectric expanded/compact/font 1.5; device check at CP9) |
 | Savings assumptions | sheet `savings` | Fails | CP4: shared page `SavingsPage` | Pass (Robolectric; device check at CP9) |
-| My pumps (+ nested editor) | sheet `pumps` | Fails | CP1, CP5 | Open |
-| My formulas (+ nested editor) | sheet `formulas` | Fails | CP1, CP5 | Open |
+| My pumps (+ nested editor) | sheet `pumps` | Fails | CP1 host; CP5: shared rows, nested editor (`sub = add / edit:<id>`) | Pass (Robolectric; device check at CP9) |
+| My formulas (+ nested editor) | sheet `formulas` | Fails | CP1 host; CP5: shared rows, nested editor | Pass (Robolectric; device check at CP9) |
 | Pumping reminders | sheet `reminderSettings` | Fails | CP1: hosted in the detail pane (legacy chrome kept); redesign deferred | Open: deferred redesign; hosting done, verify on device |
 | Feeding reminders | sheet `feedingReminder` | Fails | CP1: hosted in the detail pane; redesign deferred | Open: deferred redesign; hosting done, verify on device |
 | Pump parts reminder | sheet `parts` | Fails | CP1: hosted in the detail pane; redesign deferred | Open: deferred redesign; hosting done, verify on device |
@@ -183,6 +183,31 @@ and 2.0 fallbacks; rotation restoring the same page and nested route.
 - Tests: `StorageSavingsPageTest` (accepted values, exact saved values beside the list, dirty Back and dirty row
   switch, plain rate); the parity source check of the writes; visual `settings-storage-expanded-dark`,
   `settings-storage-compact-font15-dark`, `settings-savings-compact-light` (candidates).
+
+## 4.4 My pumps and My formulas (CP5)
+
+- **List:** `AppPage` with top-left Back; group "Active …" starting with a whole-row **Add new pump / formula**
+  (`AddRow`), then compact `ItemRow`s: name and summary (type, brand, model / brand, variant) open the editor; **Edit**
+  and **Archive** (Restore when archived; **Use** when a feeding editor is choosing a formula) sit on the right when the
+  row has room at the current text size (≥ 300 dp × font scale), otherwise beneath the name. No card per item.
+- **Archive consequence in context:** each group footer states it ("Archive hides a pump from new sessions; past
+  sessions keep it, and you can restore it"; formulas: feedings keep their recorded names), and each archive action's
+  spoken description repeats it. Archiving stays a reversible one-tap action, as before.
+- **Editor:** a nested page. Inside Settings it is the page's nested detail (`sub = "add"` or `"edit:<id>"`), so Back
+  goes editor → list → Settings, survives rotation, and sits beside the list on wide windows. Opened from a log
+  editor ("Manage pumps / formulas") it is local saved state with its own Back handling (`ManagerNav`). Fields:
+  pump type (connected choice), nickname (suggested until typed, as before), then **Optional details** shown directly
+  under that header (brand, model, notes; formula brand, variant, notes); no show/hide toggle. Save is a full-width
+  button; the leave guard asks only when something changed (the pump editor used to ask even when unchanged).
+- **Same records and calls:** `savePumpProfile`, `archivePumpProfile`, `saveFormula`, `archiveFormula`,
+  `deleteFormula` with the same field trimming; the formula delete keeps its confirmation text (now an `AppDialog`
+  in a Danger zone). Test tags of rows and archive actions are unchanged.
+- Tests: `ManagedItemsTest` (actions beside the name and the consequence, archive call, nested add with optional
+  details and the exact saved record, dirty Back to the list not out of Settings, Use/validation/delete outside
+  Settings, stacked actions at font 1.5); instrumentation tests updated to the new tags; visual
+  `settings-pumps-expanded-dark`, `settings-pump-editor-expanded-light`, `settings-pumps-compact-font15-dark`,
+  `settings-formulas-compact-light-mosaic`; gallery shows `AddRow` and `ItemRow` (`gallery-dark` and
+  `gallery-full-light-teal-mono-mosaic` re-recorded after review).
 
 ## 5. Deferred, with owner approval to defer (not release-cleared by deferral)
 

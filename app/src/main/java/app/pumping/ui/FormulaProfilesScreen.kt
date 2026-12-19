@@ -11,8 +11,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.LocalDrink
 import app.pumping.PumpViewModel
 import app.pumping.data.*
+import app.pumping.ui.foundation.*
 
 @Composable
 fun FormulaSelector(profiles: List<FormulaProfile>, selected: String?, original: String?, change: (String?) -> Unit) {
@@ -31,61 +34,127 @@ fun FormulaSelector(profiles: List<FormulaProfile>, selected: String?, original:
     }
 }
 
+/** How the formula manager reads and writes: the repository's existing formula functions. */
+class FormulaActions(
+    val launch: (suspend () -> Unit) -> Unit,
+    val save: suspend (FormulaProfile) -> Unit,
+    val archive: suspend (id: String, archived: Boolean) -> Unit,
+    val delete: suspend (id: String) -> Unit,
+)
+
 @Composable
 fun FormulaManager(vm: PumpViewModel, close: () -> Unit, choose: ((String) -> Unit)? = null) {
     val profiles by vm.formulas.collectAsStateWithLifecycle()
-    var adding by rememberSaveable{mutableStateOf(false)}
-    var editing by rememberSaveable{mutableStateOf<String?>(null)}
-    if(adding || editing!=null) {
-        val p=profiles.find{it.id==editing}
-        if(adding || p!=null) FormulaProfileEditor(vm,p){adding=false;editing=null}
-        else Text("Loading formula…")
+    FormulaManagerContent(profiles, remember(vm) {
+        FormulaActions(vm::launch, { vm.repo.saveFormula(it) }, { id, a -> vm.repo.archiveFormula(id, a) }, { vm.repo.deleteFormula(it) })
+    }, close, choose)
+}
+
+/**
+ * My formulas (followup 17 CP5): the same structure as My pumps. [choose] (from a feeding editor) adds "Use" to active
+ * formulas. Same records and repository calls as before; names recorded on feedings never change.
+ */
+@Composable
+fun FormulaManagerContent(profiles: List<FormulaProfile>, actions: FormulaActions, close: () -> Unit, choose: ((String) -> Unit)? = null) {
+    val nav = rememberManagerNav()
+    if (nav.sub != null) {
+        val existing = profiles.find { it.id == nav.editing }
+        if (nav.adding || existing != null) key(nav.sub) { FormulaProfileEditor(existing, actions, nav) }
+        else AppPage("Edit formula", rememberScrollState(), nav.finish) { Text("Loading formula…") }
         return
     }
-    BackHandler(onBack=close)
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){TextButton(close){Text("Back")};TextButton({adding=true}){Text("Add formula")}}
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            Heading("My Formulas")
-            Text("Names recorded on feedings stay unchanged when profiles are renamed or archived.")
-            if(profiles.isEmpty())Text("No formulas yet. Only a name is required.")
-            for(archived in listOf(false,true)) {
-                val list=profiles.filter{it.archived==archived}
-                if(list.isNotEmpty())Text(if(archived)"Archived formulas" else "Active formulas")
-                list.forEach { p -> CardBlock {
-                    Text(p.name,style=MaterialTheme.typography.titleMedium,modifier=Modifier.testTag("formula-profile-${p.id}"))
-                    if(p.brand.isNotBlank() || p.variant.isNotBlank())Text(listOf(p.brand,p.variant).filter{it.isNotBlank()}.joinToString(" · "))
-                    Row {
-                        TextButton({editing=p.id}){Text("Edit")}
-                        TextButton({vm.launch{vm.repo.archiveFormula(p.id,!p.archived)}},Modifier.testTag("formula-archive-${p.id}")){Text(if(p.archived)"Restore" else "Archive")}
-                        if(choose!=null && !p.archived)TextButton({choose(p.id)}){Text("Use")}
-                    }
-                } }
-            }
+    if (!nav.inSettings) BackHandler(onBack = close)
+    AppPage("My formulas", rememberScrollState(), close, backTag = "formulas-back") {
+        AppGroup("Active formulas",
+            footer = "Archive hides a formula from new feedings. Feedings keep their recorded formula names, and you can restore it.") {
+            row { AddRow("Add new formula", if (profiles.isEmpty()) "Only a name is required" else null, "formula-add") { nav.open(ManagerNav.ADD) } }
+            profiles.filter { !it.archived }.forEach { p -> row { FormulaRow(p, actions, nav, choose) } }
+        }
+        val archived = profiles.filter { it.archived }
+        if (archived.isNotEmpty()) AppGroup("Archived formulas",
+            footer = "Not offered for new feedings. Names recorded on feedings stay unchanged. Restore a formula to offer it again.") {
+            archived.forEach { p -> row { FormulaRow(p, actions, nav, null) } }
         }
     }
 }
 
 @Composable
-private fun FormulaProfileEditor(vm: PumpViewModel, existing: FormulaProfile?, close: () -> Unit) {
-    val id=rememberSaveable{existing?.id ?: newId()}
-    var name by rememberSaveable{mutableStateOf(existing?.name ?: "")}
-    var brand by rememberSaveable{mutableStateOf(existing?.brand ?: "")}
-    var variant by rememberSaveable{mutableStateOf(existing?.variant ?: "")}
-    var notes by rememberSaveable{mutableStateOf(existing?.notes ?: "")}
-    var details by rememberSaveable{mutableStateOf(existing?.let{it.brand.isNotBlank() || it.variant.isNotBlank() || it.notes.isNotBlank()} ?: false)}
-    var discard by remember{mutableStateOf(false)};var deleting by remember{mutableStateOf(false)};var busy by remember{mutableStateOf(false)}
-    val initial=remember{listOf(existing?.name ?: "",existing?.brand ?: "",existing?.variant ?: "",existing?.notes ?: "")}
-    fun closeDraft(){if(listOf(name,brand,variant,notes)==initial)close() else discard=true}
-    BackHandler{closeDraft()}
-    EditorLayout(if(existing==null)"Add Formula" else "Edit Formula",{closeDraft()},{
-        busy=true;vm.launch{try{vm.repo.saveFormula((existing ?: FormulaProfile(id=id,name=name.trim())).copy(name=name.trim(),brand=brand.trim(),variant=variant.trim(),notes=notes));close()}finally{busy=false}}
-    },!busy && name.isNotBlank()) {
-        Field("Formula name",name,{name=it})
-        TextButton({details=!details}){Text(if(details)"Hide optional details" else "Optional formula details")}
-        if(details)CardBlock {Field("Formula brand (optional)",brand,{brand=it});Field("Variant (optional)",variant,{variant=it});Field("Formula notes (optional)",notes,{notes=it},lines=3)}
-        if(existing!=null)TextButton({deleting=true}){Text("Delete formula profile",color=MaterialTheme.colorScheme.error)}
+private fun FormulaRow(p: FormulaProfile, actions: FormulaActions, nav: ManagerNav, choose: ((String) -> Unit)?) {
+    val edit = { nav.open(ManagerNav.EDIT + p.id) }
+    ItemRow(p.name, listOf(p.brand, p.variant).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { null },
+        Icons.Outlined.LocalDrink, if (p.archived) Accent.NEUTRAL else Accent.PRIMARY, "formula-profile-${p.id}",
+        listOfNotNull(
+            choose?.let { RowAction("Use", "formula-use-${p.id}", "Use ${p.name}") { it(p.id) } },
+            RowAction("Edit", "formula-edit-${p.id}", "Edit ${p.name}", edit),
+            RowAction(if (p.archived) "Restore" else "Archive", "formula-archive-${p.id}",
+                if (p.archived) "Restore ${p.name}" else "Archive ${p.name}. Feedings keep its name.") {
+                actions.launch { actions.archive(p.id, !p.archived) }
+            },
+        ), edit)
+}
+
+@androidx.compose.runtime.Immutable
+data class FormulaDraft(val name: String, val brand: String, val variant: String, val notes: String)
+
+private val FormulaDraftSaver = androidx.compose.runtime.saveable.Saver<FormulaDraft, Any>(
+    save = { arrayListOf(it.name, it.brand, it.variant, it.notes) },
+    restore = { @Suppress("UNCHECKED_CAST") (it as List<String>).let { v -> FormulaDraft(v[0], v[1], v[2], v[3]) } },
+)
+
+fun formulaErrors(d: FormulaDraft): Map<String, String> =
+    if (d.name.isBlank()) mapOf("name" to "Enter a formula name") else emptyMap()
+
+@Composable
+private fun FormulaProfileEditor(existing: FormulaProfile?, actions: FormulaActions, nav: ManagerNav) {
+    val id = rememberSaveable { existing?.id ?: newId() }
+    val initial = remember { FormulaDraft(existing?.name ?: "", existing?.brand ?: "", existing?.variant ?: "", existing?.notes ?: "") }
+    val draft = rememberFormDraft(initial, FormulaDraftSaver, ::formulaErrors)
+    val guard = rememberSaveGuard()
+    val back = app.pumping.ui.shell.guardedLeave(draft.dirty, nav.close)
+    var deleting by rememberSaveable { mutableStateOf(false) }
+    val d = draft.draft
+    AppPage(if (existing == null) "New formula" else "Edit formula", rememberScrollState(), back, backTag = "formula-editor-back") {
+        AppGroup("Formula") {
+            row(leading = false) { ContentRow {
+                AppTextField("Formula name", d.name, { v -> draft.update("name") { it.copy(name = v) } },
+                    error = draft.visibleError("name"), tag = "Formula name")
+            } }
+        }
+        AppGroup("Optional details") {
+            row(leading = false) { ContentRow {
+                AppTextField("Formula brand (optional)", d.brand, { v -> draft.update { it.copy(brand = v) } }, tag = "Formula brand (optional)")
+                AppTextField("Variant (optional)", d.variant, { v -> draft.update { it.copy(variant = v) } }, tag = "Variant (optional)")
+                AppTextField("Formula notes (optional)", d.notes, { v -> draft.update { it.copy(notes = v) } }, lines = 3, tag = "Formula notes (optional)")
+            } }
+        }
+        PrimaryButton("Save", {
+            guard.run {
+                if (!draft.attemptSave()) false else {
+                    val value = draft.draft
+                    actions.launch {
+                        var ok = false
+                        try {
+                            actions.save((existing ?: FormulaProfile(id = id, name = value.name.trim()))
+                                .copy(name = value.name.trim(), brand = value.brand.trim(), variant = value.variant.trim(), notes = value.notes))
+                            ok = true
+                        } finally { guard.completed(ok) }
+                        draft.committed(value)
+                        nav.finish()
+                    }
+                    null
+                }
+            }
+        }, Modifier.fillMaxWidth().testTag("formula-save"), busy = guard.saving)
+        if (existing != null) DangerZone {
+            row(leading = false) { ContentRow {
+                DestructiveButton("Delete formula profile", { deleting = true }, Modifier.fillMaxWidth().testTag("formula-delete"))
+            } }
+        }
     }
-    if(discard)Confirm("Discard formula changes?","Unsaved formula details will be lost.",{discard=false},close)
-    if(deleting)Confirm("Delete formula profile?","Historical feedings keep their recorded formula names and consumed amounts. The profile will not be offered for new feedings.",{deleting=false},{vm.launch{vm.repo.deleteFormula(id);close()}})
+    if (deleting) AppDialog("Delete formula profile?", { deleting = false }, listOf(
+        DialogAction("Keep", ActionKind.SECONDARY) { deleting = false },
+        DialogAction("Delete", ActionKind.DESTRUCTIVE) { deleting = false; actions.launch { actions.delete(id); nav.finish() } },
+    ), tag = "formula-delete-dialog") {
+        Text("Historical feedings keep their recorded formula names and consumed amounts. The profile will not be offered for new feedings.")
+    }
 }
