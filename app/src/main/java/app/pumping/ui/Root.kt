@@ -61,8 +61,10 @@ fun PumpingRoot(vm: PumpViewModel) {
     var resolutionId by rememberSaveable { mutableStateOf<String?>(null) }
     var reviewFocus by rememberSaveable { mutableStateOf<String?>(null) }
     val affectedRecords = remember(conflicts) { conflicts.recordConflictIds() }
+    // A correction started from Settings → Conflict review returns to that page (still shown under the editor).
+    var reviewInSettings by rememberSaveable { mutableStateOf(false) }
     val reviewRecord: (String) -> Unit = { reviewFocus = it; sheet = "sync" }
-    fun closeRecord(){sheet=if(resolutionId!=null)"sync" else "";resolutionId=null}
+    fun closeRecord(){sheet=if(resolutionId!=null && !reviewInSettings)"sync" else "";resolutionId=null;reviewInSettings=false}
     var bagId by rememberSaveable { mutableStateOf<String?>(null) }
     var designLab by rememberSaveable { mutableStateOf("") } // "", "gallery" or "playground" (GUI development builds)
     LaunchedEffect(openFeeding) { if(openFeeding) {shell.select(DESTINATION_FEEDING);vm.openFeeding.value=false} }
@@ -74,6 +76,7 @@ fun PumpingRoot(vm: PumpViewModel) {
         }
     }
     val context = LocalContext.current
+    val syncPage = remember(context) { syncSettingsPageSource(context) }
     var permissionNotice by remember { mutableStateOf(false) }
     val permission =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -99,7 +102,8 @@ fun PumpingRoot(vm: PumpViewModel) {
     val controls: (@Composable () -> Unit)? =
         if (showSync || conflicts.isNotEmpty()) {
             { CompactSyncControls(syncStatus, showSync, conflicts.size, now, s,
-                { context.startActivity(trackingSyncIntent(context)) },
+                // The one Synchronization destination: Settings → Synchronization (followup 17 CP8).
+                { if (syncPage != null) shell.openSettings("sync") else context.startActivity(trackingSyncIntent(context)) },
                 { reviewFocus = null; sheet = "sync" }) }
         } else null
     @Composable fun conflictsOnly() {
@@ -151,6 +155,12 @@ fun PumpingRoot(vm: PumpViewModel) {
     val devTools = remember(context) { developmentLaunchers(context).map { (label, intent) -> label to { context.startActivity(intent) } } }
     val deviceName = remember(context) { syncDeviceNameSource(context) }
     val consent = remember(context) { app.pumping.legal.syncConsentSource(context) }
+    /** Corrects a conflicted record in its editor (an existing sheet), as conflict review always has. */
+    fun resolveManually(table: String, id: String, conflict: String, fromSettings: Boolean) {
+        val exists = if (table == "sessions") sessions.any { it.id == id } else feedings.any { it.id == id }
+        if (exists) { reviewInSettings = fromSettings; resolutionId = conflict; editId = id; sheet = if (table == "sessions") "session" else "feeding" }
+        else vm.error.value = "Select a recorded version first, then correct its details."
+    }
     val settingsHooks = PumpingSettingsHooks(
         open = { sheet = it },
         // Settings rows host these sheets as pages (detail pane on wide windows), not as a full-window overlay.
@@ -163,9 +173,16 @@ fun PumpingRoot(vm: PumpViewModel) {
         devTools = devTools,
         designLab = if (designLabAvailable) ({ entry: String -> designLab = entry }) else null,
         // The same activity, controller and authorization as the former Profile Synchronization button (followup 16 CP4).
-        sync = SettingsSyncRows(BuildConfig.TRACKING_SYNC, syncLabel, conflicts.size) {
-            context.startActivity(trackingSyncIntent(context))
-        },
+        sync = SettingsSyncRows(BuildConfig.TRACKING_SYNC, syncLabel, conflicts.size,
+            openActivity = { context.startActivity(trackingSyncIntent(context)) },
+            // Followup 17 CP8: the runtime's own screen as a Settings page; the invitation rule follows the page.
+            page = syncPage?.let { source -> { onBack -> source.Page(onBack) { !(shell.settingsOpen && shell.settingsPage == "sync") } } },
+            reviewPage = { onBack ->
+                SyncReviewScreen(vm, s, onBack ?: {}, null, onBack = onBack, ownBack = false) { table, id, conflict ->
+                    resolveManually(table, id, conflict, fromSettings = true)
+                }
+            },
+        ),
         legalPage = { onBack -> app.pumping.legal.LegalPage(onBack, consent) },
         storagePage = { close -> StoragePage(storageActions(vm, requestNotification), s, close) },
         savingsPage = { close -> SavingsPage(savingsActions(vm), s, close) },
@@ -185,9 +202,7 @@ fun PumpingRoot(vm: PumpViewModel) {
                 Surface(Modifier.fillMaxSize().systemBarsPadding()) {
                     when (sheet) {
                         "sync" -> SyncReviewScreen(vm, s, { sheet=""; reviewFocus=null }, reviewFocus) { table,id,conflict->
-                            val exists=if(table=="sessions")sessions.any{it.id==id} else feedings.any{it.id==id}
-                            if(exists){resolutionId=conflict;editId=id;sheet=if(table=="sessions")"session" else "feeding"}
-                            else vm.error.value="Select a recorded version first, then correct its details."
+                            resolveManually(table, id, conflict, fromSettings = false)
                         }
                         "session" ->
                             if (editId != timer.id || timer.draftEnd > 0)
@@ -345,7 +360,14 @@ class PumpingSettingsHooks(
  * synchronization activity ([openActivity] starts it); otherwise only conflict review exists. [status] is the same real
  * label as the header pill (null before the runtime reports), never an invented metric.
  */
-class SettingsSyncRows(val runtime: Boolean, val status: String?, val conflicts: Int, val openActivity: () -> Unit)
+class SettingsSyncRows(
+    val runtime: Boolean, val status: String?, val conflicts: Int,
+    /** Synchronization as a Settings page (followup 17 CP8); null: the row starts the activity. */
+    val page: (@Composable (onBack: (() -> Unit)?) -> Unit)? = null,
+    /** Conflict review as a Settings page (followup 17 CP8); null: the row opens the review sheet. */
+    val reviewPage: (@Composable (onBack: (() -> Unit)?) -> Unit)? = null,
+    val openActivity: () -> Unit,
+)
 
 /** Compatibility overload for callers that predate [PumpingSettingsHooks]. */
 fun pumpingSettingsSections(s: Settings, open: (String) -> Unit, designLab: ((String) -> Unit)?,
@@ -395,15 +417,13 @@ fun pumpingSettingsSections(s: Settings, h: PumpingSettingsHooks) = buildList {
     )))
     val sync = h.sync
     if (sync != null) add(SettingsSection("Synchronization", if (sync.runtime) listOf(
-        SettingsEntry("sync", "Synchronization", sync.status ?: "Pairing, connections and relay", Icons.Outlined.Sync, Accent.INFO,
-            action = sync.openActivity),
-        SettingsEntry("sync-review", "Conflict review",
-            if (sync.conflicts > 0) "${sync.conflicts} to review" else "Recent synchronized changes", Icons.Outlined.RuleFolder,
-            if (sync.conflicts > 0) Accent.WARNING else Accent.INFO, action = { open("sync") }),
+        sync.page?.let { SettingsEntry("sync", "Synchronization", sync.status ?: "Pairing, connections and relay", Icons.Outlined.Sync,
+            Accent.INFO, page = it) }
+            ?: SettingsEntry("sync", "Synchronization", sync.status ?: "Pairing, connections and relay", Icons.Outlined.Sync, Accent.INFO,
+                action = sync.openActivity),
+        reviewEntry(sync, "Conflict review", "Recent synchronized changes", open),
     ) else listOf(
-        SettingsEntry("sync-review", "Synchronization · conflict review",
-            if (sync.conflicts > 0) "${sync.conflicts} to review" else null, Icons.Outlined.RuleFolder,
-            if (sync.conflicts > 0) Accent.WARNING else Accent.INFO, action = { open("sync") }),
+        reviewEntry(sync, "Synchronization · conflict review", null, open),
     )))
     h.backupPage?.let { add(SettingsSection("Data", listOf(
         SettingsEntry("backup", "Backup & restore", "Import and export your records", Icons.Outlined.SettingsBackupRestore, Accent.SUCCESS, page = it),
@@ -463,6 +483,14 @@ fun appearanceOf(s: Settings) = AppearanceChoice(
     palette = ProductPalette.entries.firstOrNull { it.name == s.palette },
     icons = IconStyle.entries.firstOrNull { it.name == s.iconStyle } ?: IconStyle.COLORFUL,
 )
+
+private fun reviewEntry(sync: SettingsSyncRows, title: String, idle: String?, open: (String) -> Unit): SettingsEntry {
+    val summary = if (sync.conflicts > 0) "${sync.conflicts} to review" else idle
+    val accent = if (sync.conflicts > 0) Accent.WARNING else Accent.INFO
+    val page = sync.reviewPage
+    return if (page != null) SettingsEntry("sync-review", title, summary, Icons.Outlined.RuleFolder, accent, page = page)
+    else SettingsEntry("sync-review", title, summary, Icons.Outlined.RuleFolder, accent, action = { open("sync") })
+}
 
 internal fun trackingSyncIntent(context: Context) = Intent().setClassName(
     context.packageName, "app.pumping.sync.preview.TrackingSynchronizationActivity",

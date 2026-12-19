@@ -55,6 +55,12 @@ Source: Agent Exchange `followups/13-expressive-migration-and-design-review.md` 
 |---|---|
 | C1 | Adopt native Material 3 (Expressive-capable) components where they match approved behavior, following the native-versus-custom mapping recorded in DESIGN_LAB.md ("Material 3 Expressive"). Keep custom components where native ones would change approved behavior. |
 
+## Synchronization (followup 17 CP8)
+
+| ID | Item |
+|---|---|
+| GUI-SYNC-PROGRESS | **Determinate synchronization progress** (owner request). The runtime currently reports only that a transfer is running (`TrackingSyncStatus.transferring`) plus counts of changes not yet confirmed or held by the relay. It does not report a transfer total or the share done. The Settings page therefore shows an indeterminate bar only. A determinate bar needs engine/protocol work: a per-pass item total and completed count from the engine, exposed through the status store. Never estimate or invent a percentage. Deferred; requires a separate engine assignment. |
+
 ## Outside this backlog (separate assignments)
 
 - Production Settings and Profile migration.

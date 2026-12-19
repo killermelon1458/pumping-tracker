@@ -24,6 +24,7 @@ import java.util.Locale
 import java.util.TimeZone
 import org.junit.After
 import org.junit.Before
+import androidx.compose.ui.test.onAllNodesWithText
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -252,5 +253,41 @@ class SettingsVisualTest {
     @Test fun legalChooserCompactDark() {
         settings(AppearanceChoice(), page = "legal")
         compose.verifyVisual("settings-legal-chooser-compact-dark")
+    }
+
+    /** Followup 17 CP8: the real Synchronization screen (sync off, sandboxed) and Conflict review as Settings pages. */
+    private fun syncSettings(choice: AppearanceChoice, page: String) {
+        org.junit.Assume.assumeTrue(app.pumping.BuildConfig.TRACKING_SYNC)
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        val source = app.pumping.ui.syncSettingsPageSource(context)!!
+        val vm = app.pumping.PumpViewModel(context)
+        val rows = SettingsSyncRows(true, "Sync off", 0,
+            page = { onBack -> source.Page(onBack) { false } },
+            reviewPage = { onBack -> app.pumping.ui.SyncReviewScreen(vm, Settings(), onBack ?: {}, null, onBack = onBack, ownBack = false) { _, _, _ -> } }) {}
+        compose.setContent {
+            val state = remember { ShellState("pump", settingsOpen = true, page = page) }
+            AppShell(ShellIdentity("Pumping", ProductPalette.PINK),
+                listOf(ShellDestination("pump", "Pump", { Icon(Icons.Outlined.Star, "Pump") }) {}),
+                state, AppearanceController(choice, {}, {}, {}),
+                pumpingSettingsSections(Settings(), PumpingSettingsHooks(sync = rows, footer = "Pumping 0.0.0 · Local-first · Free · No ads")))
+        }
+        val ready = if (page == "sync") "Sync between caregivers" else "No unresolved conflicts"
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(ready).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Config(qualifiers = "w1138dp-h712dp-xhdpi")
+    @Test fun syncExpandedDark() {
+        syncSettings(AppearanceChoice(), "sync")
+        compose.verifyVisual("settings-sync-expanded-dark")
+    }
+
+    @Test fun syncCompactLight() {
+        syncSettings(AppearanceChoice(ThemeMode.LIGHT, GroupLayout.HYBRID, LightSurface.STANDARD), "sync")
+        compose.verifyVisual("settings-sync-compact-light")
+    }
+
+    @Test fun conflictReviewCompactDark() {
+        syncSettings(AppearanceChoice(), "sync-review")
+        compose.verifyVisual("settings-conflicts-compact-dark")
     }
 }

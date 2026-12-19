@@ -50,7 +50,7 @@ class TrackingInterfaceUiTest {
         compose.waitUntil(10_000L) {
             compose.onAllNodesWithTag("tab-pump").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
-        compose.openSettingsRow("sync") // the Profile tab is retired (followup 17); Settings opens the same activity
+        compose.openSettingsRow("sync") // followup 17 CP8: Synchronization is a Settings page with the same screen
         compose.waitUntil(10_000L) {
             compose.onAllNodesWithText("Enable synchronization and pair").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
@@ -78,7 +78,7 @@ class TrackingInterfaceUiTest {
         compose.waitUntil(10_000L) {
             compose.onAllNodesWithText("Pairing in progress").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
-        pressBack()
+        compose.closeSettings() // page → Settings list → tab (one Back on two panes)
         compose.waitUntil(10_000L) {
             compose.onAllNodesWithTag("tab-pump").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }

@@ -123,7 +123,9 @@ class SettingsRouteParityTest {
         val ui = listOf(File("src/main/java/app/pumping/ui"), File("app/src/main/java/app/pumping/ui")).first { it.isDirectory }
         val root = File(ui, "Root.kt").readText()
         val pages = File(ui, "SettingsPages.kt").readText()
-        val settings = root.substringAfter("fun pumpingSettingsSections(s: Settings, h: PumpingSettingsHooks)").substringBefore("/** Pumping's product identity")
+        val settings = root.substringAfter("fun pumpingSettingsSections(s: Settings, h: PumpingSettingsHooks)").substringBefore("/** Pumping's product identity") +
+            // Followup 17 CP8: the Conflict review row is built by a helper (a page, or the review sheet as before).
+            root.substringAfter("private fun reviewEntry(").substringBefore("internal fun trackingSyncIntent")
         // Handlers the Profile tab called, now called by Settings (Root wiring or the Settings pages).
         listOf("prefs.inputUnit", "prefs::displayUnit", "prefs.clock24", "prefs::intervals", "BackupControls(vm)", "ObservabilityControls(vm)")
             .forEach { assertTrue("Settings pages use $it", it in pages) }

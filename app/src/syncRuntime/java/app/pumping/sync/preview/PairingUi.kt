@@ -44,6 +44,12 @@ internal class PairingUiState : ViewModel() {
         offered = null
         qrOpen = false
     }
+
+    /** A fresh state, as a newly opened Synchronization screen has (Settings-hosted page left by the user). */
+    fun reset() {
+        pendingScan = null; reviewedBy = null; scannedCard = null; replace = null; scanned = null; external = false
+        qrInstruction = ""; offeredKind = OfferKind.INVITATION; clearOffer()
+    }
 }
 
 internal enum class OfferKind { INVITATION, RESPONSE }

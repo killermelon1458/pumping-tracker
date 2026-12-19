@@ -129,8 +129,8 @@ Columns: **Owner** = owner tablet observation of 1.6.37-gui (2026-12-18). **Targ
 | Privacy & About | sheet `privacy` (needless Save) | Not reported; check | CP6: read-only shell page `AboutPage`, no Save | Pass (device check at CP9) |
 | Share Pumping | chooser | n/a (system overlay) | CP6: public latest-release URL, verified | Pass |
 | Terms & Privacy (+ reader, consent entry) | activity, Back top-right | Fails; Back top-right | CP7: Settings page owning both panes when wide; shared `LegalReader` | Pass (Robolectric; device check at CP9) |
-| Synchronization (+ nested: pairing, advanced) | activity | Fails | CP8 | Open |
-| Conflict review | sheet `sync`, Back top-right | Fails; Back top-right | CP8 hosting + top-left Back; redesign deferred | Open |
+| Synchronization (+ nested: pairing, advanced) | activity | Fails | CP8: the runtime's own screen hosted as a Settings page (`SyncSettingsBridge`); Advanced stays inline; pairing QR and approval stay focused dialogs | Pass (Robolectric; device check at CP9) |
+| Conflict review | sheet `sync`, Back top-right | Fails; Back top-right | CP8: Settings page with top-left Back (tab banners keep the review sheet, same header); redesign deferred | Pass for hosting and Back; **release gate:** redesign and per-field fixture |
 | Component gallery, Tracking playground, Synthetic Sync, Transport Lab | dev overlays/activities | n/a | keep (development-only) | Not a release route |
 | OG Profile / Profile tab | tab | n/a | CP3: removed after parity proof (`formerProfileInventoryRemainsInSettingsWithTheSameHandlers`) | Done |
 
@@ -265,6 +265,61 @@ and 2.0 fallbacks; rotation restoring the same page and nested route.
   authorize-only reuses the dialog and grant and calls nothing else); `RemoteAuthorizationDeviceTest` updated
   (Download, top-left Back, layout-independent); visual `settings-legal-expanded-dark`,
   `settings-legal-chooser-compact-dark`, `settings-legal-reader-compact-light`.
+
+## 4.7 Synchronization and Conflict review (CP8)
+
+- **Synchronization** is a Settings page. The screen is the runtime's own composable, `SyncSettingsScreen`,
+  extracted unchanged from `TrackingSynchronizationActivity`. It is the refreshed hierarchy the owner provisionally
+  liked, kept as it is. Settings hosts it through `SyncSettingsBridge` (the main source set cannot reference the
+  runtime). Every button, status, disclosure, authorization request, confirmation and destructive dialog is the same
+  code, calling the same runtime functions:
+  - **Wide windows:** the page sits beside the Settings list.
+  - **Compact:** the page has a top-left Back.
+  - **Nested parts:** Advanced stays an inline expansion. The pairing QR screen, the scanner, pairing approval, the
+    authorization dialog and the confirmations stay focused full-screen dialogs or activities, as before.
+  - **Entry points:** the tab sync controls also open Settings → Synchronization, the one destination.
+  - **What the activity keeps:** the startup/upgrade prompt (`requiredRemoteUpdate`), the Terms & Privacy
+    authorize-only mode (CP7) and direct launches (tests).
+- **Lifecycle duties kept from the activity.** Each is done by the bridge or the shared screen:
+  - The screen takes its foreground synchronization pass while started (its own owner, as the activity did).
+  - A typed device name is saved when the user leaves the page, as on activity stop.
+  - When the user leaves the page (another row, Back, closing Settings, or the activity finishing; not rotation or a
+    layout change), a displayed pairing invitation is cancelled and the next visit starts with fresh pairing state, as
+    a new activity would.
+  - No engine, transport, pairing, pause, grant or consent behavior changed.
+- **Progress (truthful only):** while the runtime reports a transfer (`status.transferring`), the status card shows an
+  **indeterminate** bar ("Syncing, progress not known") above the existing text: "Syncing changes now…", and the counts
+  of changes not yet confirmed or held by the relay. The runtime reports no transfer size or share done, so no
+  percentage is shown. Determinate progress needs engine/protocol work and is deferred as **GUI-SYNC-PROGRESS**
+  (`NEXT_PROTOTYPE_BACKLOG.md`).
+- **Conflict review** is a Settings page with a top-left Back. The two-pane page has no Back; system Back follows the
+  shell. The tab conflict banners still open the review sheet with its record focus, now with the same top-left
+  header. A correction started from the Settings page opens the existing record editor and returns to the page.
+  - The review content is unchanged. Its substantive redesign and the per-field synthetic conflict fixture are deferred:
+    **release gate**.
+- Tests:
+  - `SyncSettingsHostingTest` (6). It renders the real screen in the Robolectric sandbox with synchronization off and
+    no network, and covers:
+    - the real screen beside the list on wide windows, and opening it enables nothing;
+    - compact top-left Back;
+    - leaving the page resets the pairing state, while re-choosing the page keeps it;
+    - Conflict review beside the list, and Back closes Settings;
+    - compact Conflict review top-left Back, with no top-right "Back";
+    - a source check: one screen implementation, the activity modes unchanged, no consent/configure call in the
+      bridge, and an indeterminate-only bar.
+  - `SyncPresentationTest` still passes on the activity.
+  - `TrackingInterfaceUiTest` was updated for the page.
+  - Visual references: `settings-sync-expanded-dark`, `settings-sync-compact-light`, `settings-conflicts-compact-dark`.
+
+## 4.8 Remaining adaptive defects: release gates (PT-0040 stays open until device qualification)
+
+| Route | Remaining | Classification |
+|---|---|---|
+| Pumping reminders, Feeding reminders, Pump parts reminder | Hosted in the detail pane (CP1) but keep their legacy chrome (Cancel · title · Save at the top, no top-left Back); redesign deferred to the dedicated reminder refresh | **Release gate** |
+| Conflict review | Content and visual design unchanged; per-field synthetic conflict fixture/workshop pending | **Release gate** |
+| Backup import/replace dialogs | Earlier dialog styling (behavior intentionally unchanged) | **Release gate** (visual consistency) |
+| Two-pane page titles without a Back icon | Title row sits slightly higher than the Settings list title | **Release gate** (polish) |
+| All CP1–CP8 routes | Physical tablet/handset/font qualification | CP9 |
 
 ## 5. Deferred, with owner approval to defer (not release-cleared by deferral)
 
