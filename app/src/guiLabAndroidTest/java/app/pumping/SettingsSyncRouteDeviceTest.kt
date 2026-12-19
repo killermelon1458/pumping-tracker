@@ -92,7 +92,7 @@ class SettingsSyncRouteDeviceTest {
         compose.onNodeWithText("Enable synchronization and pair").performScrollTo().performClick()
         compose.onNodeWithTag("remote-authorization").assertExists(); shot("sync-remote-disclosure")
         // The disclosure scrolls (landscape, large text): bring Cancel into view first.
-        compose.onNodeWithText("Cancel").performScrollTo().performClick()
+        compose.onNodeWithText("Cancel").let { runCatching { it.performScrollTo() }; it.performClick() } // scrolls only when it overflows
         assertEquals("Cancel leaves synchronization off", false, runtime.options.value.enabled)
         // Back must reach the page, not the closing dialog; on one pane it returns to the Settings list.
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("remote-authorization").fetchSemanticsNodes().isEmpty() }

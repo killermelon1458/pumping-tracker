@@ -17,12 +17,13 @@ class DevelopmentToolsUiTest {
     @Test fun settingsReopensBothDevelopmentActivities() {
         compose.openSettings()
         repeat(2) {
-            open("dev-pumping-synthetic-sync", "Synthetic synchronization")
-            open("dev-pumping-transport-lab", "Transport Lab")
+            open("settings-dev-pumping-synthetic-sync", "Synthetic synchronization")
+            open("settings-dev-pumping-transport-lab", "Transport Lab")
         }
     }
 
     private fun open(row: String, title: String) {
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag(row).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
         compose.onNodeWithTag(row).performScrollTo().performClick()
         compose.waitUntil(10_000) {
             compose.onAllNodesWithText(title).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
