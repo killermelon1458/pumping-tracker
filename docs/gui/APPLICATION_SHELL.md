@@ -24,7 +24,7 @@ The shell (`AppShell`) contains nothing specific to pumping.
   - Page → Settings list → the destination Settings was opened from.
   - On two panes, Back closes Settings.
   - On a destination, Back is left to the system, as before.
-- **Adaptive Settings:**
+- **Adaptive Settings** (every route and nested detail must comply: [ADAPTIVE_SETTINGS.md](ADAPTIVE_SETTINGS.md), followup 17):
   - One pane below 700 dp measured width.
   - List and page side by side at 700 dp or more (Tab S6 portrait ≈ 711 dp, landscape ≈ 1138 dp), opening on Appearance.
   - The tracking destinations keep their existing single-column layouts and header behavior.

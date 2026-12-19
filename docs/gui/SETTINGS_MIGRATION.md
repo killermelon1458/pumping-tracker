@@ -8,7 +8,7 @@
 
 **Not in this assignment** (each needs separate approval):
 - the real Pump/Feeding/Stash/Stats screens and log editors (visual and form migration);
-- removing Profile;
+- removing Profile (since authorized for followup 17, §5);
 - engine, protocol or authorization fixes;
 - main integration and release.
 
@@ -110,7 +110,14 @@ Abbreviations:
 | Palette user-selectable (Pink, Blue, Teal); product build-time default (Pumping: Pink) | **Adopted** (followup 16); implemented in CP1 |
 | Icon style Colorful (default) / Monochrome; group style is geometry only | **Adopted** (followup 16); implemented in CP1 |
 | Full Settings migration in one assignment with checkpoints | **Adopted** (followup 16); supersedes the separate Phase 3/4 approval for Settings only |
-| Profile removal; real tracking/log visual and form migration; tab visibility/order UI | **Deferred**, needs separate approval |
+| Profile tab and OG Profile removal | **Authorized** (owner, 2026-12-18): followup 17 CP3, after parity proof; every real function stays in Settings |
+| Real tracking/log visual and form migration; tab visibility/order UI | **Deferred**, needs separate approval (next roadmap phase: Pump/Feeding/log components) |
+| Settings migration parity; Appearance; Units & time format | **Provisionally approved** (phone review of 1.6.37-gui); Appearance and Units **approved** |
+| Adaptive compliance of every Settings route | **Release blocker** PT-0040, not a development blocker; see ADAPTIVE_SETTINGS.md |
+| Device name in Profile | **Accepted proposal:** the existing synchronization device name, the same setting and handler, shown in Profile and Synchronization. No second name, inheritance or identity change |
+| Terms & Privacy consent entry | **Accepted:** an action beside the document list that invokes the existing remote-authorization workflow; no new store or checkbox |
+| Deep freezer switch | Stays in Settings (Storage) for now; discovery revisited in the Stash workshop |
+| Reminders, Stash, conflict review redesign, savings helper | **Deferred** to dedicated work; hosting fixes only |
 | Reminder synchronization and reminder refactor | **Deferred** (unchanged) |
 | Bulk-transfer performance, transport work, Bluetooth | **Deferred**, separate backlog |
 | PT-0032 structural false conflict, PT-0030, PT-0034, health-only HTTPS test | **Open engine/authorization items**; not changed by GUI work (see BUG_TRACKER.md and docs/sync) |
@@ -176,3 +183,24 @@ every sheet Profile opens. Visual: `settings-root-full-dark` (whole list), `sett
   | `fb26b72`, `d86bb64` | The Settings tour waits for stored display modes and for dialog dismissal |
 
 - **Lesson:** device screenshots and a same-session A/B benchmark found what unit tests and Robolectric visual references could not: the window content color, and recomposition cost. Keep both in every GUI qualification.
+
+## 5. Followup 17: Settings completion and the adaptive standard
+
+**Scope.** Agent Exchange `followups/17-settings-completion-and-adaptive-standard.md` (exchange `e688895`). Baseline
+1.6.37-gui / 64 (`001984a`). Standard and per-route matrix: [ADAPTIVE_SETTINGS.md](ADAPTIVE_SETTINGS.md).
+
+| CP | Checkpoint | Status | Commit |
+|---|---|---|---|
+| 0 | Canonical docs, adaptive standard, route inventory and matrix (docs only) | Done | this commit |
+| 1 | Shared adaptive Settings navigation, nested routes, leave guard, top-left Back; legacy sheets hosted in the detail pane | Planned | |
+| 2 | Profile category (top of Settings): Journey & goal rebuilt; synchronization device name shared with Synchronization | Planned | |
+| 3 | Retire the Profile tab and OG Profile after parity proof | Planned | |
+| 4 | Storage durations and Savings assumptions on shared adaptive pages | Planned | |
+| 5 | My pumps and My formulas: compact rows, Add tile, direct optional details | Planned | |
+| 6 | Backup & restore emphasis, About without Save, Share link, polish | Planned | |
+| 7 | Terms & Privacy reader (list/reader), Download, consent entry via the existing workflow | Planned | |
+| 8 | Synchronization and Conflict review in the shared adaptive host | Planned | |
+| 9 | Qualification, one GUI APK, delivery, final reconciliation | Planned | |
+
+**Order rationale.** CP1 comes first because every later page relies on the shell's page, nested-route and leave-guard
+support. CP2 creates Profile before CP3 removes the tab, so no function is ever unreachable between commits.

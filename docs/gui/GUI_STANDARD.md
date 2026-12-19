@@ -55,6 +55,8 @@ Never keep two production implementations of one role.
 
 ### Goal 2: Adaptive layouts based on available window space
 
+**Every production Settings route (followup 17, adopted):** all Settings pages *and their nested details* follow the adaptive navigation standard in [ADAPTIVE_SETTINGS.md](ADAPTIVE_SETTINGS.md): list/detail at expanded usable width, list → page → nested detail when compact, shell-owned selection/Back/restoration, top-left Back, no Save on read-only pages, never three panes. Non-compliance is a release blocker (PT-0040), not a development blocker.
+
 **Two panes and font scale (followup 16):** list/detail uses two panes only when the measured width is at least 700 dp × max(1, font scale). The list pane is 38 % of the width, between 300 and 400 dp × font scale and at most 45 %. Example: tablet portrait (≈711 dp) at font 1.5 uses one pane; landscape (≈1138 dp) keeps two (`twoPaneFits`, `TwoPanePolicyTest`).
 
 Layout decisions come from the space the window actually has. They never come from the device model.
@@ -207,6 +209,17 @@ Every option stays available, and none is a final default:
 
 ## 6. Gates
 
+- **Followup 17 (authorized 2026-12-18, in progress):** Settings completion and the adaptive standard: shared adaptive
+  Settings navigation, Profile/Journey in Settings, retirement of the Profile tab and OG Profile, Storage, Savings,
+  pumps and formulas, Backup/About/Share polish, Terms & Privacy reader and consent entry, Synchronization adaptive
+  integration. Status: [SETTINGS_MIGRATION.md](SETTINGS_MIGRATION.md) §5; matrix: [ADAPTIVE_SETTINGS.md](ADAPTIVE_SETTINGS.md).
+- **Owner approvals recorded 2026-12-18** (phone and tablet reviews of 1.6.37-gui): Settings parity provisionally
+  approved; Appearance and Units & time format approved; native Material 3 Expressive default with the custom grouped
+  rows; group styles, palettes, light surfaces and icon style kept as options; expanded landscape list/detail liked;
+  removal of the Profile tab and OG Profile authorized with all real functions preserved. No release approval.
+- **Next roadmap phase after followup 17 (not started):** real Pump/Feeding/log components under Harmony with the
+  familiar layout. Then the Stash workshop, the reminder refresh and the conflict-review workshop, each separately.
+
 - **Followup 16 (authorized, in progress):** the comprehensive Settings migration. It is one assignment with checkpoints:
   - appearance decoupling;
   - the self-demonstrating Appearance page;
@@ -215,7 +228,7 @@ Every option stays available, and none is a final default:
   - the remaining Profile functions.
   Profile stays as "OG Profile". Status: [SETTINGS_MIGRATION.md](SETTINGS_MIGRATION.md).
   - No silent engine fixes.
-- **Later, each separately authorized:** the real tracking/log screens and forms; Profile removal; tab visibility/order.
+- **Later, each separately authorized:** the real tracking/log screens and forms; tab visibility/order. (Profile removal: followup 17.)
 - **Separate release blockers:** PT-0032, F-Droid source-build provenance, legal finalization and release qualification.
 - **Out of scope here:**
   - merging into `main`;

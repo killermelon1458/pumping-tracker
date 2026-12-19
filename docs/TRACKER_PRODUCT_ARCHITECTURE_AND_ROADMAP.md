@@ -100,7 +100,7 @@ Exact Gradle module layout, feature-registration interfaces, database compositio
 
 This document records the agreed product direction and priority order. It does not authorize immediate implementation of every phase, changes to the deployed ARQS service, publication or release.
 
-## 7. Reconciliation status (GUI track, 2026-12-17)
+## 7. Reconciliation status (GUI track, 2026-12-17; updated 2026-12-18, followup 17)
 
 *Added on `dev/gui`. §1–6 above are the owner-approved text of 2026-12-15, copied unchanged from the primary worktree's untracked copy. That copy itself is untouched.*
 
@@ -114,14 +114,15 @@ This roadmap remains the product-level authority. The GUI work refines **Phase 2
 | Phase 2 item | Status |
 |---|---|
 | Upper-right Settings entry | **Implemented**: a gear on every tab's header row; 1.6.34-gui |
-| Profile management within Settings | **Partly implemented**. Followup 16 moves access to every Profile function into Settings. The Profile tab stays as "OG Profile" until the owner approves its removal |
+| Profile management within Settings | **Partly implemented**. Followup 16 moved access to every Profile function into Settings (owner provisionally approved, 2026-12-18). Followup 17 adds a Profile category at the top of Settings and retires the Profile tab and OG Profile (authorized) |
+| Adaptive Settings (every route and nested detail) | **In progress** (followup 17). Release blocker PT-0040; see gui/ADAPTIVE_SETTINGS.md |
 | Configurable tab visibility and order | **Not started**. Planned design in APPLICATION_SHELL.md; separate approval |
 | Shared navigation/settings/feature-registration conventions; product configuration | **Partly implemented**: `ui.shell` and `ui.foundation`, product identity and palette default. No module split yet, by design |
 | Qualify the refreshed app before the second product | Ongoing per build |
 
 **Sequencing changes since 2026-12-15:**
 - **GUI ahead of the second product.** The GUI work was split into prototypes (1.6.29–1.6.32-gui), then the foundation and shell (1.6.34-gui), then the comprehensive Settings migration (followup 16).
-- **Still to come:** migration of the real tracking and log screens and removal of Profile. These come later and need separate approval.
+- **Still to come:** after followup 17, the next phase is the real Pump/Feeding/log components (shared components, Harmony, familiar layout). Then, each separately: the Stash workshop (including Deep freezer discovery), the reminder refresh, the conflict-review workshop and synthetic conflict fixture, and the savings cost helper. Each needs separate approval.
 - **Phase 1 (privacy/release functionality)** is tracked by the primary track. Its legal and relay-deletion items are unchanged by GUI work.
 - **Phases 3 and 4 are unchanged.** Elimination Tracker V1 has its own identity, data, synchronization and a build-time default palette. Synchronization performance and transports are deferred.
 - **Still deferred:**
