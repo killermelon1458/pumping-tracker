@@ -253,16 +253,46 @@ whatever the engine produces; each scenario asserts the expected kind, summary a
   detail.
 - **PT-0032:** reproduced as intended.
 
-## 5. CP3 two-peer synchronization (plan)
+## 5. CP3 two-peer synchronization
 
-1. **Automated qualification (always):** two real replicas share the CP1 baseline, diverge offline, exchange through
-   the real engine (`groups`/`receive`, in process), resolve on one replica, then re-exchange. Checks: convergence,
-   no reappearance, restart persistence and linked consequences, for a subset of C1, C2, C7, C8, C10.
-2. **Real local transport:** the existing two-device harness (`SecurePreviewDeviceTest.twoDeviceFixture`) moves the
-   same divergent groups between two lab phones over **LAN only**, through the Synthetic Sync lab's separate stores,
-   identities and dataset. The relay stays disabled. CP3 reports whether this ran and what it proved.
-3. **Owner-run guide:** steps on two permitted test devices, without any household install. CP3 states exactly what
-   is and is not real transport.
+### 5.1 What ran (2026-12-19)
+
+| Exercise | Real engine | Real transport | Result |
+|---|---|---|---|
+| **In-process two-peer qualification** (`TwoPeerExerciseTest`, API 26 and 35) | yes, two persisted replicas with distinct replica identities | **no**: groups delivered in process | **Passed** (details below) |
+| **Synthetic Sync lab, LAN harness** (`tools/experiments/secure_preview_lan.py`, retargeted to the GUI package in a scratch copy), S7 → S21 | yes, the lab's own stores, keystore alias and fixed dataset | **yes**: real E2EE pairing (artifacts moved over USB), then an encrypted operation over WLAN IPv4 TCP. **No relay.** | **Passed**: "encrypted operation, receipt and process-restart persistence" |
+| Same harness, S21 → S7 | yes | attempted | **Failed**: the sender found no route from the S7's route card. Not diagnosed. |
+| Same harness, `--backlog` (multi-batch Pumping, Feeding and Stash changes), S7 → S21 | yes | attempted twice | **Failed both times**: "Expected completed authenticated reconciliation" within 90 s. WLAN pings were 180–325 ms at the time. Whether this predates this work is unknown: there was no baseline run, and this work does not touch the lab or transport. |
+
+**In-process qualification, step by step:**
+1. Two persisted replicas with distinct replica identities share the full CP1 history.
+2. They diverge offline: a pump edit on both, an edit against a deletion, different power routines, a bag overdrawn by
+   two feeds, and a duplicate pump.
+3. They exchange through `SyncEngine.receive`, producing exactly **5** reviews, identical on both replicas.
+4. All five are resolved on device A only, with select version (×3), correct withdrawal and merge duplicates.
+5. Three further exchanges follow. Both replicas then have **no** reviews and identical records; the outcomes are
+   exact, intake is preserved and the bag is balanced.
+6. Device B is reopened from its file and exchanged again. It is still identical, and no review returns.
+
+**The scenario host itself has no transport by design:** its stores are not the synchronization runtime's. Conflict
+scenarios therefore pair two replicas in one process, and their reviews are real engine output (§4.1). Exchanging
+scenario records between physical devices would need a disposable synchronization identity per device, which was not
+built (out of scope).
+
+### 5.2 Owner steps for a real two-device check (test phones only)
+
+Use two **test** phones with the GUI build, never a household install.
+1. On both: Settings → Development → **Pumping Synthetic Sync**. It is a separate lab with its own invented records,
+   identity and store.
+2. Open **Connection options** on both. The mode must read **LAN/IP only** and "ARQS HTTPS relay · disabled". Do not
+   enter a relay origin.
+3. Phone A: **Show invitation QR**. Phone B: **Scan pairing QR**. Show B's response to A and scan it. Compare the
+   fingerprints.
+4. On one phone, **Add synthetic session** (or **Add synthetic feed and stash**). On the other, **Sync now**. The record
+   arrives over Wi-Fi.
+5. Optional: restart the receiving phone's app; the record remains.
+
+Conflict review itself is practised in **Settings → Development → Pumping Synthetic Scenarios** (§4.1), on one device.
 
 ## 6. Safety checks (planned tests)
 
@@ -285,7 +315,8 @@ whatever the engine produces; each scenario asserts the expected kind, summary a
 | 0 | This document; owner 1.6.38 review recorded in the backlog and standards |
 | 1 | Scenario host, chooser, inert reminders and the full dataset (`full-ml`, `full-oz`); tests `FullTrackingDatasetTest`, `ScenarioIsolationTest`, `ScenarioBoundaryTest` |
 | 2 | Six conflict sets on real engine output (§4.1); `ConflictScenariosTest` |
-| 3–4 | Pending |
+| 3 | `TwoPeerExerciseTest` passed. LAN harness: S7 → S21 passed; the reverse direction and backlog mode failed (§5.1) |
+| 4 | Pending |
 
 ## 8. Owner guide
 
