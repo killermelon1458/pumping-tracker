@@ -191,8 +191,8 @@ every sheet Profile opens. Visual: `settings-root-full-dark` (whole list), `sett
 
 | CP | Checkpoint | Status | Commit |
 |---|---|---|---|
-| 0 | Canonical docs, adaptive standard, route inventory and matrix (docs only) | Done | this commit |
-| 1 | Shared adaptive Settings navigation, nested routes, leave guard, top-left Back; legacy sheets hosted in the detail pane | Planned | |
+| 0 | Canonical docs, adaptive standard, route inventory and matrix (docs only) | Done | `7cd9979` |
+| 1 | Shared adaptive Settings navigation, nested routes, leave guard, top-left Back; legacy sheets hosted in the detail pane | Done | (CP1 commit) |
 | 2 | Profile category (top of Settings): Journey & goal rebuilt; synchronization device name shared with Synchronization | Planned | |
 | 3 | Retire the Profile tab and OG Profile after parity proof | Planned | |
 | 4 | Storage durations and Savings assumptions on shared adaptive pages | Planned | |

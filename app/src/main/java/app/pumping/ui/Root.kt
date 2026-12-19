@@ -159,6 +159,8 @@ fun PumpingRoot(vm: PumpViewModel) {
     val devTools = remember(context) { developmentLaunchers(context).map { (label, intent) -> label to { context.startActivity(intent) } } }
     val settingsSections = pumpingSettingsSections(s, PumpingSettingsHooks(
         open = { sheet = it },
+        // Settings rows host these sheets as pages (detail pane on wide windows), not as a full-window overlay.
+        sheet = { id, close -> SettingsSheet(vm, s, id, requestNotification, close) },
         profile = { shell.select(DESTINATION_PROFILE) },
         prefs = prefs,
         backupPage = { onBack -> BackupPage(vm, onBack) },
@@ -223,8 +225,6 @@ fun PumpingRoot(vm: PumpViewModel) {
                             )
                         "feeding" -> if(editId==null || feedings.any{it.id==editId}) FeedingEditor(vm,s,feedings.find{it.id==editId},requestNotification,{closeRecord()},resolutionId=resolutionId) else Text("Loading feeding…")
                         "feedingManual" -> FeedingReminderScreen(vm,s,requestNotification,{sheet=""})
-                        "feedingReminder" -> FeedingAutomaticSettingsScreen(vm,s,requestNotification,{sheet=""})
-                        "formulas" -> FormulaManager(vm,{sheet=""})
                         "bag" -> BagEditor(vm, s, { sheet = "" })
                         "use" -> UsageEditor(vm, s, bags, bagId, { sheet = "" })
                         "detail" ->
@@ -236,9 +236,8 @@ fun PumpingRoot(vm: PumpViewModel) {
                                 { sheet = "" },
                                 { sheet = "use" },
                             )
-                        "pumps" -> PumpManager(vm, { sheet = "" })
-                        "goal" -> GoalEditor(vm, s, { sheet = "" })
-                        else -> SettingsDetail(vm, s, sheet, requestNotification, { sheet = "" })
+                        // Settings sheets: the same content Settings hosts in its detail pane (other entry points).
+                        else -> SettingsSheet(vm, s, sheet, requestNotification) { sheet = "" }
                     }
                 }
             }
@@ -272,6 +271,21 @@ fun PumpingRoot(vm: PumpViewModel) {
 }
 
 
+/**
+ * The Settings sheets (journey, reminders, storage, equipment, savings, About) with their existing implementations.
+ * Settings hosts them as pages; the Pump reminder and Stats goal entry points still open them as overlays.
+ */
+@Composable
+fun SettingsSheet(vm: PumpViewModel, s: Settings, id: String, notification: () -> Unit, close: () -> Unit) {
+    when (id) {
+        "feedingReminder" -> FeedingAutomaticSettingsScreen(vm, s, notification, close)
+        "formulas" -> FormulaManager(vm, close)
+        "pumps" -> PumpManager(vm, close)
+        "goal" -> GoalEditor(vm, s, close)
+        else -> SettingsDetail(vm, s, id, notification, close)
+    }
+}
+
 const val DESTINATION_PUMP = "pump"
 const val DESTINATION_FEEDING = "feeding"
 const val DESTINATION_STASH = "stash"
@@ -285,6 +299,8 @@ const val DESTINATION_PROFILE = "profile"
  */
 class PumpingSettingsHooks(
     val open: (String) -> Unit = {},
+    /** Renders an existing Settings sheet as a Settings page; null (tests) opens it through [open] instead. */
+    val sheet: (@Composable (id: String, close: () -> Unit) -> Unit)? = null,
     val profile: () -> Unit = {},
     val prefs: PreferenceActions? = null,
     val backupPage: (@Composable (onBack: (() -> Unit)?) -> Unit)? = null,
@@ -308,7 +324,7 @@ class SettingsSyncRows(val runtime: Boolean, val status: String?, val conflicts:
 /** Compatibility overload for callers that predate [PumpingSettingsHooks]. */
 fun pumpingSettingsSections(s: Settings, open: (String) -> Unit, profile: () -> Unit, designLab: ((String) -> Unit)?,
                             sync: SettingsSyncRows? = null) =
-    pumpingSettingsSections(s, PumpingSettingsHooks(open, profile, designLab = designLab, sync = sync))
+    pumpingSettingsSections(s, PumpingSettingsHooks(open, profile = profile, designLab = designLab, sync = sync))
 
 /**
  * Pumping's Settings rows (the shell adds Display → Appearance first): every Profile feature, grouped by purpose
@@ -316,29 +332,36 @@ fun pumpingSettingsSections(s: Settings, open: (String) -> Unit, profile: () -> 
  */
 fun pumpingSettingsSections(s: Settings, h: PumpingSettingsHooks) = buildList {
     val open = h.open
+    /** A row for an existing sheet: a hosted page when the app supplies [PumpingSettingsHooks.sheet], else an action. */
+    fun sheetRow(id: String, sheet: String, title: String, summary: String?, icon: androidx.compose.ui.graphics.vector.ImageVector,
+                 accent: Accent = Accent.PRIMARY): SettingsEntry {
+        val host = h.sheet
+        return if (host != null) SettingsEntry(id, title, summary, icon, accent, page = { _ -> HostedSheetPage(sheet) { close -> host(sheet, close) } })
+        else SettingsEntry(id, title, summary, icon, accent, action = { open(sheet) })
+    }
     add(SettingsSection("Tracking", listOfNotNull(
         h.prefs?.let { prefs -> SettingsEntry("units", "Units & time format",
             "Entry ${s.pumpingInputUnit} · display ${s.displayUnit} · ${if (s.clock24) "24h" else "12h"}", Icons.Outlined.Straighten,
             page = { onBack -> UnitsPage(s, prefs, onBack) }) },
-        SettingsEntry("reminders", "Pumping reminders", "Every ${s.reminderMinutes} min", Icons.Outlined.Notifications, action = { open("reminderSettings") }),
-        SettingsEntry("feeding-reminders", "Feeding reminders", "Automatic feeding reminder options", Icons.Outlined.Alarm, action = { open("feedingReminder") }),
+        sheetRow("reminders", "reminderSettings", "Pumping reminders", "Every ${s.reminderMinutes} min", Icons.Outlined.Notifications),
+        sheetRow("feeding-reminders", "feedingReminder", "Feeding reminders", "Automatic feeding reminder options", Icons.Outlined.Alarm),
     )))
     add(SettingsSection("Journey", listOf(
-        SettingsEntry("journey", "Journey & goal", listOfNotNull(s.child.ifBlank { null }, s.goalEnd.ifBlank { null }?.let { "Goal $it" })
-            .joinToString(" · ").ifBlank { "Name and goal date" }, Icons.Outlined.Flag, Accent.ALT, action = { open("goal") }),
+        sheetRow("journey", "goal", "Journey & goal", listOfNotNull(s.child.ifBlank { null }, s.goalEnd.ifBlank { null }?.let { "Goal $it" })
+            .joinToString(" · ").ifBlank { "Name and goal date" }, Icons.Outlined.Flag, Accent.ALT),
     )))
     add(SettingsSection("Stash", listOfNotNull(
-        SettingsEntry("storage", "Storage durations", "Fridge ${s.fridgeDays} d · Freezer ${s.freezerDays} d", Icons.Outlined.AcUnit, Accent.ALT, action = { open("storage") }),
+        sheetRow("storage", "storage", "Storage durations", "Fridge ${s.fridgeDays} d · Freezer ${s.freezerDays} d", Icons.Outlined.AcUnit, Accent.ALT),
         h.prefs?.let { SettingsEntry("deep", "Deep freezer", "Enable long-term storage location", Icons.Outlined.Kitchen, Accent.ALT,
             checked = s.deep, onCheckedChange = it::deepFreezer) },
     )))
     add(SettingsSection("Equipment", listOf(
-        SettingsEntry("pumps", "My pumps", null, Icons.Outlined.WaterDrop, action = { open("pumps") }),
-        SettingsEntry("formulas", "My formulas", null, Icons.Outlined.LocalDrink, action = { open("formulas") }),
-        SettingsEntry("parts", "Pump parts reminder", null, Icons.Outlined.Build, action = { open("parts") }),
+        sheetRow("pumps", "pumps", "My pumps", null, Icons.Outlined.WaterDrop),
+        sheetRow("formulas", "formulas", "My formulas", null, Icons.Outlined.LocalDrink),
+        sheetRow("parts", "parts", "Pump parts reminder", null, Icons.Outlined.Build),
     )))
     add(SettingsSection("Statistics", listOf(
-        SettingsEntry("savings", "Savings assumptions", "Formula cost used for savings", Icons.Outlined.Savings, Accent.SUCCESS, action = { open("savings") }),
+        sheetRow("savings", "savings", "Savings assumptions", "Formula cost used for savings", Icons.Outlined.Savings, Accent.SUCCESS),
     )))
     val sync = h.sync
     if (sync != null) add(SettingsSection("Synchronization", if (sync.runtime) listOf(
@@ -359,7 +382,7 @@ fun pumpingSettingsSections(s: Settings, h: PumpingSettingsHooks) = buildList {
         SettingsEntry("diagnostics", "Diagnostics", "Local logs for troubleshooting", Icons.Outlined.BugReport, Accent.NEUTRAL, page = it),
     ))) }
     add(SettingsSection("About", listOf(
-        SettingsEntry("privacy", "Privacy & About", null, Icons.Outlined.PrivacyTip, Accent.NEUTRAL, action = { open("privacy") }),
+        sheetRow("privacy", "privacy", "Privacy & About", null, Icons.Outlined.PrivacyTip, Accent.NEUTRAL),
         SettingsEntry("legal", "Terms & Privacy", "Terms of Service and Privacy Policy", Icons.Outlined.Gavel, Accent.NEUTRAL, action = h.legal),
         SettingsEntry("share", "Share Pumping", null, Icons.Outlined.Share, Accent.NEUTRAL, action = h.share),
     ), footer = h.footer))

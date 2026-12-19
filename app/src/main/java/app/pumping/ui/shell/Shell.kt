@@ -20,6 +20,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -129,37 +131,100 @@ class SettingsEntry(
 @Immutable
 class SettingsSection(val title: String, val entries: List<SettingsEntry>, val footer: String? = null)
 
-/** Navigation state: the current destination and the Settings route. Survives rotation and process death. */
+/**
+ * Navigation state: the current destination and the Settings route (page and the nested detail inside it). The route
+ * survives rotation and process death. A page with unsaved changes sets a leave guard; navigation away from it then
+ * waits for "Discard changes?" (docs/gui/ADAPTIVE_SETTINGS.md §1.2).
+ */
 @Stable
-class ShellState(initial: String, settingsOpen: Boolean = false, page: String? = null) {
+class ShellState(initial: String, settingsOpen: Boolean = false, page: String? = null, sub: String? = null) {
     var current by mutableStateOf(initial); private set
     var settingsOpen by mutableStateOf(settingsOpen); private set
     /** Settings page shown; null is the Settings list (or, beside it, the first page on wide windows). */
     var settingsPage by mutableStateOf(page); private set
+    /** Nested detail inside [settingsPage] (for example one pump's editor); null shows the page itself. */
+    var settingsSub by mutableStateOf(sub); private set
+    /** Set while the shown page or nested detail holds unsaved changes. Not saved: the page sets it again on recreation. */
+    internal var leaveGuarded by mutableStateOf(false)
+    /** Navigation waiting for the user to confirm discarding unsaved changes. */
+    internal var pendingLeave by mutableStateOf<(() -> Unit)?>(null)
 
     fun select(id: String) { current = id; closeSettings() }
-    fun openSettings(page: String? = null) { settingsOpen = true; settingsPage = page }
-    fun openPage(page: String?) { settingsPage = page }
-    fun closeSettings() { settingsOpen = false; settingsPage = null }
+    fun openSettings(page: String? = null, sub: String? = null) { settingsOpen = true; settingsPage = page; settingsSub = sub }
+    fun openPage(page: String?) { settingsPage = page; settingsSub = null }
+    fun openSub(sub: String?) { settingsSub = sub }
+    fun closeSettings() { settingsOpen = false; settingsPage = null; settingsSub = null }
+
+    /** Runs [navigation] now, or after "Discard changes?" when the shown form has unsaved changes. */
+    fun leave(navigation: () -> Unit) {
+        if (leaveGuarded) pendingLeave = navigation else navigation()
+    }
+
+    internal fun confirmLeave() { val go = pendingLeave; pendingLeave = null; leaveGuarded = false; go?.invoke() }
+    internal fun keepEditing() { pendingLeave = null }
 
     /**
-     * Back inside Settings. On one pane a page returns to the list; the list (or the two-pane view) closes Settings,
-     * returning to the destination it was opened from. Returns false when Settings is closed: Back then leaves the
-     * destinations to the system, exactly as before the shell existed.
+     * Back inside Settings: a nested detail returns to its page; on one pane a page returns to the list; the list (or
+     * the two-pane view) closes Settings, returning to the destination it was opened from. Unsaved changes are
+     * confirmed first. Returns false when Settings is closed: Back then leaves the destinations to the system, exactly
+     * as before the shell existed.
      */
-    fun back(twoPane: Boolean): Boolean = when {
-        !settingsOpen -> false
-        settingsPage != null && !twoPane -> { settingsPage = null; true }
-        else -> { closeSettings(); true }
+    fun back(twoPane: Boolean): Boolean {
+        if (!settingsOpen) return false
+        leave {
+            when {
+                settingsSub != null -> settingsSub = null
+                settingsPage != null && !twoPane -> settingsPage = null
+                else -> closeSettings()
+            }
+        }
+        return true
     }
 
     companion object {
         val Saver = listSaver<ShellState, Any?>(
-            save = { listOf(it.current, it.settingsOpen, it.settingsPage) },
-            restore = { ShellState(it[0] as String, it[1] as Boolean, it[2] as String?) },
+            save = { listOf(it.current, it.settingsOpen, it.settingsPage, it.settingsSub) },
+            restore = { ShellState(it[0] as String, it[1] as Boolean, it[2] as String?, it.getOrNull(3) as String?) },
         )
     }
 }
+
+/**
+ * What a Settings page may ask of the shell, provided as [LocalSettingsPage] while the page is shown. One page
+ * implementation serves both layouts: [twoPane] only says whether the list is beside it.
+ */
+@Stable
+class SettingsPageScope internal constructor(private val state: ShellState, val twoPane: Boolean) {
+    /** The nested detail shown inside this page, or null for the page itself. */
+    val sub: String? get() = state.settingsSub
+    /** Shows a nested detail in place of the page (never a third pane); Back returns to the page. */
+    fun openSub(id: String) = state.leave { state.openSub(id) }
+    /** Returns from a nested detail to its page (confirming unsaved changes). */
+    fun closeSub() = state.leave { state.openSub(null) }
+    /** A finished nested form returns to its page without asking (its changes were saved or discarded). */
+    fun finishSub() { state.leaveGuarded = false; state.openSub(null) }
+    /**
+     * The page is finished (a form saved or was cancelled): one pane returns to the list; two panes show the
+     * default page beside the list. Never asks: the caller has already saved or discarded.
+     */
+    fun done() { state.leaveGuarded = false; state.openPage(null) }
+}
+
+val LocalSettingsPage = staticCompositionLocalOf<SettingsPageScope?> { null }
+
+/**
+ * Marks the shown Settings page or nested detail as holding unsaved changes while [dirty]: Back, choosing another
+ * Settings row or closing Settings then asks "Discard changes?" first. Outside Settings it does nothing.
+ */
+@Composable
+fun SettingsLeaveGuard(dirty: Boolean) {
+    val state = LocalShellState.current ?: return
+    SideEffect { state.leaveGuarded = dirty }
+    DisposableEffect(state) { onDispose { state.leaveGuarded = false } }
+}
+
+internal val LocalShellState = staticCompositionLocalOf<ShellState?> { null }
+
 
 @Composable
 fun rememberShellState(initial: String): ShellState = rememberSaveable(saver = ShellState.Saver) { ShellState(initial) }
@@ -216,7 +281,9 @@ fun AppShell(
             LocalIconStyle provides appearance.value.icons,
         ) {
             ProvideWindowSpace(Modifier.fillMaxSize()) {
-                if (state.settingsOpen) SettingsHost(identity, state, appearance, dark, settings)
+                if (state.settingsOpen) CompositionLocalProvider(LocalShellState provides state) {
+                    SettingsHost(identity, state, appearance, dark, settings)
+                }
                 else Scaffold(bottomBar = { DestinationBar(destinations, current.id) { state.select(it) } }) { padding ->
                     Box(Modifier.padding(padding)) {
                         saved.SaveableStateProvider(current.id) { current.content(scope) }

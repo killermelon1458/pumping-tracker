@@ -45,6 +45,25 @@ Robolectric evidence at expanded and compact widths. Root-list screenshots alone
 Shared rules live in the shell and foundation, not in per-page one-offs: `ShellState` (page, nested route, leave
 guard), `SettingsHost`, `SettingsPageScope`, `AppPage`, `ListDetail`. A new page is a `SettingsEntry` with a `page`.
 
+## 1.5 Implementation (followup 17 CP1)
+
+| Piece | Where | What it does |
+|---|---|---|
+| `ShellState.settingsSub` | `ui/shell/Shell.kt` | The nested detail inside the current page; saved with the page (rotation, process recreation) |
+| `ShellState.leave` + `SettingsLeaveGuard(dirty)` | `Shell.kt` | Back, choosing another row and closing Settings wait for "Discard changes?" while a form is dirty |
+| `SettingsPageScope` (`LocalSettingsPage`) | `Shell.kt` | Given to every page: `twoPane`, `sub`, `openSub`, `closeSub`, `finishSub`, `done` |
+| `SettingsHost` | `ui/shell/SettingsHost.kt` | Renders every page in the detail pane (or alone on one pane); re-choosing the shown page keeps it |
+| `HostedSheetPage` | `SettingsHost.kt` | Hosts an existing full-screen sheet as a page, width-capped (720 dp), so it no longer covers the list |
+| `SettingsSheet` + `PumpingSettingsHooks.sheet` | `ui/Root.kt` | One implementation of the Settings sheets for both the Settings pages and the remaining overlay entry points |
+
+**Back order:** nested detail → page (one pane: → list) → close Settings → destination. **A hosted legacy sheet
+that closes itself** (Save or Cancel) returns to the list on one pane and to the default page (Appearance) on two panes.
+**Known limit (legacy-hosted only):** legacy sheets do not report unsaved changes to the shell, so choosing another row
+beside a dirty legacy form drops its draft. It applies only to routes still hosted as legacy sheets (reminders until
+their redesign); rebuilt pages use `SettingsLeaveGuard`.
+Tests: `AdaptiveSettingsNavigationTest` (expanded detail host, nested detail, compact order, large-font fallback, leave
+guard, recreation, saver) and `SettingsRouteParityTest.hostedSheetsRenderBesideTheListOnWideWindows`.
+
 ## 2. Architecture at 1.6.37-gui (CP0 discovery, `bb667a4`)
 
 | Mechanism | Routes | Expanded behavior | Why |
@@ -99,9 +118,9 @@ Columns: **Owner** = owner tablet observation of 1.6.37-gui (2026-12-18). **Targ
 | Savings assumptions | sheet `savings` | Fails | CP1, CP4 | Open |
 | My pumps (+ nested editor) | sheet `pumps` | Fails | CP1, CP5 | Open |
 | My formulas (+ nested editor) | sheet `formulas` | Fails | CP1, CP5 | Open |
-| Pumping reminders | sheet `reminderSettings` | Fails | CP1 hosting only; redesign deferred | Open |
-| Feeding reminders | sheet `feedingReminder` | Fails | CP1 hosting only; redesign deferred | Open |
-| Pump parts reminder | sheet `parts` | Fails | CP1 hosting only; redesign deferred | Open |
+| Pumping reminders | sheet `reminderSettings` | Fails | CP1: hosted in the detail pane (legacy chrome kept); redesign deferred | Open: deferred redesign; hosting done, verify on device |
+| Feeding reminders | sheet `feedingReminder` | Fails | CP1: hosted in the detail pane; redesign deferred | Open: deferred redesign; hosting done, verify on device |
+| Pump parts reminder | sheet `parts` | Fails | CP1: hosted in the detail pane; redesign deferred | Open: deferred redesign; hosting done, verify on device |
 | Backup & restore | shell page | Not reported; check | CP6 | Open (verify) |
 | Privacy & About | sheet `privacy` (needless Save) | Not reported; check | CP1, CP6 | Open |
 | Share Pumping | chooser | n/a (system overlay) | CP6 (URL) | Pass when verified |

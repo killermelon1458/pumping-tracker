@@ -3,6 +3,9 @@ package app.pumping.ui.shell
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AcUnit
@@ -23,6 +26,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.CompositionLocalProvider
+import app.pumping.ui.foundation.DiscardDialog
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import app.pumping.ui.foundation.AppGroup
@@ -65,7 +71,7 @@ internal fun SettingsHost(
                 list = { twoPane ->
                     // Two panes: the page beside the list is the chosen one, else the first (Appearance).
                     val shown = if (twoPane) state.settingsPage ?: APPEARANCE_PAGE else null
-                    AppPage("Settings", rememberScrollState(), onBack = { state.closeSettings() }, backTag = "settings-back") {
+                    AppPage("Settings", rememberScrollState(), onBack = { state.leave { state.closeSettings() } }, backTag = "settings-back") {
                         all.forEach { section ->
                             AppGroup(section.title, footer = section.footer) {
                                 section.entries.forEach { e ->
@@ -74,7 +80,9 @@ internal fun SettingsHost(
                                         if (change != null) Box(Modifier.testTag("settings-${e.id}")) {
                                             SwitchRow(e.title, e.checked, change, e.summary, e.icon, e.accent)
                                         } else NavRow(e.title, e.summary, e.icon, e.accent, tag = "settings-${e.id}", selected = e.id == shown) {
-                                            if (e.action != null) e.action.invoke() else state.openPage(e.id)
+                                            // Re-choosing the shown page keeps it (and any nested detail) as it is.
+                                            if (e.action != null) state.leave(e.action)
+                                            else if (e.id != shown) state.leave { state.openPage(e.id) }
                                         }
                                     }
                                 }
@@ -84,9 +92,14 @@ internal fun SettingsHost(
                 },
                 detail = { twoPane ->
                     val entry = pages[state.settingsPage ?: APPEARANCE_PAGE] ?: pages.getValue(APPEARANCE_PAGE)
-                    key(entry.id) { entry.page!!.invoke(if (twoPane) null else ({ state.openPage(null) })) }
+                    val scope = remember(state, twoPane) { SettingsPageScope(state, twoPane) }
+                    // Every page, legacy-hosted or new, renders here: beside the list on two panes, alone on one.
+                    CompositionLocalProvider(LocalSettingsPage provides scope) {
+                        key(entry.id) { entry.page!!.invoke(if (twoPane) null else ({ state.leave { state.openPage(null) } })) }
+                    }
                 },
             )
+            if (state.pendingLeave != null) DiscardDialog({ state.keepEditing() }, { state.confirmLeave() }, tag = "settings-discard")
         }
     }
 }
@@ -146,6 +159,24 @@ fun AppearancePage(identity: ShellIdentity, appearance: AppearanceController, da
             row { InfoRow("Example · storage", "Fridge 4 d", Icons.Outlined.AcUnit, Accent.ALT) }
             row { InfoRow("Example · backup", "Saved", Icons.Outlined.CheckCircle, Accent.SUCCESS) }
             row { InfoRow("Example · warning", "Due soon", Icons.Outlined.WarningAmber, Accent.WARNING) }
+        }
+    }
+}
+
+/**
+ * Hosts an existing full-screen sheet (its own header, form and Back handling) as a Settings page, so it renders in
+ * the detail pane beside the list instead of covering the window (PT-0040). [content] receives the close callback:
+ * on one pane it returns to the list, on two panes to the default page. Readable width is capped.
+ */
+@Composable
+fun HostedSheetPage(tag: String, content: @Composable (close: () -> Unit) -> Unit) {
+    val page = LocalSettingsPage.current
+    val close: () -> Unit = { page?.done() }
+    Surface(Modifier.fillMaxSize().testTag("hosted-$tag"), color = MaterialTheme.colorScheme.background) {
+        androidx.compose.foundation.layout.Box(
+            Modifier.fillMaxSize().systemBarsPadding(), contentAlignment = androidx.compose.ui.Alignment.TopCenter,
+        ) {
+            androidx.compose.foundation.layout.Box(Modifier.widthIn(max = 720.dp).fillMaxSize()) { content(close) }
         }
     }
 }

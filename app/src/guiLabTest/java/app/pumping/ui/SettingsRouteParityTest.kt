@@ -28,6 +28,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.Modifier
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -120,13 +122,32 @@ class SettingsRouteParityTest {
         listOf("shareIntent()", "legalDocumentsIntent(context)", "developmentLaunchers(context)", "BackupPage(vm", "DiagnosticsPage(vm",
             "PreferenceActions(vm.store, vm::launch)").forEach { assertTrue("Settings uses $it", it in root) }
         val profileSheets = Regex("""open\("(\w+)"\)""").findAll(profile).map { it.groupValues[1] }.toSet()
-        val settingsSheets = Regex("""open\("(\w+)"\)""").findAll(settings).map { it.groupValues[1] }.toSet()
+        val settingsSheets = (Regex("""open\("(\w+)"\)""").findAll(settings) + Regex("""sheetRow\("[\w-]+", "(\w+)"""").findAll(settings))
+            .map { it.groupValues[1] }.toSet()
         assertEquals("Profile sheets missing from Settings", emptySet<String>(), profileSheets - settingsSheets)
         val pages = File(ui, "SettingsPages.kt").readText()
         assertFalse(Regex("(?i)delete (all|every)").containsMatchIn(settings + pages))
     }
 
     private fun tap(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
+
+    /** Followup 17 CP1 (PT-0040): with the app's sheet host, every sheet row is a page in the detail pane beside the list. */
+    @Test @Config(qualifiers = "w1138dp-h712dp")
+    fun hostedSheetsRenderBesideTheListOnWideWindows() {
+        val rows = listOf("reminders" to "reminderSettings", "feeding-reminders" to "feedingReminder", "journey" to "goal",
+            "storage" to "storage", "pumps" to "pumps", "formulas" to "formulas", "parts" to "parts", "savings" to "savings",
+            "privacy" to "privacy")
+        shell { pumpingSettingsSections(Settings(), PumpingSettingsHooks(open = { opened += it },
+            sheet = { id, close -> androidx.compose.material3.TextButton(close, Modifier.testTag("sheet-body-$id")) { Text("Sheet $id") } })) }
+        compose.onNodeWithTag("list-detail-two-pane").assertExists()
+        rows.forEach { (row, sheet) ->
+            tap("settings-$row")
+            compose.onNodeWithTag("hosted-$sheet").assertExists()
+            compose.onNodeWithTag("sheet-body-$sheet").assertExists()
+            compose.onNodeWithTag("list-pane").assertExists()
+        }
+        assertEquals("no sheet opened as a full-window overlay", emptyList<String>(), opened)
+    }
 
     @Test fun synchronizationRowsOpenTheSameActivityAndReviewSheet() {
         settings(SettingsSyncRows(true, "Sync off", 2) { activityStarts++ })
