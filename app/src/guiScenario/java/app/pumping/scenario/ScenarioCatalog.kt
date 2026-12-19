@@ -1,6 +1,7 @@
 package app.pumping.scenario
 
 import app.pumping.PumpingApp
+import app.pumping.data.Repository
 import org.json.JSONObject
 import java.io.File
 import java.time.LocalDate
@@ -19,7 +20,7 @@ internal object ScenarioCatalog {
     val entries: List<ScenarioSpec> = listOf(
         full("full-ml", "Full tracking history · mL, 24-hour", "mL", true),
         full("full-oz", "Full tracking history · oz, 12-hour", "oz", false),
-    )
+    ) + ConflictScenarios.Set.entries.map(::conflicts)
 
     fun find(id: String?) = entries.firstOrNull { it.id == id }
 
@@ -30,6 +31,19 @@ internal object ScenarioCatalog {
         val result = FullTrackingDataset.generate(app.repository, app.settings,
             FullTrackingDataset.Options(anchor, zone, unit, clock24))
         JSONObject().put("sessions", result.sessions.size).put("feedings", result.feedings.size).put("bags", result.bags.size)
+    }
+
+    /** A conflict set: replica B lives in `peer.db` beside the hosted database and is closed after preparation. */
+    private fun conflicts(set: ConflictScenarios.Set) = ScenarioSpec(set.id, set.title, set.summary, ConflictScenarios.VERSION) { app, anchor, zone ->
+        val folder = requireNotNull(app.scenario).folder
+        val peer = ConflictScenarios.peer(app, File(folder, ScenarioFiles.PEER_DATABASE))
+        try {
+            val expected = ConflictScenarios.prepare(set, app.repository, Repository(peer), app.settings, anchor, zone)
+            JSONObject().put("expected", org.json.JSONArray(expected.map { JSONObject().put("code", it.code).put("kind", it.kind)
+                .put("summary", it.summary) }))
+        } finally {
+            peer.close()
+        }
     }
 
     /** Prepares [spec] in this (scenario) process's stores once; the marker records version, anchor and counts. */
