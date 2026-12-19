@@ -302,3 +302,38 @@ fun SavingsPage(actions: FormActions<java.math.BigDecimal>, s: Settings, onClose
         }, androidx.compose.ui.Modifier.fillMaxWidth().testTag("savings-save"), busy = guard.saving)
     }
 }
+
+
+/* ---------- Privacy & About (followup 17 CP6) ---------- */
+
+/**
+ * Privacy & About: read-only, no Save, top-left Back. The same privacy statements as before. The former sentence about
+ * the screenshot reference application was removed: it is not a license, attribution or legal notice (Pumping uses
+ * original artwork and no third-party assets that require one); the legal documents live in Terms & Privacy.
+ */
+@Composable
+fun AboutPage(onBack: (() -> Unit)?, version: String = app.pumping.BuildConfig.VERSION_NAME) {
+    AppPage("Privacy & About", rememberScrollState(), onBack, backTag = "about-back") {
+        AppGroup("Privacy") {
+            row(leading = false) { ContentRow {
+                androidx.compose.material3.Text(if (app.pumping.BuildConfig.TRACKING_SYNC)
+                    "Tracking stays on this device until you choose to synchronize or export it. Synchronization sends end-to-end encrypted tracking records to the device you approve. Device settings, timers and reminders stay local. Android system backups are disabled."
+                else
+                    "Pumping stores your sessions, milk inventory and settings locally. No account, advertisements or automatic telemetry. Android system backups are disabled for these sensitive records.")
+                if (app.pumping.BuildConfig.TRACKING_SYNC) {
+                    androidx.compose.material3.Text("The optional remote relay temporarily holds end-to-end encrypted updates until the paired device collects them. The relay can see network addresses, routing identifiers, timing and message sizes. Use only the local network (IP) connection to avoid the relay.")
+                    androidx.compose.material3.Text("Unpairing stops further sharing from this device. Copies already received can remain on the other device. If a device's long-term key is stolen, earlier encrypted messages retained elsewhere may be exposed.")
+                }
+            } }
+        }
+        AppGroup("Your files") {
+            row(leading = false) { ContentRow {
+                androidx.compose.material3.Text("You control backup files. Exported JSON and CSV files contain private records and are not encrypted by Pumping. Store them securely.")
+                androidx.compose.material3.Text("Uninstalling removes local data. Export a backup before switching devices. Reminders and storage estimates are organizational aids.")
+            } }
+        }
+        AppGroup("About Pumping") {
+            row { InfoRow("Version", version, Icons.Outlined.Info) }
+        }
+    }
+}

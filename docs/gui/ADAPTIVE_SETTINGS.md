@@ -121,9 +121,9 @@ Columns: **Owner** = owner tablet observation of 1.6.37-gui (2026-12-18). **Targ
 | Pumping reminders | sheet `reminderSettings` | Fails | CP1: hosted in the detail pane (legacy chrome kept); redesign deferred | Open: deferred redesign; hosting done, verify on device |
 | Feeding reminders | sheet `feedingReminder` | Fails | CP1: hosted in the detail pane; redesign deferred | Open: deferred redesign; hosting done, verify on device |
 | Pump parts reminder | sheet `parts` | Fails | CP1: hosted in the detail pane; redesign deferred | Open: deferred redesign; hosting done, verify on device |
-| Backup & restore | shell page | Not reported; check | CP6 | Open (verify) |
-| Privacy & About | sheet `privacy` (needless Save) | Not reported; check | CP1, CP6 | Open |
-| Share Pumping | chooser | n/a (system overlay) | CP6 (URL) | Pass when verified |
+| Backup & restore | shell page | Works (Robolectric expanded/compact font 1.5) | CP6: primary Import/Export, secondary formats | Pass (device check at CP9) |
+| Privacy & About | sheet `privacy` (needless Save) | Not reported; check | CP6: read-only shell page `AboutPage`, no Save | Pass (device check at CP9) |
+| Share Pumping | chooser | n/a (system overlay) | CP6: public latest-release URL, verified | Pass |
 | Terms & Privacy (+ reader, consent entry) | activity, Back top-right | Fails; Back top-right | CP7 | Open |
 | Synchronization (+ nested: pairing, advanced) | activity | Fails | CP8 | Open |
 | Conflict review | sheet `sync`, Back top-right | Fails; Back top-right | CP8 hosting + top-left Back; redesign deferred | Open |
@@ -208,6 +208,30 @@ and 2.0 fallbacks; rotation restoring the same page and nested route.
   `settings-pumps-expanded-dark`, `settings-pump-editor-expanded-light`, `settings-pumps-compact-font15-dark`,
   `settings-formulas-compact-light-mosaic`; gallery shows `AddRow` and `ItemRow` (`gallery-dark` and
   `gallery-full-light-teal-mono-mosaic` re-recorded after review).
+
+## 4.5 Backup & restore, Privacy & About, Share (CP6)
+
+- **Backup & restore:** group "Back up and restore" with two emphasized filled buttons, **Import backup** and
+  **Export backup** (side by side when the window is ≥ 600 dp, stacked otherwise), and a footer saying what each does;
+  group "Other formats" with outlined **Export compatible .pumping (legacy, unencrypted)** and **Export session
+  history (CSV)**. Busy and status use `AppProgress` and `StatusBanner`. The entry points are `BackupActions`; the
+  launchers, file names, import previews, Merge/Replace choice, safety backup before Replace, confirmations,
+  legacy-export warning and status texts are unchanged (`BackupControls`). No delete-all action.
+- **Privacy & About:** the read-only shell page `AboutPage` (no Save; top-left Back on one pane), with the same
+  privacy and file statements, plus the version. The sentence "Independent implementation with original artwork.
+  No affiliation with the screenshot reference application." was removed: it is not a license, attribution or legal
+  notice (no third-party artwork or assets; the legal documents do not reference it; the legal documents stay in
+  Terms & Privacy). Developer/story section remains a future option.
+- **Share:** the shared text ends with `https://github.com/killermelon1458/pumping-tracker/releases/latest`, the stable
+  latest-release page of the official public repository. Verified 2026-12-19: the repository is public and the URL
+  redirects to the latest public, non-prerelease release (v1.5.5). No development or GUI build is advertised.
+- **Unchanged and checked:** Diagnostics (shell page, `ObservabilityControls`), Component gallery, Tracking playground,
+  Synthetic Sync and Transport Lab keep their development-only placement (Settings → Development) and isolation
+  (`LabThemeTest`, route parity).
+- Tests: `AboutBackupShareTest` (action order and grouping, callbacks, busy disables all, status shown, unchanged
+  confirmation and safety-backup source, About read-only with top-left Back and no affiliation text, share URL);
+  parity (About as a page); instrumentation labels updated ("Import backup"); visual
+  `settings-backup-expanded-dark`, `settings-backup-compact-font15-light`, `settings-about-compact-light`.
 
 ## 5. Deferred, with owner approval to defer (not release-cleared by deferral)
 

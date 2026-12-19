@@ -52,9 +52,11 @@ class SettingsVisualTest {
         val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
         PumpingSettingsHooks(
             prefs = PreferenceActions(app.pumping.data.SettingsStore(context)) {},
-            backupPage = {}, diagnosticsPage = {}, designLab = { _ -> },
+            backupPage = { onBack -> app.pumping.ui.foundation.AppPage("Backup & restore", androidx.compose.foundation.rememberScrollState(), onBack) {
+                app.pumping.ui.BackupActions(false, "", {}, {}, {}, {}) } },
+            diagnosticsPage = {}, designLab = { _ -> },
             sync = SettingsSyncRows(true, "Sync off", 0) {},
-            footer = "Pumping 0.0.0 · Local-first · Free · No ads",
+            footer = "Pumping 0.0.0 · Local-first · Free · No ads", version = "0.0.0",
             profilePage = { onBack -> app.pumping.ui.ProfilePage(app.pumping.ui.JourneyActions({}, {}), journeySettings,
                 app.pumping.ui.FakeDeviceName("Synthetic tablet"), onBack) },
             storagePage = { close -> app.pumping.ui.StoragePage(app.pumping.ui.FormActions({}, {}), Settings(), close) },
@@ -214,5 +216,23 @@ class SettingsVisualTest {
     @Test fun formulasCompactLightMosaic() {
         managers(AppearanceChoice(ThemeMode.LIGHT, GroupLayout.SEGMENTED, LightSurface.STANDARD), "formulas")
         compose.verifyVisual("settings-formulas-compact-light-mosaic")
+    }
+
+    // Followup 17 CP6: Backup & restore (primary and secondary actions) and the read-only Privacy & About page.
+    @Config(qualifiers = "w1138dp-h712dp-xhdpi")
+    @Test fun backupExpandedDark() {
+        settings(AppearanceChoice(), page = "backup")
+        compose.verifyVisual("settings-backup-expanded-dark")
+    }
+
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    @Test fun backupCompactLargestFontLight() {
+        settings(AppearanceChoice(ThemeMode.LIGHT, GroupLayout.HYBRID, LightSurface.STANDARD), page = "backup", scale = 1.5f)
+        compose.verifyVisual("settings-backup-compact-font15-light")
+    }
+
+    @Test fun aboutCompactLight() {
+        settings(AppearanceChoice(ThemeMode.LIGHT, GroupLayout.HYBRID, LightSurface.STANDARD), page = "privacy")
+        compose.verifyVisual("settings-about-compact-light")
     }
 }

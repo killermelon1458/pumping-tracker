@@ -20,7 +20,8 @@ import java.time.LocalDate
 /*
  * The former Profile tab (ProfileScreen) was retired in followup 17 CP3: every function it offered is in Settings
  * (inventory: docs/gui/SETTINGS_MIGRATION.md §2; Settings → Profile holds the journey). This file keeps the existing
- * Settings sheets' shared editor.
+ * Settings sheets' shared editor (pumping reminders and pump parts, pending the reminder redesign). Privacy & About is
+ * the read-only [AboutPage] since followup 17 CP6.
  */
 
 @Composable
@@ -39,7 +40,7 @@ fun SettingsDetail(
         when (page) {
             "reminderSettings" -> "Reminder Settings"
             "parts" -> "Pump Parts Reminder"
-            else -> "Privacy & About"
+            else -> "Settings"
         }
     EditorLayout(
         title,
@@ -125,28 +126,7 @@ fun SettingsDetail(
                     }
                 }
             }
-            else -> {
-                Text(
-                    if (BuildConfig.TRACKING_SYNC) {
-                        "Tracking stays on this device until you choose to synchronize or export it. Synchronization sends end-to-end encrypted tracking records to the device you approve. Device settings, timers and reminders stay local. Android system backups are disabled."
-                    } else {
-                        "Pumping stores your sessions, milk inventory and settings locally. No account, advertisements or automatic telemetry. Android system backups are disabled for these sensitive records."
-                    }
-                )
-                if (BuildConfig.TRACKING_SYNC) {
-                    Text("The optional remote relay temporarily holds end-to-end encrypted updates until the paired device collects them. The relay can see network addresses, routing identifiers, timing and message sizes. Use only the local network (IP) connection to avoid the relay.")
-                    Text("Unpairing stops further sharing from this device. Copies already received can remain on the other device. If a device's long-term key is stolen, earlier encrypted messages retained elsewhere may be exposed.")
-                }
-                Text(
-                    "You control backup files. Exported JSON and CSV files contain private records and are not encrypted by Pumping. Store them securely."
-                )
-                Text(
-                    "Uninstalling removes local data. Export a backup before switching devices. Reminders and storage estimates are organizational aids."
-                )
-                Text(
-                    "Independent implementation with original artwork. No affiliation with the screenshot reference application."
-                )
-            }
+            else -> Text("Unknown settings page.")
         }
     }
 }

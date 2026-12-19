@@ -102,7 +102,7 @@ class LegacySafWorkflowTest {
         compose.openSettingsRow("backup")
         val cancelled = intercept(Intent.ACTION_OPEN_DOCUMENT, null)
         try {
-            press("Import backup (.pumping or JSON)")
+            press("Import backup")
             compose.waitForIdle()
             assertEquals(before, runBlocking { app.repository.dao.allSessions().size })
         } finally {
@@ -114,7 +114,7 @@ class LegacySafWorkflowTest {
                     assertEquals("*/*", intent.type)
                 }
             try {
-                press("Import backup (.pumping or JSON)")
+                press("Import backup")
                 waitFor("Import iPhone backup")
             } finally {
                 instrumentation.removeMonitor(monitor)

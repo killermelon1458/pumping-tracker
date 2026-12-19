@@ -34,9 +34,16 @@ class PreferenceActions(private val store: SettingsStore, private val launch: (s
 }
 
 /** Share Pumping: the same chooser from Profile and Settings. */
+/**
+ * The stable "latest release" page of the official public repository (verified 2026-12-19: redirects to the latest
+ * public, non-prerelease release). Development and GUI builds are never advertised.
+ */
+const val PUBLIC_RELEASES_URL = "https://github.com/killermelon1458/pumping-tracker/releases/latest"
+
+fun shareText(): String = "Pumping — a local-first Android pumping and milk inventory tracker. $PUBLIC_RELEASES_URL"
+
 fun shareIntent(): Intent = Intent.createChooser(
-    Intent(Intent.ACTION_SEND).setType("text/plain")
-        .putExtra(Intent.EXTRA_TEXT, "Pumping — a local-first Android pumping and milk inventory tracker."),
+    Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, shareText()),
     "Share Pumping",
 )
 

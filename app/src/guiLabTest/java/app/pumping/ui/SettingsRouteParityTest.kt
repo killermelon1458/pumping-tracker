@@ -91,12 +91,14 @@ class SettingsRouteParityTest {
         fullSettings()
         val sheets = listOf("profile" to "goal", "reminders" to "reminderSettings", "feeding-reminders" to "feedingReminder",
             "storage" to "storage", "pumps" to "pumps", "formulas" to "formulas", "parts" to "parts", "savings" to "savings",
-            "sync-review" to "sync", "privacy" to "privacy")
+            "sync-review" to "sync")
         sheets.forEach { (row, _) -> tap("settings-$row") }
         assertEquals(sheets.map { it.second }, opened)
         listOf("legal", "share", "sync", "dev-pumping-synthetic-sync").forEach { tap("settings-$it") }
         assertEquals(listOf("legal", "share", "sync-activity", "synthetic"), actions)
         compose.onNodeWithTag("settings-og-profile").assertDoesNotExist() // retired comparison shortcut (followup 17 CP3)
+        tap("settings-privacy"); compose.onNodeWithTag("about-back").assertExists() // read-only page (followup 17 CP6)
+        compose.onNodeWithTag("about-back").performClick()
         tap("settings-backup"); compose.onNodeWithText("backup page body").assertExists()
     }
 
@@ -129,7 +131,7 @@ class SettingsRouteParityTest {
             "DiagnosticsPage(vm", "PreferenceActions(vm.store, vm::launch)", "trackingSyncIntent(context)", "JourneyForm(", "ProfilePage(")
             .forEach { assertTrue("Settings uses $it", it in root) }
         // Every sheet the Profile tab opened.
-        val formerProfileSheets = setOf("goal", "reminderSettings", "feedingReminder", "storage", "pumps", "formulas", "parts", "savings", "privacy", "sync")
+        val formerProfileSheets = setOf("goal", "reminderSettings", "feedingReminder", "storage", "pumps", "formulas", "parts", "savings", "sync")
         val settingsSheets = (Regex("""open\("(\w+)"\)""").findAll(settings) + Regex("""sheetRow\("[\w-]+", "(\w+)"""").findAll(settings) +
             Regex("""formRow\("(\w+)"""").findAll(settings))
             .map { it.groupValues[1] }.toSet()
@@ -139,6 +141,7 @@ class SettingsRouteParityTest {
         val writes = root.substringAfter("fun storageActions").substringBefore("const val DESTINATION_PUMP")
         listOf("int(\"fridge\"", "int(\"freezer\"", "int(\"deepDays\"", "bool(\"expiryAlerts\"", "if (v.alerts) notification()",
             "reminders.restore(vm.app)", "string(\"savings\", it.toPlainString())").forEach { assertTrue("storage/savings write $it", it in writes) }
+        assertTrue("Privacy & About is the read-only page (former privacy sheet)", "page = { onBack -> AboutPage(onBack, h.version) }" in root)
         assertTrue("StoragePage(storageActions" in root && "SavingsPage(savingsActions" in root)
         assertFalse("the Profile tab is gone", Regex("""ShellDestination\(\s*\w*PROFILE""").containsMatchIn(root))
         assertFalse(Regex("(?i)delete (all|every)").containsMatchIn(settings + pages))
@@ -151,7 +154,7 @@ class SettingsRouteParityTest {
     fun hostedSheetsRenderBesideTheListOnWideWindows() {
         val rows = listOf("reminders" to "reminderSettings", "feeding-reminders" to "feedingReminder",
             "storage" to "storage", "pumps" to "pumps", "formulas" to "formulas", "parts" to "parts", "savings" to "savings",
-            "privacy" to "privacy")
+        )
         shell { pumpingSettingsSections(Settings(), PumpingSettingsHooks(open = { opened += it },
             sheet = { id, close -> androidx.compose.material3.TextButton(close, Modifier.testTag("sheet-body-$id")) { Text("Sheet $id") } })) }
         compose.onNodeWithTag("list-detail-two-pane").assertExists()

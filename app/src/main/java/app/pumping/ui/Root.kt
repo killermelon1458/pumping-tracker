@@ -279,6 +279,7 @@ fun SettingsSheet(vm: PumpViewModel, s: Settings, id: String, notification: () -
         "pumps" -> PumpManager(vm, close)
         "storage" -> StoragePage(storageActions(vm, notification), s, close)
         "savings" -> SavingsPage(savingsActions(vm), s, close)
+        "privacy" -> AboutPage(close)
         "goal" -> JourneyForm(JourneyActions(vm::launch) { vm.repo.saveSharedJourney(it) }, s, close, close)
         else -> SettingsDetail(vm, s, id, notification, close)
     }
@@ -331,6 +332,8 @@ class PumpingSettingsHooks(
     val savingsPage: (@Composable (onBack: () -> Unit) -> Unit)? = null,
     /** About footer; tests pass a fixed text so references do not depend on the version name. */
     val footer: String = aboutFooter(),
+    /** Version shown on Privacy & About; tests pass a fixed value. */
+    val version: String = BuildConfig.VERSION_NAME,
 )
 
 /**
@@ -405,7 +408,7 @@ fun pumpingSettingsSections(s: Settings, h: PumpingSettingsHooks) = buildList {
         SettingsEntry("diagnostics", "Diagnostics", "Local logs for troubleshooting", Icons.Outlined.BugReport, Accent.NEUTRAL, page = it),
     ))) }
     add(SettingsSection("About", listOf(
-        sheetRow("privacy", "privacy", "Privacy & About", null, Icons.Outlined.PrivacyTip, Accent.NEUTRAL),
+        SettingsEntry("privacy", "Privacy & About", null, Icons.Outlined.PrivacyTip, Accent.NEUTRAL, page = { onBack -> AboutPage(onBack, h.version) }),
         SettingsEntry("legal", "Terms & Privacy", "Terms of Service and Privacy Policy", Icons.Outlined.Gavel, Accent.NEUTRAL, action = h.legal),
         SettingsEntry("share", "Share Pumping", null, Icons.Outlined.Share, Accent.NEUTRAL, action = h.share),
     ), footer = h.footer))

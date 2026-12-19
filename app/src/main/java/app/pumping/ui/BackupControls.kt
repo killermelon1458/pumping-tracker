@@ -14,6 +14,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.testTag
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Upload
+import app.pumping.ui.foundation.*
 import app.pumping.PumpViewModel
 import app.pumping.data.*
 import app.pumping.sync.SharedImportPreview
@@ -189,45 +194,23 @@ fun BackupControls(vm: PumpViewModel) {
             }
         }
     }
-    CardBlock {
-        Text("Your data", style = MaterialTheme.typography.titleLarge)
-        TextButton({ picker.launch(arrayOf("*/*")) }, enabled = !busy) {
-            Text("Import backup (.pumping or JSON)")
-        }
-        TextButton(
-            { nativeExport.launch("pumping-backup-${LocalDate.now()}.json") },
-            enabled = !busy,
-        ) {
-            Text("Export complete records (JSON)")
-        }
-        TextButton(
-            {
-                busy = true
-                vm.launch {
-                    try {
-                        exportPreview = withContext(Dispatchers.IO) { legacy.export() }
-                    } finally {
-                        busy = false
-                    }
+    BackupActions(
+        busy = busy,
+        status = status,
+        onImport = { picker.launch(arrayOf("*/*")) },
+        onExport = { nativeExport.launch("pumping-backup-${LocalDate.now()}.json") },
+        onLegacyExport = {
+            busy = true
+            vm.launch {
+                try {
+                    exportPreview = withContext(Dispatchers.IO) { legacy.export() }
+                } finally {
+                    busy = false
                 }
-            },
-            enabled = !busy,
-        ) {
-            Text("Export compatible .pumping (legacy, unencrypted)")
-        }
-        TextButton(
-            { csvExport.launch("pumping-sessions-${LocalDate.now()}.csv") },
-            enabled = !busy,
-        ) {
-            Text("Export session history (CSV)")
-        }
-        Text(
-            "Native JSON retains Android inventory history and original import metadata. Legacy import previews changes before saving. No files are uploaded.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (status.isNotEmpty()) Text(status)
-    }
+            }
+        },
+        onCsvExport = { csvExport.launch("pumping-sessions-${LocalDate.now()}.csv") },
+    )
     val p = preview
     if (text != null && p != null)
         AlertDialog(
@@ -447,4 +430,42 @@ private fun SharedImportNotice(preview: SharedImportPreview?, approved: Boolean,
     Text("Accepted changes enter shared history. Conflicting versions remain available for review. Previously deleted records stay suppressed.")
     Text("Replacing records requires separating the dataset first.")
     Toggle("Approve import into shared history", approved, onApproval)
+}
+
+
+/**
+ * Backup & restore entry points (followup 17 CP6): Import backup and Export backup are the emphasized actions; the
+ * compatible .pumping export and the session CSV are secondary. The same launchers and flows as before (import preview,
+ * Merge/Replace with a safety backup and confirmation, exports); there is no delete-all action.
+ */
+@Composable
+fun BackupActions(
+    busy: Boolean,
+    status: String,
+    onImport: () -> Unit,
+    onExport: () -> Unit,
+    onLegacyExport: () -> Unit,
+    onCsvExport: () -> Unit,
+) {
+    AppGroup("Back up and restore",
+        footer = "Export backup saves every record to one private file (native JSON). Import backup reads a Pumping .pumping or JSON backup and shows what will change before anything is saved. No files are uploaded.") {
+        row(leading = false) { ContentRow {
+            val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
+            val buttons: @Composable (Modifier) -> Unit = { m ->
+                PrimaryButton("Import backup", onImport, m.testTag("backup-import"), icon = Icons.Outlined.Download, enabled = !busy)
+                PrimaryButton("Export backup", onExport, m.testTag("backup-export"), icon = Icons.Outlined.Upload, enabled = !busy)
+            }
+            if (wide) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { buttons(Modifier.weight(1f)) }
+            else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { buttons(Modifier.fillMaxWidth()) }
+        } }
+    }
+    if (busy) AppProgress("Working…")
+    if (status.isNotEmpty()) StatusBanner(StatusKind.INFO, status)
+    AppGroup("Other formats",
+        footer = "Export backup (native JSON) keeps Android inventory history and original import metadata and is the complete backup. The compatible .pumping file is not encrypted and is checked before saving; iPhone acceptance is unverified.") {
+        row(leading = false) { ContentRow {
+            SecondaryButton("Export compatible .pumping (legacy, unencrypted)", onLegacyExport, Modifier.fillMaxWidth().testTag("backup-legacy"), enabled = !busy)
+            SecondaryButton("Export session history (CSV)", onCsvExport, Modifier.fillMaxWidth().testTag("backup-csv"), enabled = !busy)
+        } }
+    }
 }
