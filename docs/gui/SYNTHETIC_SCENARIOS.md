@@ -91,12 +91,13 @@ the real records.
 **Decision: a developer-only scenario host in a separate Android process.**
 - **Process and activity:**
   - `ScenarioActivity` is declared with `android:process=":scenario"`, in the GUI debug identity only, from a
-    `src/guiLab` manifest.
+    `src/guiScenario` manifest.
   - Separate process means separate `PumpingApp` singletons: database, settings, reminders, observability and the sync
     status store.
 - **Store selection:**
-  - `PumpingApp` asks a `ScenarioIsolation` hook (real in `src/guiLab`, a stub returning null in `src/noGuiLab`, the
-    same pattern as `designLabAvailable`).
+  - `PumpingApp` asks a scenario hook (real in `src/guiScenario`, a stub returning null in `src/noGuiScenario`, the
+    same pattern as `designLabAvailable`). The scenario code is deliberately **not** in `src/guiLab`: the design lab's
+    sources must reach nothing real (`LabThemeTest`), while scenarios use real stores.
   - In the scenario process it selects stores under `noBackupFiles/scenarios/<scenario>/`:
     - Room file(s);
     - an isolated preferences DataStore (the store already accepts one);
@@ -128,6 +129,27 @@ the real records.
 **Residual risks, each with a test or a check:**
 - Package-wide resources (alarms, notification channels, shared preferences) are reached only through guarded paths.
 - A device check compares the real files' checksums and modification times before and after a scenario session.
+
+### 2.1 Implementation (CP1)
+
+| Part | Where | Notes |
+|---|---|---|
+| Store contract | `app/pumping/ScenarioStores.kt` (main) | `PumpingApp.scenario` is decided first in `onCreate`. When non-null, `db`, `settings` and observability use the scenario's files, and reminders and feeding reminders are built with `systemEffects = false`. |
+| Hook | `src/guiScenario/.../scenario/ScenarioHook.kt`; stub in `src/noGuiScenario` | Returns stores only when the process name ends in `:scenario`. Folder: `noBackupFiles/scenarios/<id>/` (`tracking.db`, `settings.preferences_pb`, `ready.json`, and `nobackup/` for journals). Shared preferences are prefixed `scenario-<id>-`. |
+| Inert reminders | `Reminders(context, systemEffects)`, `FeedingReminders(context, systemEffects)` | With effects off, state is still computed in the scenario's own settings. Channels, alarms (including cancelling) and notifications are never touched. |
+| Bridges | `syncSettingsPageSource`, `syncDeviceNameSource`, `syncConsentSource`, `developmentLaunchers`; Root | Each returns "unavailable" in the scenario process. Root hides the sync runtime rows and the playground and gallery; Conflict review remains. |
+| Chooser | `ScenarioChooserActivity` (normal process) | Settings → Development → **Pumping Synthetic Scenarios**. Lists the scenarios with Open and Reset. Before selecting a scenario or deleting its folder, it stops the package's own `:scenario` process. |
+| Host | `ScenarioActivity` (`android:process=":scenario"`) | The real `PumpingRoot` under the scenario banner. The scenario is prepared once (marker `ready.json`). **Reset** returns to the chooser, which deletes and reopens it. **Exit** (or Back at the top level) finishes and ends the process. |
+| Manifest | `src/guiScenario/AndroidManifest.xml` | Added only to the GUI debug variant (`addStaticManifestFile`) |
+
+**Anchor:** day 0 is **yesterday** at preparation time, so every record is in the past. The anchor is recorded in
+`ready.json` and shown in the chooser. Reset regenerates against the current date.
+
+**Known cosmetic limitation:** inside a scenario, the shell still applies its own status-bar inset below the
+banner, so a gap about the height of the status bar separates the banner from the header (seen on the S21).
+
+**Interrupted preparation:** a scenario stopped while being prepared shows "Preparing this scenario failed" the next
+time it opens. Reset starts it again.
 
 ## 3. CP1 full tracking dataset (baseline): coverage matrix
 
@@ -218,7 +240,8 @@ whatever the engine produces; each scenario asserts the expected kind, summary a
 | CP | Status |
 |---|---|
 | 0 | This document; owner 1.6.38 review recorded in the backlog and standards |
-| 1–4 | Pending |
+| 1 | Scenario host, chooser, inert reminders and the full dataset (`full-ml`, `full-oz`); tests `FullTrackingDatasetTest`, `ScenarioIsolationTest`, `ScenarioBoundaryTest` |
+| 2–4 | Pending |
 
 ## 8. Owner guide
 
