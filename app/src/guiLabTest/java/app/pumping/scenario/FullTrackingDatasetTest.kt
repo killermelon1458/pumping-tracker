@@ -57,39 +57,12 @@ class FullTrackingDatasetTest {
         return Triple(repo, settings, FullTrackingDataset.generate(repo, settings, FullTrackingDataset.Options(anchor, zone, unit)))
     }
 
-    /** Content comparison independent of the repository's random bag and movement IDs (bags by number). */
-    private suspend fun projection(repo: Repository): List<String> {
-        val bags = repo.dao.allBags()
-        val number = bags.associate { it.id to it.number }
-        return buildList {
-            repo.dao.allSessions().sortedBy { it.id }.forEach { add(it.toString()) }
-            repo.dao.allPhases().sortedBy { it.id }.forEach { add(it.toString()) }
-            repo.dao.allPumpProfiles().sortedBy { it.id }.forEach { add(it.toString()) }
-            repo.feeding.allFormulas().sortedBy { it.id }.forEach { add(it.copy(updated = 0).toString()) } // archiving stamps the clock
-            repo.feeding.allFeedings().sortedBy { it.id }.forEach { add(it.copy(created = 0, updated = 0).toString()) }
-            bags.forEach { add(it.copy(id = "#${it.number}", originId = "").toString()) }
-            repo.dao.allMovements().map { "move #${number[it.bagId]} ${it.time} ${it.kind} ${it.delta} ${it.notes} ${it.oldLocation} ${it.newLocation}" }
-                .sorted().forEach(::add)
-            repo.feeding.allWithdrawals().map { "withdrawal ${it.id} ${it.feedingId} #${it.bagNumber} ${it.amount} ${it.time}" }
-                .sorted().forEach(::add)
-            repo.dao.deletions().filter { it.kind in listOf("session", "feeding") }.map { "deleted ${it.kind} ${it.id}" }.sorted().forEach(::add)
-            add(repo.db.syncDao().currentJourney().toString())
-        }
-    }
-
-    private fun assertSame(expected: List<String>, actual: List<String>) {
-        val missing = expected - actual.toSet()
-        val extra = actual - expected.toSet()
-        assertTrue("missing: ${missing.take(3)}\nextra: ${extra.take(3)}", missing.isEmpty() && extra.isEmpty())
-        assertEquals(expected.size, actual.size)
-    }
-
     @Test fun deterministicForTheSameAnchor() = runBlocking {
         val (a, _, ra) = generated()
         val (b, _, rb) = generated()
         assertEquals(ra.sessions, rb.sessions)
         assertEquals(ra.feedings, rb.feedings)
-        assertSame(projection(a), projection(b))
+        assertSameRecords(recordProjection(a), recordProjection(b))
     }
 
     @Test fun recordsAreValidLinkedAndRaiseNoReview() = runBlocking {
@@ -173,7 +146,7 @@ class FullTrackingDatasetTest {
         val (ml, _, _) = generated("mL")
         val (oz, settings, _) = generated("oz")
         assertEquals("oz", settings.settings.first().displayUnit)
-        assertSame(projection(ml), projection(oz))
+        assertSameRecords(recordProjection(ml), recordProjection(oz))
     }
 
     @Test fun nativeBackupRoundTripKeepsEveryRecordAndLink() = runBlocking {
@@ -181,6 +154,6 @@ class FullTrackingDatasetTest {
         val text = Backup(repo, settings).export()
         val (target, targetSettings) = store()
         Backup(target, targetSettings).import(text)
-        assertSame(projection(repo), projection(target))
+        assertSameRecords(recordProjection(repo), recordProjection(target))
     }
 }
