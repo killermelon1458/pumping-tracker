@@ -316,7 +316,7 @@ Conflict review itself is practised in **Settings → Development → Pumping Sy
 | 1 | Scenario host, chooser, inert reminders and the full dataset (`full-ml`, `full-oz`); tests `FullTrackingDatasetTest`, `ScenarioIsolationTest`, `ScenarioBoundaryTest` |
 | 2 | Six conflict sets on real engine output (§4.1); `ConflictScenariosTest` |
 | 3 | `TwoPeerExerciseTest` passed. LAN harness: S7 → S21 passed; the reverse direction and backlog mode failed (§5.1) |
-| 4 | Pending |
+| 4 | Qualified 1.6.40-gui (67) on the S21 (API 34) and S7 (API 26): upgrade byte-identical; chooser through Settings; full history prepared from scratch; conflict sets as expected; ordinary store bytes and alarms unchanged after four scenarios. Release boundary: only the stub in release and primary builds. 1.6.39-gui (66) superseded by PT-0044 (interrupted preparation), fixed |
 
 ## 8. Owner guide
 
@@ -328,7 +328,7 @@ ordinary development build and every release build contain none of them.
 
 1. **Open the chooser:** Settings → **Development** → **Pumping Synthetic Scenarios**.
 2. **Choose a scenario and tap Open.** The app starts in a separate store.
-   - **The first open prepares the records.** "Preparing synthetic records…" takes a few seconds on a recent phone
+   - **The first open prepares the records.** "Preparing synthetic records…" takes about a minute on a recent phone
      and about 3 minutes for the full history on an Android 8 phone.
    - Leaving during preparation is safe: the next Open starts it again.
    - A banner at the top reads **"Synthetic scenario · <name>"** while you are in it.
