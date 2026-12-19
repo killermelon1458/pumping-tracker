@@ -328,12 +328,15 @@ ordinary development build and every release build contain none of them.
 
 1. **Open the chooser:** Settings → **Development** → **Pumping Synthetic Scenarios**.
 2. **Choose a scenario and tap Open.** The app starts in a separate store.
+   - **The first open prepares the records.** "Preparing synthetic records…" takes a few seconds on a recent phone
+     and about 3 minutes for the full history on an Android 8 phone.
+   - Leaving during preparation is safe: the next Open starts it again.
    - A banner at the top reads **"Synthetic scenario · <name>"** while you are in it.
    - **Your records are not shown or changed.** Reminders and notifications stay off. Synchronization is off.
    - The Development section is hidden.
 3. **Use the app normally.** Your changes stay in that scenario, also after you leave.
 4. **Tap Exit in the banner** to return to the chooser. The scenario process ends.
-5. **Tap Reset** (in the banner, or on a scenario's card) to restore that scenario to its prepared state.
+5. **Tap Reset** (in the banner, or on a scenario's card) to prepare that scenario afresh and open it.
 
 ### 8.2 The scenarios
 
