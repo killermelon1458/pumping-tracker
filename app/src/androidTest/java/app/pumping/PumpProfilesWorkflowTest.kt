@@ -16,9 +16,7 @@ class PumpProfilesWorkflowTest {
     @Before fun reset()=runBlocking{app().db.clearAllTables();app().settings.string("unit","oz")}
     private fun profiles()=runBlocking{app().repository.dao.allPumpProfiles()}
     private fun manage(){
-        compose.onNodeWithText("Profile").performClick()
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("My Pumps"))
-        compose.onNodeWithText("My Pumps").performClick()
+        compose.openSettingsRow("pumps")
     }
     private fun closed()=compose.waitUntil(15000){compose.onAllNodesWithTag("editor-header").fetchSemanticsNodes().isEmpty()}
     private fun editSession(id:String){

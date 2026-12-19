@@ -226,7 +226,7 @@ Every option stays available, and none is a final default:
   - the component gallery;
   - synchronization relocated intact, then refined;
   - the remaining Profile functions.
-  Profile stays as "OG Profile". Status: [SETTINGS_MIGRATION.md](SETTINGS_MIGRATION.md).
+  Profile stayed as "OG Profile" until followup 17 CP3 retired it. Status: [SETTINGS_MIGRATION.md](SETTINGS_MIGRATION.md).
   - No silent engine fixes.
 - **Later, each separately authorized:** the real tracking/log screens and forms; tab visibility/order. (Profile removal: followup 17.)
 - **Separate release blockers:** PT-0032, F-Droid source-build provenance, legal finalization and release qualification.

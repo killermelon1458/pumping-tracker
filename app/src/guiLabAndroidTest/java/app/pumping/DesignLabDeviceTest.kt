@@ -84,7 +84,7 @@ class DesignLabDeviceTest {
     /** Real shell: every tab offers Settings in its existing header row (no extra row). */
     @Test fun everyTabOffersSettingsInItsHeaderRow() {
         for ((tab, label) in listOf("tab-pump" to "Last pump", "tab-feeding" to "Last feed", "tab-stash" to "Stash",
-            "tab-stats" to "-day streak", "tab-profile" to "Profile")) {
+            "tab-stats" to "-day streak")) {
             node(tab).performClick(); compose.waitForIdle()
             val text = compose.onNode(hasText(label, substring = label.startsWith("-")) and !hasClickAction()).getBoundsInRoot()
             val gear = node("settings-entry").assertIsDisplayed().getBoundsInRoot()
@@ -114,20 +114,18 @@ class DesignLabDeviceTest {
         assertTrue("light surface hidden while dark", compose.onAllNodesWithTag("light-group", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         runCatching { node("appearance-back").performClick() }; compose.waitForIdle()
         tap("settings-pumps"); shot("settings-opens-existing-feature")
-        // System Back goes to the focused window: the existing feature's sheet closes, Settings stays.
+        // System Back closes the hosted feature page (followup 17: it renders inside Settings); Settings stays.
         androidx.test.espresso.Espresso.pressBack(); compose.waitForIdle()
         node("settings").assertIsDisplayed()
         tap("settings-back")
         node("tab-stash").assertIsDisplayed()
-        node("tab-profile").performClick(); compose.waitForIdle()
-        // Profile is a lazy list: scroll it until the Appearance row is composed.
-        compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().indices.forEach { i ->
-            runCatching { compose.onAllNodes(hasScrollToNodeAction())[i].performScrollToNode(hasTestTag("profile-appearance")) } }
-        compose.waitForIdle()
-        tap("profile-appearance"); node("theme-group").assertIsDisplayed(); shot("profile-routes-to-appearance")
+        assertTrue("the Profile tab is retired (followup 17)", compose.onAllNodesWithTag("tab-profile").fetchSemanticsNodes().isEmpty())
+        // Profile is the first Settings row; its journey editor is a nested detail with Back to Profile.
+        tap("settings-entry"); tap("settings-profile"); tap("profile-journey"); node("journey-back").assertIsDisplayed(); shot("profile-journey")
+        tap("journey-back"); node("profile-journey").assertIsDisplayed(); shot("profile")
         androidx.test.espresso.Espresso.pressBack(); compose.waitForIdle()
         if (compose.onAllNodesWithTag("settings", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()) tap("settings-back")
-        node("tab-profile").assertIsDisplayed()
+        node("tab-stash").assertIsDisplayed()
     }
 
     /** Settings → Development → Component gallery: every family, in the app's appearance; Back returns to Settings. */
@@ -182,7 +180,7 @@ class DesignLabDeviceTest {
         assertTrue(compose.onAllNodesWithTag("design-lab").fetchSemanticsNodes().isEmpty())
         node("settings").assertIsDisplayed()
         tap("settings-back")
-        node("tab-profile").performClick(); compose.waitForIdle()
+        node("tab-stats").performClick(); compose.waitForIdle()
         node("tab-pump").performClick()
         shot("back-to-tabs")
     }

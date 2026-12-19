@@ -128,7 +128,7 @@ Columns: **Owner** = owner tablet observation of 1.6.37-gui (2026-12-18). **Targ
 | Synchronization (+ nested: pairing, advanced) | activity | Fails | CP8 | Open |
 | Conflict review | sheet `sync`, Back top-right | Fails; Back top-right | CP8 hosting + top-left Back; redesign deferred | Open |
 | Component gallery, Tracking playground, Synthetic Sync, Transport Lab | dev overlays/activities | n/a | keep (development-only) | Not a release route |
-| OG Profile / Profile tab | tab | n/a | CP3 removal | — |
+| OG Profile / Profile tab | tab | n/a | CP3: removed after parity proof (`formerProfileInventoryRemainsInSettingsWithTheSameHandlers`) | Done |
 
 **Compact behavior to verify for every row:** list → page → nested detail and Back in the same order; font 1.0, 1.3, 1.5
 and 2.0 fallbacks; rotation restoring the same page and nested route.
@@ -140,7 +140,7 @@ and 2.0 fallbacks; rotation restoring the same page and nested route.
     with top-left Back to Profile. The form uses `FormDraft`, `SaveGuard` and the leave guard. Same fields, the same
     default (start: saved, else today), the same accepted values (ISO dates, goal strictly after start; the name is not
     trimmed) and the same save (`saveSharedJourney`, a synchronized record). Invalid dates now show a field message
-    instead of the former error dialog. The Stats goal entry and the old Profile tab open the same `JourneyForm`;
+    instead of the former error dialog. The Stats goal entry opens the same `JourneyForm` (the Profile tab was retired in CP3);
     `GoalEditor` was removed (one implementation).
   - **This device:** the **synchronization device name**, the same setting as Settings → Synchronization → This device:
     read from the runtime's options and written by `TrackingSyncRuntime.nameDevice` through `SyncDeviceNameBridge`
@@ -152,6 +152,19 @@ and 2.0 fallbacks; rotation restoring the same page and nested route.
 - Tests: `ProfilePageTest` (order, nested editor beside the list, validation, exact save, default start, discard, device
   name autosave through the runtime validation, no-runtime explanation); visual `settings-profile-expanded-dark`,
   `settings-journey-expanded-light-linen` (candidates).
+
+## 4.2 Profile tab retirement (CP3)
+
+- The bottom bar is **Pump, Feeding, Stash, Stats**. `ProfileScreen` and the Settings → Comparison → OG Profile row are
+  removed; the remaining shared editor lives in `SettingsDetail.kt`. Nothing the tab offered was lost: the frozen
+  inventory (SETTINGS_MIGRATION.md §2) is reachable from Settings with the same handlers, and the parity test asserts
+  every former handler and sheet against the source.
+- **Upgrades and restored state:** the tab selection is instance state only (no stored preference). A saved selection of
+  the retired ID `profile` (`RETIRED_DESTINATION_PROFILE`, never reused) renders and selects the first destination,
+  Pump (`RetiredDestinationTest`). A fresh launch after an upgrade starts on Pump as before.
+- Both build identities: the primary and GUI instrumentation suites navigate through Settings
+  (`androidTest/.../SettingsNavigation.kt`: `openSettings`, `openSettingsRow`, `closeSettings`); the tests were
+  rewritten to the new route rather than deleted. Synchronization has one route (Settings → Synchronization).
 
 ## 5. Deferred, with owner approval to defer (not release-cleared by deferral)
 

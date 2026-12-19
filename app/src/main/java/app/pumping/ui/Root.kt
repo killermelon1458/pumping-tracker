@@ -143,15 +143,6 @@ fun PumpingRoot(vm: PumpViewModel) {
                 }
             }
         },
-        ShellDestination(DESTINATION_PROFILE, "Profile", { Icon(Icons.Outlined.Person, "Profile") }) { scope ->
-            Column {
-                conflictsOnly()
-                Box(Modifier.weight(1f)) {
-                    ProfileScreen(vm, s, requestNotification, { sheet = it }, headerTrailing = { scope.SettingsAction() },
-                        openAppearance = { scope.openSettings(APPEARANCE_PAGE) })
-                }
-            }
-        },
     )
     // Read the once-a-second clock only through a derived label: reading `now` here directly recomposed the whole root
     // (shell, tabs and Settings sections) every second, which showed as scroll jank (followup 16 CP7 bisect).
@@ -163,7 +154,6 @@ fun PumpingRoot(vm: PumpViewModel) {
         open = { sheet = it },
         // Settings rows host these sheets as pages (detail pane on wide windows), not as a full-window overlay.
         sheet = { id, close -> SettingsSheet(vm, s, id, requestNotification, close) },
-        profile = { shell.select(DESTINATION_PROFILE) },
         prefs = prefs,
         backupPage = { onBack -> BackupPage(vm, onBack) },
         diagnosticsPage = { onBack -> DiagnosticsPage(vm, onBack) },
@@ -171,7 +161,7 @@ fun PumpingRoot(vm: PumpViewModel) {
         legal = { context.startActivity(legalDocumentsIntent(context)) },
         devTools = devTools,
         designLab = if (designLabAvailable) ({ entry: String -> designLab = entry }) else null,
-        // The same activity, controller and authorization as Profile's Synchronization button (followup 16 CP4).
+        // The same activity, controller and authorization as the former Profile Synchronization button (followup 16 CP4).
         sync = SettingsSyncRows(BuildConfig.TRACKING_SYNC, syncLabel, conflicts.size) {
             context.startActivity(trackingSyncIntent(context))
         },
@@ -294,18 +284,21 @@ const val DESTINATION_PUMP = "pump"
 const val DESTINATION_FEEDING = "feeding"
 const val DESTINATION_STASH = "stash"
 const val DESTINATION_STATS = "stats"
-const val DESTINATION_PROFILE = "profile"
+/**
+ * Retired destination ID (followup 17 CP3): the Profile tab was removed and its functions live in Settings → Profile
+ * and the other Settings pages. Never reuse this ID. A saved selection of it falls back to the first destination (Pump).
+ */
+const val RETIRED_DESTINATION_PROFILE = "profile"
 
 
 /**
  * Everything the Settings rows need from the app, so the section builder stays a plain function (tests pass fakes).
- * Every handler is the one Profile ("OG Profile") uses; Settings duplicates access only.
+ * Every handler is the one the former Profile tab used (followup 16 parity; the tab was retired in followup 17).
  */
 class PumpingSettingsHooks(
     val open: (String) -> Unit = {},
     /** Renders an existing Settings sheet as a Settings page; null (tests) opens it through [open] instead. */
     val sheet: (@Composable (id: String, close: () -> Unit) -> Unit)? = null,
-    val profile: () -> Unit = {},
     val prefs: PreferenceActions? = null,
     val backupPage: (@Composable (onBack: (() -> Unit)?) -> Unit)? = null,
     val diagnosticsPage: (@Composable (onBack: (() -> Unit)?) -> Unit)? = null,
@@ -321,16 +314,16 @@ class PumpingSettingsHooks(
 )
 
 /**
- * Synchronization entry points, shared with Profile: [runtime] is true when the build includes the tracking
+ * Synchronization entry points (formerly also on the Profile tab): [runtime] is true when the build includes the tracking
  * synchronization activity ([openActivity] starts it); otherwise only conflict review exists. [status] is the same real
  * label as the header pill (null before the runtime reports), never an invented metric.
  */
 class SettingsSyncRows(val runtime: Boolean, val status: String?, val conflicts: Int, val openActivity: () -> Unit)
 
 /** Compatibility overload for callers that predate [PumpingSettingsHooks]. */
-fun pumpingSettingsSections(s: Settings, open: (String) -> Unit, profile: () -> Unit, designLab: ((String) -> Unit)?,
+fun pumpingSettingsSections(s: Settings, open: (String) -> Unit, designLab: ((String) -> Unit)?,
                             sync: SettingsSyncRows? = null) =
-    pumpingSettingsSections(s, PumpingSettingsHooks(open, profile = profile, designLab = designLab, sync = sync))
+    pumpingSettingsSections(s, PumpingSettingsHooks(open, designLab = designLab, sync = sync))
 
 /**
  * Pumping's Settings rows (the shell adds Display → Appearance first): every Profile feature, grouped by purpose
@@ -388,9 +381,6 @@ fun pumpingSettingsSections(s: Settings, h: PumpingSettingsHooks) = buildList {
         SettingsEntry("legal", "Terms & Privacy", "Terms of Service and Privacy Policy", Icons.Outlined.Gavel, Accent.NEUTRAL, action = h.legal),
         SettingsEntry("share", "Share Pumping", null, Icons.Outlined.Share, Accent.NEUTRAL, action = h.share),
     ), footer = h.footer))
-    add(SettingsSection("Comparison", listOf(
-        SettingsEntry("og-profile", "OG Profile", "The original Profile tab, kept for comparison", Icons.Outlined.Person, Accent.NEUTRAL, action = h.profile),
-    )))
     val dev = buildList {
         h.designLab?.let { lab ->
             add(SettingsEntry("gallery", "Component gallery", "Every shared component and state, in the current appearance",

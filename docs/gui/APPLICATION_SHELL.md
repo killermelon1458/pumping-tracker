@@ -41,7 +41,7 @@ The shell (`AppShell`) contains nothing specific to pumping.
   No row is added to any screen.
 
 **Screens not yet migrated:**
-- Pump, Feeding, Stash, Stats, Profile and their editors keep their 1.6.32 colors through `currentScreensColorScheme`. Dark and Standard light are identical to 1.6.32, which is tested.
+- Pump, Feeding, Stash, Stats (the Profile tab was retired in followup 17) and their editors keep their 1.6.32 colors through `currentScreensColorScheme`. Dark and Standard light are identical to 1.6.32, which is tested.
 - Linen, Mist and Paper replace only their surface family.
 - Shared components (Settings) use the full foundation theme.
 
@@ -66,7 +66,6 @@ the route-parity matrix are in [SETTINGS_MIGRATION.md](SETTINGS_MIGRATION.md) §
 | Data | Backup & restore (page hosting the existing `BackupControls`) |
 | Diagnostics | Diagnostics (page hosting the existing `ObservabilityControls`) |
 | About | Privacy & About · Terms & Privacy · Share Pumping · version footer |
-| Comparison | OG Profile (selects the original Profile tab, which stays intact) |
 | Development | Component gallery · Tracking playground (GUI debug); Synthetic Sync · Transport Lab (debug, when present) |
 
 `SettingsEntry` rows are a page, an action or an inline switch (exactly one).

@@ -22,7 +22,7 @@ class ObservabilityWorkflowTest {
         app.observability.setAnalytics(true)
         app.observability.clear(Stream.DIAGNOSTICS)
         app.observability.clear(Stream.CONNECTIONS)
-        compose.onNodeWithText("Profile").performClick()
+        compose.openSettingsRow("diagnostics")
         compose.onNodeWithTag("Debug mode").assertIsOff()
         compose.onNodeWithTag("Collect connection analytics").assertIsOn()
         compose.onNodeWithTag("Debug mode").performClick().assertIsOn()

@@ -70,10 +70,9 @@ class BetaIdentityWorkflowTest {
 
     @Test
     fun profileDisplaysDevelopmentVersion() {
-        compose.onNodeWithText("Profile").performClick()
+        compose.openSettings() // the former Profile footer is the Settings → About footer (followup 17)
         val version = "Pumping ${BuildConfig.VERSION_NAME} · Local-first · Free · No ads"
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(version))
-        compose.onNodeWithText(version).assertIsDisplayed()
+        compose.onNodeWithText(version, substring = true).performScrollTo().assertIsDisplayed()
     }
 
     @Test

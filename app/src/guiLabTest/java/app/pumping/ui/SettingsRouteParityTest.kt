@@ -45,7 +45,7 @@ class SettingsRouteParityTest {
     private val opened = mutableListOf<String>()
     private var activityStarts = 0
 
-    private fun settings(sync: SettingsSyncRows) = shell { pumpingSettingsSections(Settings(), { opened += it }, {}, null, sync) }
+    private fun settings(sync: SettingsSyncRows) = shell { pumpingSettingsSections(Settings(), { opened += it }, null, sync) }
 
     private fun shell(lead: @androidx.compose.runtime.Composable () -> List<app.pumping.ui.shell.SettingsSection> = { emptyList() },
                       sections: @androidx.compose.runtime.Composable () -> List<app.pumping.ui.shell.SettingsSection>) {
@@ -74,7 +74,7 @@ class SettingsRouteParityTest {
     private fun fullSettings() {
         val prefs = PreferenceActions(store) { block -> kotlinx.coroutines.runBlocking { block() } }
         val hooks = PumpingSettingsHooks(
-                open = { opened += it }, profile = { actions += "profile" }, prefs = prefs,
+                open = { opened += it }, prefs = prefs,
                 backupPage = { Text("backup page body") }, diagnosticsPage = { Text("diagnostics page body") },
                 share = { actions += "share" }, legal = { actions += "legal" },
                 devTools = listOf("Pumping Synthetic Sync" to { actions += "synthetic" }),
@@ -94,8 +94,9 @@ class SettingsRouteParityTest {
             "sync-review" to "sync", "privacy" to "privacy")
         sheets.forEach { (row, _) -> tap("settings-$row") }
         assertEquals(sheets.map { it.second }, opened)
-        listOf("legal", "share", "og-profile", "sync", "dev-pumping-synthetic-sync").forEach { tap("settings-$it") }
-        assertEquals(listOf("legal", "share", "profile", "sync-activity", "synthetic"), actions)
+        listOf("legal", "share", "sync", "dev-pumping-synthetic-sync").forEach { tap("settings-$it") }
+        assertEquals(listOf("legal", "share", "sync-activity", "synthetic"), actions)
+        compose.onNodeWithTag("settings-og-profile").assertDoesNotExist() // retired comparison shortcut (followup 17 CP3)
         tap("settings-backup"); compose.onNodeWithText("backup page body").assertExists()
     }
 
@@ -112,23 +113,28 @@ class SettingsRouteParityTest {
         assertNotEquals(Settings().intervals, after.intervals)
     }
 
-    /** Profile calls the same shared functions; every sheet Profile opens is reachable from Settings; no Delete-all. */
-    @Test fun profileAndSettingsShareHandlersAndOfferNoDeleteAll() {
+    /**
+     * Followup 17 CP3: the Profile tab is retired. The frozen inventory of what it offered (SETTINGS_MIGRATION.md §2,
+     * taken from ProfileScreen at 94046ee/bb667a4) must stay reachable from Settings with the same handlers; no Delete-all.
+     */
+    @Test fun formerProfileInventoryRemainsInSettingsWithTheSameHandlers() {
         val ui = listOf(File("src/main/java/app/pumping/ui"), File("app/src/main/java/app/pumping/ui")).first { it.isDirectory }
-        val profile = File(ui, "ProfileScreen.kt").readText().substringBefore("fun GoalEditor")
         val root = File(ui, "Root.kt").readText()
-        val settings = root.substringAfter("fun pumpingSettingsSections(s: Settings, h: PumpingSettingsHooks)").substringBefore("/** Pumping's product identity") +
-            File(ui, "SettingsPages.kt").readText().substringAfter("fun ProfilePage")
-        listOf("prefs.inputUnit", "prefs.displayUnit", "prefs.clock24", "prefs::deepFreezer", "prefs::intervals", "shareIntent()",
-            "legalDocumentsIntent(context)", "developmentLaunchers(context)", "BackupControls(vm)", "ObservabilityControls(vm)")
-            .forEach { assertTrue("Profile uses $it", it in profile) }
-        listOf("shareIntent()", "legalDocumentsIntent(context)", "developmentLaunchers(context)", "BackupPage(vm", "DiagnosticsPage(vm",
-            "PreferenceActions(vm.store, vm::launch)").forEach { assertTrue("Settings uses $it", it in root) }
-        val profileSheets = Regex("""open\("(\w+)"\)""").findAll(profile).map { it.groupValues[1] }.toSet()
+        val pages = File(ui, "SettingsPages.kt").readText()
+        val settings = root.substringAfter("fun pumpingSettingsSections(s: Settings, h: PumpingSettingsHooks)").substringBefore("/** Pumping's product identity")
+        // Handlers the Profile tab called, now called by Settings (Root wiring or the Settings pages).
+        listOf("prefs.inputUnit", "prefs::displayUnit", "prefs.clock24", "prefs::intervals", "BackupControls(vm)", "ObservabilityControls(vm)")
+            .forEach { assertTrue("Settings pages use $it", it in pages) }
+        listOf("it::deepFreezer", "shareIntent()", "legalDocumentsIntent(context)", "developmentLaunchers(context)", "BackupPage(vm",
+            "DiagnosticsPage(vm", "PreferenceActions(vm.store, vm::launch)", "trackingSyncIntent(context)", "JourneyForm(", "ProfilePage(")
+            .forEach { assertTrue("Settings uses $it", it in root) }
+        // Every sheet the Profile tab opened.
+        val formerProfileSheets = setOf("goal", "reminderSettings", "feedingReminder", "storage", "pumps", "formulas", "parts", "savings", "privacy", "sync")
         val settingsSheets = (Regex("""open\("(\w+)"\)""").findAll(settings) + Regex("""sheetRow\("[\w-]+", "(\w+)"""").findAll(settings))
             .map { it.groupValues[1] }.toSet()
-        assertEquals("Profile sheets missing from Settings", emptySet<String>(), profileSheets - settingsSheets)
-        val pages = File(ui, "SettingsPages.kt").readText()
+        assertEquals("former Profile sheets missing from Settings", emptySet<String>(), formerProfileSheets - settingsSheets)
+        assertTrue("journey is a nested Profile page", "JOURNEY_SUB" in pages)
+        assertFalse("the Profile tab is gone", Regex("""ShellDestination\(\s*\w*PROFILE""").containsMatchIn(root))
         assertFalse(Regex("(?i)delete (all|every)").containsMatchIn(settings + pages))
     }
 
@@ -169,15 +175,15 @@ class SettingsRouteParityTest {
     }
 
     /** Both routes build the intent with the one function, and in this build it resolves to the declared activity. */
-    @Test fun bothRoutesUseOneIntentThatResolvesToTheSynchronizationActivity() {
+    @Test fun settingsUsesTheOneIntentThatResolvesToTheSynchronizationActivity() {
         val context = compose.activity
         val intent = trackingSyncIntent(context)
         assertEquals("app.pumping.sync.preview.TrackingSynchronizationActivity", intent.component?.className)
         if (BuildConfig.TRACKING_SYNC) assertNotNull(context.packageManager.resolveActivity(intent, 0))
         val ui = listOf(File("src/main/java/app/pumping/ui"), File("app/src/main/java/app/pumping/ui")).first { it.isDirectory }
-        val profile = File(ui, "ProfileScreen.kt").readText()
         val root = File(ui, "Root.kt").readText()
-        assertTrue(profile.contains("startActivity(trackingSyncIntent(context))") && profile.contains("open(\"sync\")"))
+        // The Profile tab (the second route) is retired in followup 17; Settings is now the only entry point.
+        assertFalse(File(ui, "SettingsDetail.kt").readText().contains("trackingSyncIntent"))
         assertTrue(root.contains("SettingsSyncRows(BuildConfig.TRACKING_SYNC") && root.contains("startActivity(trackingSyncIntent(context))"))
         assertEquals("no second synchronization activity", 1, Regex("TrackingSynchronizationActivity").findAll(root).count())
     }

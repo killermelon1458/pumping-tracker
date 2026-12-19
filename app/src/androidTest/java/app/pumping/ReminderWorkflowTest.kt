@@ -53,11 +53,7 @@ class ReminderWorkflowTest {
         val session = seed()
         runBlocking { app().reminders.enableAutomatic(app()) }
         compose.waitForIdle()
-        compose.onNodeWithText("Profile").performClick()
-        compose
-            .onNode(hasScrollToIndexAction())
-            .performScrollToNode(hasText("Reminders · every 180 min"))
-        compose.onNodeWithText("Reminders · every 180 min").performClick()
+        compose.openSettingsRow("reminders")
         compose.onNodeWithText("End of last pump").performScrollTo().performClick()
         compose.onNodeWithText("Save").performClick()
         compose.waitUntil(10000) {
@@ -70,6 +66,7 @@ class ReminderWorkflowTest {
             assertEquals(session.end + 180 * 60000L, app().settings.pumpAlarm.first().due)
             assertEquals(session, app().repository.dao.session(session.id))
         }
+        compose.closeSettings()
         compose.onNodeWithText("Pump").performClick()
         compose.onNodeWithText("ago · ended", substring = true).assertIsDisplayed()
         compose.activityRule.scenario.recreate()

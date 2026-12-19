@@ -114,7 +114,7 @@ This roadmap remains the product-level authority. The GUI work refines **Phase 2
 | Phase 2 item | Status |
 |---|---|
 | Upper-right Settings entry | **Implemented**: a gear on every tab's header row; 1.6.34-gui |
-| Profile management within Settings | **Partly implemented**. Followup 16 moved access to every Profile function into Settings (owner provisionally approved, 2026-12-18). Followup 17 adds a Profile category at the top of Settings and retires the Profile tab and OG Profile (authorized) |
+| Profile management within Settings | **Partly implemented**. Followup 16 moved access to every Profile function into Settings (owner provisionally approved, 2026-12-18). Followup 17 added a Profile category at the top of Settings (CP2) and retired the Profile tab and OG Profile (CP3, authorized) |
 | Adaptive Settings (every route and nested detail) | **In progress** (followup 17). Release blocker PT-0040; see gui/ADAPTIVE_SETTINGS.md |
 | Configurable tab visibility and order | **Not started**. Planned design in APPLICATION_SHELL.md; separate approval |
 | Shared navigation/settings/feature-registration conventions; product configuration | **Partly implemented**: `ui.shell` and `ui.foundation`, product identity and palette default. No module split yet, by design |

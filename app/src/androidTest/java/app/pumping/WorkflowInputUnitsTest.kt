@@ -58,16 +58,16 @@ class WorkflowInputUnitsTest {
         units("mL","oz","mL")
     }
     @Test fun profileChoicesSynchronizeOnlyTheirOwnWorkflowAndKeepDisplayIndependent() {
-        compose.onNodeWithText("Profile",substring=false).performClick()
-        fun choose(tag:String,unit:String) {
-            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag(tag))
-            compose.onNode(hasText(unit,substring=false) and hasAnyAncestor(hasTestTag(tag))).performClick()
+        compose.openSettingsRow("units")
+        fun choose(key:String,unit:String) {
+            compose.onNodeWithTag("units-$key-$unit").performScrollTo().performClick()
             compose.waitForIdle()
         }
-        choose("pumpingInputUnit","mL");choose("stashInputUnit","mL");choose("display-units","mL")
+        choose("pumpingInputUnit","mL");choose("stashInputUnit","mL");choose("display","mL")
         units("mL","oz","mL","mL")
         choose("feedingInputUnit","mL");choose("pumpingInputUnit","oz")
         units("oz","mL","mL","mL")
+        compose.closeSettings()
         compose.onNodeWithText("Pump",substring=false).performClick();compose.onNodeWithText("Quick Log",substring=false).performClick();current("oz");cancel()
         feed();current("mL");toggle("oz");cancel();units("oz","oz","mL","mL")
     }

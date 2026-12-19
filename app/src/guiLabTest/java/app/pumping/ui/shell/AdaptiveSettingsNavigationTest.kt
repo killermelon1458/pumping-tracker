@@ -22,6 +22,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.unit.Density
 import app.pumping.ui.foundation.AppGroup
 import app.pumping.ui.foundation.AppPage
@@ -170,5 +171,25 @@ class AdaptiveSettingsNavigationTest {
         assertEquals(listOf(true, "items", "one"), listOf(restored.settingsOpen, restored.settingsPage, restored.settingsSub))
         restored.back(twoPane = true); assertEquals(null, restored.settingsSub)
         restored.back(twoPane = true); assertEquals(false, restored.settingsOpen)
+    }
+}
+
+/** Followup 17 CP3: a saved selection of a retired destination (the Profile tab) falls back to the first destination. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w411dp-h891dp")
+class RetiredDestinationTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun aSavedRetiredDestinationOpensTheFirstDestination() {
+        compose.setContent {
+            val state = androidx.compose.runtime.remember { ShellState(app.pumping.ui.RETIRED_DESTINATION_PROFILE) }
+            AppShell(ShellIdentity("Synthetic", ProductPalette.PINK), listOf(
+                ShellDestination(app.pumping.ui.DESTINATION_PUMP, "Pump", { Icon(Icons.Outlined.Star, "Pump") }) { Text("Pump body", Modifier.testTag("pump-body")) },
+                ShellDestination(app.pumping.ui.DESTINATION_STATS, "Stats", { Icon(Icons.Outlined.Info, "Stats") }) { Text("Stats body") },
+            ), state, AppearanceController(AppearanceChoice(), {}, {}, {}), emptyList())
+        }
+        compose.onNodeWithTag("pump-body").assertExists()
+        compose.onNodeWithTag("tab-pump").assertIsSelected()
+        compose.onNodeWithTag("tab-profile").assertDoesNotExist()
     }
 }

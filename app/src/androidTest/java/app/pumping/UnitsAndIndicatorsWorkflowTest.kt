@@ -177,19 +177,18 @@ class UnitsAndIndicatorsWorkflowTest {
         compose.onNodeWithText("Quick Log").performClick()
         compose.onNodeWithTag("Volume (mL)").assertExists()
         compose.onNodeWithText("Cancel").performClick()
-        compose.onNodeWithText("Profile").performClick()
-        scroll(hasTestTag("display-units"))
-        compose.onNode(hasText("mL") and hasAnyAncestor(hasTestTag("display-units"))).performScrollTo().performClick()
+        compose.openSettingsRow("units")
+        compose.onNodeWithTag("units-display-mL").performScrollTo().performClick()
         compose.waitUntil(10000) { runBlocking { app().settings.settings.first().displayUnit == "mL" } }
         runBlocking { assertEquals("mL", app().settings.settings.first().pumpingInputUnit) }
-        scroll(hasTestTag("pumpingInputUnit"))
-        compose.onNode(hasText("oz") and hasAnyAncestor(hasTestTag("pumpingInputUnit"))).performScrollTo().performClick()
+        compose.onNodeWithTag("units-pumpingInputUnit-oz").performScrollTo().performClick()
         compose.waitForIdle()
         runBlocking {
             assertEquals("oz", app().settings.settings.first().pumpingInputUnit)
             assertEquals("mL", app().settings.settings.first().displayUnit)
             assertEquals(canonical, app().repository.dao.allSessions().single().volume)
         }
+        compose.closeSettings()
         compose.onNodeWithText("Pump").performClick()
         val id = runBlocking { app().repository.dao.allSessions().single().id }
         scroll(hasTestTag("session-$id"))

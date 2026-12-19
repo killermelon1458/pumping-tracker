@@ -51,8 +51,7 @@ class LegacySafWorkflowTest {
     }
 
     private fun press(label: String) {
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
-        compose.onNodeWithText(label).performClick()
+        compose.onNodeWithText(label).performScrollTo().performClick()
     }
 
     private fun waitFor(label: String) =
@@ -100,7 +99,7 @@ class LegacySafWorkflowTest {
                 c.getLong(c.getColumnIndexOrThrow(android.provider.OpenableColumns.SIZE))
             }
         val before = runBlocking { app.repository.dao.allSessions().size }
-        compose.onNodeWithText("Profile").performClick()
+        compose.openSettingsRow("backup")
         val cancelled = intercept(Intent.ACTION_OPEN_DOCUMENT, null)
         try {
             press("Import backup (.pumping or JSON)")

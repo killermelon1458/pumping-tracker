@@ -78,10 +78,9 @@ class BreastfeedingContextWorkflowTest {
         }
         instrumentation.addMonitor(monitor)
         try {
-            compose.onNodeWithText("Profile").performClick()
+            compose.openSettingsRow("backup")
             val label="Import backup (.pumping or JSON)"
-            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
-            compose.onNodeWithText(label).performClick()
+            compose.onNodeWithText(label).performScrollTo().performClick()
             compose.waitUntil(15000) { compose.onAllNodesWithText("Import native backup?").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Import",substring=false).performClick()
             compose.waitUntil(15000) { runBlocking { app().repository.dao.session(original.id) } != null }

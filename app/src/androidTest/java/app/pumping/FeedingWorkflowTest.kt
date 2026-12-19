@@ -51,8 +51,9 @@ class FeedingWorkflowTest {
     private fun stored()=runBlocking{app().repository.feeding.allFeedings()}
     private fun edit(f:Feeding){tab();compose.onNodeWithTag("feeding-history").performScrollToNode(hasTestTag("feeding-${f.id}"));compose.onNodeWithTag("feeding-${f.id}").performClick();compose.waitUntil(10000){compose.onAllNodesWithTag("section-feeding-details").fetchSemanticsNodes().isNotEmpty()}}
     private fun cleanCancel(){compose.waitForIdle();compose.onNodeWithTag("editor-cancel").performClick();compose.onNodeWithText("Discard feeding changes?").assertDoesNotExist()}
-    @Test fun fiveTabsAndEmptyStandaloneFeedingAreUsable(){
-        for(label in listOf("Pump","Feeding","Stash","Stats","Profile"))compose.onNodeWithText(label,substring=false).assertExists()
+    @Test fun tabsAndEmptyStandaloneFeedingAreUsable(){
+        for(label in listOf("Pump","Feeding","Stash","Stats"))compose.onNodeWithText(label,substring=false).assertExists()
+        compose.onNodeWithTag("tab-profile").assertDoesNotExist() // retired in followup 17; its functions are in Settings
         tab();compose.onNodeWithText("Record your first feed").assertExists();feedingStats();compose.onNodeWithTag("feeding-daily-volume").assertTextContains("0 mL",substring=true);compose.onNodeWithTag("feeding-daily-count").assertTextContains("0 feedings")
         tab();compose.onNodeWithTag("log-feeding").performClick();compose.onNodeWithTag("Total consumed (mL)").assertExists();cleanCancel()
     }
@@ -87,7 +88,7 @@ class FeedingWorkflowTest {
         compose.waitUntil(10000){stored().isEmpty()};runBlocking{assertTrue(app().repository.dao.isDeleted("feeding",f.id))}
     }
     @Test fun formulaHistorySurvivesManagementRenameArchiveAndEditing(){
-        compose.onNodeWithText("Profile",substring=false).performClick();compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("My Formulas",substring=false));compose.onNodeWithText("My Formulas",substring=false).performClick();compose.onNodeWithText("Add formula").performClick()
+        compose.openSettingsRow("formulas");compose.onNodeWithText("Add formula").performClick()
         field("Formula name","Synthetic first formula");compose.onNodeWithText("Save",substring=false).performClick()
         compose.waitUntil(10000){runBlocking{app().repository.feeding.allFormulas().size==1} && compose.onAllNodesWithText("Add formula",substring=false).fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithText("Back",substring=false).performClick();open()
@@ -189,7 +190,7 @@ class FeedingWorkflowTest {
     @Test fun formulaRenameAndArchiveThroughUiKeepHistoricalLabel() {
         val p=FormulaProfile(name="Synthetic UI formula")
         runBlocking{app().repository.saveFormula(p);app().repository.saveFeeding(Feeding(start=System.currentTimeMillis()-60000,total=30000,source=FeedingSource.FORMULA,formulaProfileId=p.id))}
-        compose.onNodeWithText("Profile",substring=false).performClick();compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("My Formulas",substring=false));compose.onNodeWithText("My Formulas",substring=false).performClick();compose.onNodeWithText("Edit",substring=false).performClick()
+        compose.openSettingsRow("formulas");compose.onNodeWithText("Edit",substring=false).performClick()
         field("Formula name","Synthetic UI renamed");compose.onNodeWithText("Save",substring=false).performClick()
         compose.waitUntil(10000){compose.onAllNodesWithTag("formula-profile-${p.id}").fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithTag("formula-profile-${p.id}").assertTextContains("Synthetic UI renamed")
@@ -200,11 +201,7 @@ class FeedingWorkflowTest {
     @Test fun feedingReminderUiPersistsStartIntervalAndIsolatesPump() {
         val f=runBlocking{app().repository.saveFeeding(Feeding(start=System.currentTimeMillis()-600000,end=System.currentTimeMillis()-300000,total=30000))}
         val pump=runBlocking{app().settings.pumpAlarm.first()}
-        fun openReminderSettings() {
-            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Feeding reminders", substring = false))
-            compose.onNodeWithText("Feeding reminders", substring = false).performClick()
-        }
-        compose.onNodeWithText("Profile",substring=false).performClick()
+        fun openReminderSettings() = compose.openSettingsRow("feeding-reminders")
         openReminderSettings()
         field("Minutes after feeding starts","195")
         compose.onNodeWithTag("Automatic feeding reminders").performScrollTo().performClick();save()
@@ -278,13 +275,12 @@ class FeedingWorkflowTest {
         open();compose.onNode(hasTestTag("start-time") and hasAnyAncestor(hasTestTag("section-feeding-details"))).assertExists()
         compose.onNode(hasTestTag("Total consumed (mL)") and hasAnyAncestor(hasTestTag("section-feeding-source"))).assertExists();cleanCancel()
     }
-    @Test fun profileGroupsEquipmentAndKeepsPartsIndependent() {
-        compose.onNodeWithTag("tab-profile").performClick()
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Equipment and Supplies",substring=false))
-        compose.onNode(hasText("My Pumps",substring=false) and hasAnyAncestor(hasTestTag("equipment-supplies"))).performScrollTo().assertExists()
-        compose.onNode(hasText("My Formulas",substring=false) and hasAnyAncestor(hasTestTag("equipment-supplies"))).assertExists()
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Pump Parts Reminder",substring=false))
-        compose.onNode(hasText("Pump Parts Reminder",substring=false) and hasAnyAncestor(hasTestTag("pump-parts"))).performScrollTo().assertExists()
+    @Test fun settingsGroupsEquipmentAndKeepsPartsIndependent() {
+        compose.openSettings()
+        compose.onNodeWithText("Equipment",substring=false).performScrollTo().assertExists()
+        compose.onNodeWithTag("settings-pumps").performScrollTo().assertExists()
+        compose.onNodeWithTag("settings-formulas").performScrollTo().assertExists()
+        compose.onNodeWithTag("settings-parts").performScrollTo().assertExists()
     }
     @Test fun managePumpsCreatesAndRefreshesWithoutLosingPumpDraft() {
         compose.onNodeWithTag("tab-pump").performClick();compose.onNodeWithText("Quick Log",substring=false).performClick()

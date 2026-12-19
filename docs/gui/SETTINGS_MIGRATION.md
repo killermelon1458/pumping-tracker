@@ -4,7 +4,7 @@
 
 **What it is.**
 - A presentation and access change only. Data stores, business logic, reminder scheduling, backup code, synchronization runtime/authorization and legal text are shared, not duplicated.
-- The Profile tab stays, intact and functional, as **OG Profile**, the owner's comparison route. It is removed only after explicit owner approval.
+- The Profile tab stayed, intact and functional, as **OG Profile**, the owner's comparison route, until followup 17 CP3 retired it (owner-authorized, after parity proof; §5).
 
 **Not in this assignment** (each needs separate approval):
 - the real Pump/Feeding/Stash/Stats screens and log editors (visual and form migration);
@@ -92,7 +92,6 @@ Abbreviations:
 | Data | Backup & restore (page) |
 | Diagnostics | Diagnostics (page) |
 | About | Privacy & About · Terms & Privacy · Share Pumping · version footer |
-| Comparison | **OG Profile** (selects the original Profile tab) |
 | Development | Component gallery · Tracking playground (GUI development builds); Synthetic Sync and Transport Lab (debug builds where the activity exists) |
 
 **Rules:**
@@ -158,7 +157,7 @@ Every row of the §2 inventory is reachable from Settings with Profile's own han
   (same import preview, Merge/Replace safety, exports and confirmations). Their inner presentation is still the earlier
   cards: restyling data flows is a separate, later step (no wholesale form migration in this followup).
 - Every sheet Profile opens (`open("…")`) is opened by a Settings row; no general Delete-all exists anywhere.
-- The Profile tab is unchanged in content and handlers; Settings → Comparison → **OG Profile** selects it.
+- (Followup 16) The Profile tab was unchanged in content and handlers; Settings → Comparison → **OG Profile** selected it. Both were retired in followup 17 CP3.
 
 Tests (`SettingsRouteParityTest`): the matrix of rows to sheets and actions, inline preferences writing the same keys
 to a real isolated store, and a source check that Profile and Settings use the same functions and that Settings opens
@@ -193,8 +192,8 @@ every sheet Profile opens. Visual: `settings-root-full-dark` (whole list), `sett
 |---|---|---|---|
 | 0 | Canonical docs, adaptive standard, route inventory and matrix (docs only) | Done | `7cd9979` |
 | 1 | Shared adaptive Settings navigation, nested routes, leave guard, top-left Back; legacy sheets hosted in the detail pane | Done | `2d39ad8` |
-| 2 | Profile category (top of Settings): Journey & goal rebuilt; synchronization device name shared with Synchronization | Done | (CP2 commit) |
-| 3 | Retire the Profile tab and OG Profile after parity proof | Planned | |
+| 2 | Profile category (top of Settings): Journey & goal rebuilt; synchronization device name shared with Synchronization | Done | `88b7030` |
+| 3 | Retire the Profile tab and OG Profile after parity proof | Done | (CP3 commit) |
 | 4 | Storage durations and Savings assumptions on shared adaptive pages | Planned | |
 | 5 | My pumps and My formulas: compact rows, Add tile, direct optional details | Planned | |
 | 6 | Backup & restore emphasis, About without Save, Share link, polish | Planned | |

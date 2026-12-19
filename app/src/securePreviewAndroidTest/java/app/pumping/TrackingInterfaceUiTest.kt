@@ -48,12 +48,9 @@ class TrackingInterfaceUiTest {
             }
         }
         compose.waitUntil(10_000L) {
-            compose.onAllNodesWithTag("tab-profile").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+            compose.onAllNodesWithTag("tab-pump").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
-        compose.onNodeWithTag("tab-profile").performClick()
-        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Synchronization"))
-        compose.onNode(hasText("Synchronization") and hasClickAction())
-            .performSemanticsAction(SemanticsActions.OnClick)
+        compose.openSettingsRow("sync") // the Profile tab is retired (followup 17); Settings opens the same activity
         compose.waitUntil(10_000L) {
             compose.onAllNodesWithText("Enable synchronization and pair").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
