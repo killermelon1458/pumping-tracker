@@ -57,6 +57,8 @@ class SettingsVisualTest {
             footer = "Pumping 0.0.0 · Local-first · Free · No ads",
             profilePage = { onBack -> app.pumping.ui.ProfilePage(app.pumping.ui.JourneyActions({}, {}), journeySettings,
                 app.pumping.ui.FakeDeviceName("Synthetic tablet"), onBack) },
+            storagePage = { close -> app.pumping.ui.StoragePage(app.pumping.ui.FormActions({}, {}), Settings(), close) },
+            savingsPage = { close -> app.pumping.ui.SavingsPage(app.pumping.ui.FormActions({}, {}), Settings(savingsPerLiter = "12.50"), close) },
         )
     }
 
@@ -144,5 +146,23 @@ class SettingsVisualTest {
     @Test fun journeyNestedExpandedLightHarmony() {
         settings(AppearanceChoice(ThemeMode.LIGHT, GroupLayout.HYBRID, LightSurface.LINEN), page = "profile", sub = "journey")
         compose.verifyVisual("settings-journey-expanded-light-linen")
+    }
+
+    // Followup 17 CP4: Storage durations and Savings assumptions as shared pages (expanded beside the list; compact).
+    @Config(qualifiers = "w1138dp-h712dp-xhdpi")
+    @Test fun storageExpandedDark() {
+        settings(AppearanceChoice(), page = "storage")
+        compose.verifyVisual("settings-storage-expanded-dark")
+    }
+
+    @Test fun savingsCompactLightStandard() {
+        settings(AppearanceChoice(ThemeMode.LIGHT, GroupLayout.HYBRID, LightSurface.STANDARD), page = "savings")
+        compose.verifyVisual("settings-savings-compact-light")
+    }
+
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    @Test fun storageCompactLargestFont() {
+        settings(AppearanceChoice(), page = "storage", scale = 1.5f)
+        compose.verifyVisual("settings-storage-compact-font15-dark")
     }
 }

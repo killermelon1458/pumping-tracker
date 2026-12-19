@@ -90,7 +90,7 @@ fun ProfilePage(journey: JourneyActions, s: Settings, deviceName: SyncDeviceName
 const val JOURNEY_SUB = "journey"
 
 /** How the journey editor saves: the app passes `vm::launch` and the repository's `saveSharedJourney`. */
-class JourneyActions(val launch: (suspend () -> Unit) -> Unit, val save: suspend (app.pumping.sync.SharedJourney) -> Unit)
+typealias JourneyActions = FormActions<app.pumping.sync.SharedJourney>
 
 fun journeySummary(s: Settings): String = listOfNotNull(
     s.goalStart.ifBlank { null }?.let { "Start $it" }, s.goalEnd.ifBlank { null }?.let { "Goal $it" },
@@ -191,3 +191,114 @@ fun DeviceNameField(source: SyncDeviceNameSource) {
 
 /** The same pause as the Synchronization screen's device-name autosave. */
 const val DEVICE_NAME_SAVE_DELAY_MS = 700L
+
+/* ---------- Storage durations and Savings assumptions (followup 17 CP4) ---------- */
+
+/** How a Settings form saves: the app passes `vm::launch` (which reports failures) and the existing store writes. */
+class FormActions<T>(val launch: (suspend () -> Unit) -> Unit, val save: suspend (T) -> Unit)
+
+@androidx.compose.runtime.Immutable
+data class StorageDraft(val fridge: String, val freezer: String, val deep: String, val alerts: Boolean)
+
+/** Validated storage durations, written to the same keys as before (fridge, freezer, deepDays, expiryAlerts). */
+data class StorageDurations(val fridge: Int, val freezer: Int, val deep: Int, val alerts: Boolean)
+
+private val StorageDraftSaver = androidx.compose.runtime.saveable.Saver<StorageDraft, Any>(
+    save = { arrayListOf(it.fridge, it.freezer, it.deep, it.alerts.toString()) },
+    restore = { @Suppress("UNCHECKED_CAST") (it as List<String>).let { v -> StorageDraft(v[0], v[1], v[2], v[3].toBoolean()) } },
+)
+
+/** The same accepted values as the former sheet: whole days from 1 to 3650 for each location. */
+fun storageDays(text: String): Int? = text.trim().toIntOrNull()?.takeIf { it in 1..3650 }
+
+fun storageErrors(d: StorageDraft): Map<String, String> = buildMap {
+    listOf("fridge" to d.fridge, "freezer" to d.freezer, "deep" to d.deep).forEach { (k, v) ->
+        if (storageDays(v) == null) put(k, "Enter whole days from 1 to 3650")
+    }
+}
+
+/**
+ * Settings → Storage durations on the shared form contract. Same fields (the deep freezer duration stays, used when the
+ * Deep freezer location is on), validation and save as the former sheet; durations apply to new bags only.
+ */
+@Composable
+fun StoragePage(actions: FormActions<StorageDurations>, s: Settings, onClose: () -> Unit) {
+    val initial = remember { StorageDraft(s.fridgeDays.toString(), s.freezerDays.toString(), s.deepDays.toString(), s.expiryAlerts) }
+    val draft = rememberFormDraft(initial, StorageDraftSaver, ::storageErrors)
+    val guard = rememberSaveGuard()
+    val back = app.pumping.ui.shell.guardedLeave(draft.dirty, onClose)
+    val d = draft.draft
+    AppPage("Storage durations", rememberScrollState(), back, backTag = "storage-back") {
+        AppGroup("Estimated storage (days)",
+            footer = "Durations apply to new bags. Existing bags keep their saved estimates. These are estimates, not medical or food-safety guarantees.") {
+            row(leading = false) { ContentRow {
+                AppTextField("Fridge (days)", d.fridge, { v -> draft.update("fridge") { it.copy(fridge = v) } },
+                    error = draft.visibleError("fridge"), keyboard = androidx.compose.ui.text.input.KeyboardType.Number, tag = "storage-fridge")
+                AppTextField("Freezer (days)", d.freezer, { v -> draft.update("freezer") { it.copy(freezer = v) } },
+                    error = draft.visibleError("freezer"), keyboard = androidx.compose.ui.text.input.KeyboardType.Number, tag = "storage-freezer")
+                AppTextField("Deep freezer (days)", d.deep, { v -> draft.update("deep") { it.copy(deep = v) } },
+                    error = draft.visibleError("deep"), keyboard = androidx.compose.ui.text.input.KeyboardType.Number, tag = "storage-deep",
+                    helper = if (s.deep) null else "Used when the Deep freezer location is on (Settings → Stash).")
+            } }
+        }
+        AppGroup("Alerts") {
+            row { SwitchRow("Expiry alerts", d.alerts, { v -> draft.update { it.copy(alerts = v) } },
+                summary = "Notify before stored milk reaches its estimated date", icon = Icons.Outlined.Notifications, accent = Accent.ALT) }
+        }
+        PrimaryButton("Save", {
+            guard.run {
+                if (!draft.attemptSave()) false else {
+                    val value = draft.draft
+                    actions.launch {
+                        var ok = false
+                        try {
+                            actions.save(StorageDurations(storageDays(value.fridge)!!, storageDays(value.freezer)!!, storageDays(value.deep)!!, value.alerts))
+                            ok = true
+                        } finally { guard.completed(ok) }
+                        draft.committed(value)
+                        onClose()
+                    }
+                    null
+                }
+            }
+        }, androidx.compose.ui.Modifier.fillMaxWidth().testTag("storage-save"), busy = guard.saving)
+    }
+}
+
+/** The same accepted values as the former sheet: a decimal cost from 0 to 1,000,000 (stored as plain text). */
+fun savingsRate(text: String): java.math.BigDecimal? = text.trim().toBigDecimalOrNull()
+    ?.takeIf { it >= java.math.BigDecimal.ZERO && it <= java.math.BigDecimal("1000000") }
+
+private val StringSaver = androidx.compose.runtime.saveable.Saver<String, Any>(save = { it }, restore = { it as String })
+
+/** Settings → Savings assumptions on the shared form contract; the savings calculation is unchanged. */
+@Composable
+fun SavingsPage(actions: FormActions<java.math.BigDecimal>, s: Settings, onClose: () -> Unit) {
+    val draft = rememberFormDraft(remember { s.savingsPerLiter }, StringSaver) { v ->
+        if (savingsRate(v) == null) mapOf("rate" to "Enter a cost from 0 to 1,000,000") else emptyMap()
+    }
+    val guard = rememberSaveGuard()
+    val back = app.pumping.ui.shell.guardedLeave(draft.dirty, onClose)
+    AppPage("Savings assumptions", rememberScrollState(), back, backTag = "savings-back") {
+        AppGroup(footer = "Use your own local currency consistently. Savings use only inventory withdrawals marked Feeding, excluding donation, other use and discards.") {
+            row(leading = false) { ContentRow {
+                AppTextField("Estimated formula cost per liter", draft.draft, { v -> draft.update("rate") { v } },
+                    error = draft.visibleError("rate"), keyboard = androidx.compose.ui.text.input.KeyboardType.Decimal, tag = "savings-rate")
+            } }
+        }
+        PrimaryButton("Save", {
+            guard.run {
+                if (!draft.attemptSave()) false else {
+                    val value = draft.draft
+                    actions.launch {
+                        var ok = false
+                        try { actions.save(savingsRate(value)!!); ok = true } finally { guard.completed(ok) }
+                        draft.committed(value)
+                        onClose()
+                    }
+                    null
+                }
+            }
+        }, androidx.compose.ui.Modifier.fillMaxWidth().testTag("savings-save"), busy = guard.saving)
+    }
+}

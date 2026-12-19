@@ -130,10 +130,16 @@ class SettingsRouteParityTest {
             .forEach { assertTrue("Settings uses $it", it in root) }
         // Every sheet the Profile tab opened.
         val formerProfileSheets = setOf("goal", "reminderSettings", "feedingReminder", "storage", "pumps", "formulas", "parts", "savings", "privacy", "sync")
-        val settingsSheets = (Regex("""open\("(\w+)"\)""").findAll(settings) + Regex("""sheetRow\("[\w-]+", "(\w+)"""").findAll(settings))
+        val settingsSheets = (Regex("""open\("(\w+)"\)""").findAll(settings) + Regex("""sheetRow\("[\w-]+", "(\w+)"""").findAll(settings) +
+            Regex("""formRow\("(\w+)"""").findAll(settings))
             .map { it.groupValues[1] }.toSet()
         assertEquals("former Profile sheets missing from Settings", emptySet<String>(), formerProfileSheets - settingsSheets)
         assertTrue("journey is a nested Profile page", "JOURNEY_SUB" in pages)
+        // Followup 17 CP4: Storage and Savings are shared pages with the former sheets' writes (same keys).
+        val writes = root.substringAfter("fun storageActions").substringBefore("const val DESTINATION_PUMP")
+        listOf("int(\"fridge\"", "int(\"freezer\"", "int(\"deepDays\"", "bool(\"expiryAlerts\"", "if (v.alerts) notification()",
+            "reminders.restore(vm.app)", "string(\"savings\", it.toPlainString())").forEach { assertTrue("storage/savings write $it", it in writes) }
+        assertTrue("StoragePage(storageActions" in root && "SavingsPage(savingsActions" in root)
         assertFalse("the Profile tab is gone", Regex("""ShellDestination\(\s*\w*PROFILE""").containsMatchIn(root))
         assertFalse(Regex("(?i)delete (all|every)").containsMatchIn(settings + pages))
     }

@@ -34,18 +34,11 @@ fun SettingsDetail(
     var interval by rememberSaveable { mutableStateOf(s.reminderMinutes.toString()) }
     var reference by rememberSaveable { mutableStateOf(s.pumpReference.name) }
     var morning by rememberSaveable { mutableStateOf(s.morningHour.toString()) }
-    var fridge by rememberSaveable { mutableStateOf(s.fridgeDays.toString()) }
-    var freezer by rememberSaveable { mutableStateOf(s.freezerDays.toString()) }
-    var deep by rememberSaveable { mutableStateOf(s.deepDays.toString()) }
     var parts by rememberSaveable { mutableStateOf(s.partsDays.toString()) }
-    var savings by rememberSaveable { mutableStateOf(s.savingsPerLiter) }
-    var alerts by rememberSaveable { mutableStateOf(s.expiryAlerts) }
     val title =
         when (page) {
             "reminderSettings" -> "Reminder Settings"
-            "storage" -> "Storage Duration"
             "parts" -> "Pump Parts Reminder"
-            "savings" -> "Savings Assumptions"
             else -> "Privacy & About"
         }
     EditorLayout(
@@ -70,17 +63,6 @@ fun SettingsDetail(
                             hour,
                         )
                     }
-                    "storage" -> {
-                        val a = positive(fridge, 3650)
-                        val b = positive(freezer, 3650)
-                        val c = positive(deep, 3650)
-                        vm.store.int("fridge", a)
-                        vm.store.int("freezer", b)
-                        vm.store.int("deepDays", c)
-                        vm.store.bool("expiryAlerts", alerts)
-                        if (alerts) notification()
-                        vm.app.reminders.restore(vm.app)
-                    }
                     "parts" -> {
                         val d = positive(parts, 3650)
                         vm.store.int("partsDays", d)
@@ -90,14 +72,6 @@ fun SettingsDetail(
                             "parts",
                             System.currentTimeMillis() + d * 86400000L,
                         )
-                    }
-                    "savings" -> {
-                        val rate = savings.toBigDecimalOrNull() ?: error("Enter a valid cost")
-                        require(
-                            rate >= java.math.BigDecimal.ZERO &&
-                                rate <= java.math.BigDecimal("1000000")
-                        )
-                        vm.store.string("savings", rate.toPlainString())
                     }
                 }
                 close()
@@ -133,15 +107,6 @@ fun SettingsDetail(
                 )
                 if (alarm.enabled && alarm.due == 0L) Text("Waiting for a pump with valid timing.")
             }
-            "storage" -> {
-                Field("Fridge (days)", fridge, { fridge = it }, true)
-                Field("Freezer (days)", freezer, { freezer = it }, true)
-                Field("Deep Freezer (days)", deep, { deep = it }, true)
-                Toggle("Expiry alerts", alerts, { alerts = it })
-                Text(
-                    "Durations apply to new bags. Existing bags retain their saved estimates. These are estimates, not medical or food-safety guarantees."
-                )
-            }
             "parts" -> {
                 Field("Remind me in (days)", parts, { parts = it }, true)
                 Text(
@@ -159,12 +124,6 @@ fun SettingsDetail(
                         Text("Cancel parts reminder")
                     }
                 }
-            }
-            "savings" -> {
-                Field("Estimated formula cost per liter", savings, { savings = it }, true)
-                Text(
-                    "Use your own local currency consistently. Savings use only inventory withdrawals marked Feeding, excluding donation, other use and discards."
-                )
             }
             else -> {
                 Text(

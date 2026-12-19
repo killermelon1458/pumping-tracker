@@ -114,8 +114,8 @@ Columns: **Owner** = owner tablet observation of 1.6.37-gui (2026-12-18). **Targ
 | Units & time format | shell page | Good (approved) | keep | Pass |
 | Diagnostics | shell page | **Works** | keep | Pass |
 | Profile (new, top of Settings) → Journey & goal (nested), device name | sheet `goal` | Fails split pane | CP2: shell page + nested form, shared components, leave guard | Pass (Robolectric expanded/compact; device check at CP9) |
-| Storage durations (+ Deep freezer switch) | sheet `storage` | Fails | CP1, CP4 | Open |
-| Savings assumptions | sheet `savings` | Fails | CP1, CP4 | Open |
+| Storage durations (+ Deep freezer switch) | sheet `storage` | Fails | CP4: shared page `StoragePage` (switch stays inline in the list) | Pass (Robolectric expanded/compact/font 1.5; device check at CP9) |
+| Savings assumptions | sheet `savings` | Fails | CP4: shared page `SavingsPage` | Pass (Robolectric; device check at CP9) |
 | My pumps (+ nested editor) | sheet `pumps` | Fails | CP1, CP5 | Open |
 | My formulas (+ nested editor) | sheet `formulas` | Fails | CP1, CP5 | Open |
 | Pumping reminders | sheet `reminderSettings` | Fails | CP1: hosted in the detail pane (legacy chrome kept); redesign deferred | Open: deferred redesign; hosting done, verify on device |
@@ -165,6 +165,24 @@ and 2.0 fallbacks; rotation restoring the same page and nested route.
 - Both build identities: the primary and GUI instrumentation suites navigate through Settings
   (`androidTest/.../SettingsNavigation.kt`: `openSettings`, `openSettingsRow`, `closeSettings`); the tests were
   rewritten to the new route rather than deleted. Synchronization has one route (Settings → Synchronization).
+
+## 4.3 Storage durations and Savings assumptions (CP4)
+
+- Both are shared pages (`StoragePage`, `SavingsPage`) on the form contract: `AppPage` with top-left Back, grouped
+  fields, `FormDraft`, `SaveGuard`, leave guard, field errors instead of the former error dialog.
+- **Same values and writes** as the former sheets (`storageActions`, `savingsActions`): fridge, freezer and deep-freezer
+  days are whole numbers 1–3650 (keys `fridge`, `freezer`, `deepDays`); expiry alerts (`expiryAlerts`; turning them on
+  asks for notification permission as before) then `reminders.restore`; the savings rate is a decimal 0–1,000,000
+  stored as plain text under `savings`. No calculation changed: durations still apply to new bags only, and the
+  savings formula is untouched. The savings helper (owner backlog) is deferred.
+- **Deep freezer stays:** the inline switch in Settings → Stash is unchanged; the deep-freezer duration is always
+  editable, with a note when the location is off. The storage row summary adds "Deep N d" when it is on.
+- **Leave guard fix (shared):** inside Settings, `guardedLeave` now routes the page's own Back through the shell's
+  guard, so a dirty page asks even when its close callback is the unguarded `done()` (found by
+  `StorageSavingsPageTest.dirtyStorageAsksBeforeLeaving`). Journey was already guarded through `closeSub`.
+- Tests: `StorageSavingsPageTest` (accepted values, exact saved values beside the list, dirty Back and dirty row
+  switch, plain rate); the parity source check of the writes; visual `settings-storage-expanded-dark`,
+  `settings-storage-compact-font15-dark`, `settings-savings-compact-light` (candidates).
 
 ## 5. Deferred, with owner approval to defer (not release-cleared by deferral)
 

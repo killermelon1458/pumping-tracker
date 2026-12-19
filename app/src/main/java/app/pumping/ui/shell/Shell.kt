@@ -232,9 +232,11 @@ internal val LocalShellState = staticCompositionLocalOf<ShellState?> { null }
  */
 @Composable
 fun guardedLeave(dirty: Boolean, leave: () -> Unit): () -> Unit {
-    if (LocalShellState.current != null && LocalSettingsPage.current != null) {
+    val shell = LocalShellState.current
+    if (shell != null && LocalSettingsPage.current != null) {
         SettingsLeaveGuard(dirty)
-        return leave
+        // The page's own Back/Cancel asks too (the caller's [leave] may be unguarded, such as SettingsPageScope.done).
+        return { shell.leave(leave) }
     }
     var confirm by rememberSaveable { mutableStateOf(false) }
     val request = { if (dirty) confirm = true else leave() }

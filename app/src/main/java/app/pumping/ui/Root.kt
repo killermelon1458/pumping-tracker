@@ -165,6 +165,8 @@ fun PumpingRoot(vm: PumpViewModel) {
         sync = SettingsSyncRows(BuildConfig.TRACKING_SYNC, syncLabel, conflicts.size) {
             context.startActivity(trackingSyncIntent(context))
         },
+        storagePage = { close -> StoragePage(storageActions(vm, requestNotification), s, close) },
+        savingsPage = { close -> SavingsPage(savingsActions(vm), s, close) },
         profilePage = { onBack -> ProfilePage(JourneyActions(vm::launch) { vm.repo.saveSharedJourney(it) }, s, deviceName, onBack) },
     )
     AppShell(PUMPING_IDENTITY, destinations, shell, appearance, pumpingSettingsSections(s, settingsHooks),
@@ -275,10 +277,25 @@ fun SettingsSheet(vm: PumpViewModel, s: Settings, id: String, notification: () -
         "feedingReminder" -> FeedingAutomaticSettingsScreen(vm, s, notification, close)
         "formulas" -> FormulaManager(vm, close)
         "pumps" -> PumpManager(vm, close)
+        "storage" -> StoragePage(storageActions(vm, notification), s, close)
+        "savings" -> SavingsPage(savingsActions(vm), s, close)
         "goal" -> JourneyForm(JourneyActions(vm::launch) { vm.repo.saveSharedJourney(it) }, s, close, close)
         else -> SettingsDetail(vm, s, id, notification, close)
     }
 }
+
+/** The former sheet's writes, unchanged: the three durations, expiry alerts (asking for notifications), then reschedule. */
+fun storageActions(vm: PumpViewModel, notification: () -> Unit) = FormActions<StorageDurations>(vm::launch) { v ->
+    vm.store.int("fridge", v.fridge)
+    vm.store.int("freezer", v.freezer)
+    vm.store.int("deepDays", v.deep)
+    vm.store.bool("expiryAlerts", v.alerts)
+    if (v.alerts) notification()
+    vm.app.reminders.restore(vm.app)
+}
+
+/** The former sheet's write, unchanged: the rate as plain decimal text under "savings". */
+fun savingsActions(vm: PumpViewModel) = FormActions<java.math.BigDecimal>(vm::launch) { vm.store.string("savings", it.toPlainString()) }
 
 const val DESTINATION_PUMP = "pump"
 const val DESTINATION_FEEDING = "feeding"
@@ -309,6 +326,9 @@ class PumpingSettingsHooks(
     val sync: SettingsSyncRows? = null,
     /** Settings → Profile (journey and goal, device name); listed first, above Display. */
     val profilePage: (@Composable (onBack: (() -> Unit)?) -> Unit)? = null,
+    /** Settings → Storage durations and Savings assumptions as shared pages (followup 17 CP4); null: the sheet route. */
+    val storagePage: (@Composable (onBack: () -> Unit) -> Unit)? = null,
+    val savingsPage: (@Composable (onBack: () -> Unit) -> Unit)? = null,
     /** About footer; tests pass a fixed text so references do not depend on the version name. */
     val footer: String = aboutFooter(),
 )
@@ -338,6 +358,13 @@ fun pumpingSettingsSections(s: Settings, h: PumpingSettingsHooks) = buildList {
         return if (host != null) SettingsEntry(id, title, summary, icon, accent, page = { _ -> HostedSheetPage(sheet) { close -> host(sheet, close) } })
         else SettingsEntry(id, title, summary, icon, accent, action = { open(sheet) })
     }
+    /** A shared form page (followup 17): closing returns to the list, or to the default page beside it. */
+    fun formRow(id: String, form: (@Composable (onBack: () -> Unit) -> Unit)?, title: String, summary: String?,
+                icon: androidx.compose.ui.graphics.vector.ImageVector, accent: Accent): SettingsEntry =
+        if (form != null) SettingsEntry(id, title, summary, icon, accent, page = { _ ->
+            val page = app.pumping.ui.shell.LocalSettingsPage.current
+            form { page?.done() }
+        }) else sheetRow(id, id, title, summary, icon, accent)
     add(SettingsSection("Tracking", listOfNotNull(
         h.prefs?.let { prefs -> SettingsEntry("units", "Units & time format",
             "Entry ${s.pumpingInputUnit} · display ${s.displayUnit} · ${if (s.clock24) "24h" else "12h"}", Icons.Outlined.Straighten,
@@ -346,7 +373,8 @@ fun pumpingSettingsSections(s: Settings, h: PumpingSettingsHooks) = buildList {
         sheetRow("feeding-reminders", "feedingReminder", "Feeding reminders", "Automatic feeding reminder options", Icons.Outlined.Alarm),
     )))
     add(SettingsSection("Stash", listOfNotNull(
-        sheetRow("storage", "storage", "Storage durations", "Fridge ${s.fridgeDays} d · Freezer ${s.freezerDays} d", Icons.Outlined.AcUnit, Accent.ALT),
+        formRow("storage", h.storagePage, "Storage durations",
+            "Fridge ${s.fridgeDays} d · Freezer ${s.freezerDays} d" + if (s.deep) " · Deep ${s.deepDays} d" else "", Icons.Outlined.AcUnit, Accent.ALT),
         h.prefs?.let { SettingsEntry("deep", "Deep freezer", "Enable long-term storage location", Icons.Outlined.Kitchen, Accent.ALT,
             checked = s.deep, onCheckedChange = it::deepFreezer) },
     )))
@@ -356,7 +384,7 @@ fun pumpingSettingsSections(s: Settings, h: PumpingSettingsHooks) = buildList {
         sheetRow("parts", "parts", "Pump parts reminder", null, Icons.Outlined.Build),
     )))
     add(SettingsSection("Statistics", listOf(
-        sheetRow("savings", "savings", "Savings assumptions", "Formula cost used for savings", Icons.Outlined.Savings, Accent.SUCCESS),
+        formRow("savings", h.savingsPage, "Savings assumptions", "Formula cost used for savings", Icons.Outlined.Savings, Accent.SUCCESS),
     )))
     val sync = h.sync
     if (sync != null) add(SettingsSection("Synchronization", if (sync.runtime) listOf(
