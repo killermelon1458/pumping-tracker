@@ -21,8 +21,8 @@ import org.junit.Rule
 import org.junit.Test
 
 /**
- * Followup 16 CP4: Settings → Synchronization opens the real synchronization activity (the same one Profile opens), and
- * Back returns to Settings. Opt-in (`-e syncRoute 1`) and only on disposable test phones: the activity opens the
+ * Followup 16 CP4, updated for followup 17 CP8: Settings → Synchronization shows the real synchronization screen as a
+ * Settings page (the runtime's own composable, inside the app's activity), and Back returns to Settings. Opt-in (`-e syncRoute 1`) and only on disposable test phones: the activity opens the
  * installation's synchronization stores, so it never runs on a device with owner data (the Tab S6). It also checks the
  * CP5 presentation: Danger zone, confirmation and Cancel keeping the identity; Remote disclosure Cancel keeping sync off.
  * It changes no synchronization setting and contacts no relay.
@@ -60,10 +60,10 @@ class SettingsSyncRouteDeviceTest {
         }
     }
 
-    @Test fun settingsOpensTheRealSynchronizationActivityAndBackReturns() {
+    @Test fun settingsShowsTheRealSynchronizationScreenAndBackReturns() {
         compose.onNodeWithTag("settings-entry").performClick()
         compose.onNodeWithTag("settings-sync").performScrollTo().performClick()
-        compose.waitUntil(10_000) { resumed() == "app.pumping.sync.preview.TrackingSynchronizationActivity" }
+        assertEquals("hosted in the app's activity", MainActivity::class.java.name, resumed())
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("sync-status-card", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() ||
             compose.onAllNodesWithTag("device-name", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         shot("sync-top")
@@ -93,12 +93,15 @@ class SettingsSyncRouteDeviceTest {
         compose.onNodeWithTag("remote-authorization").assertExists(); shot("sync-remote-disclosure")
         compose.onNodeWithText("Cancel").performClick()
         assertEquals("Cancel leaves synchronization off", false, runtime.options.value.enabled)
-        // Back must reach the activity, not the closing dialog.
+        // Back must reach the page, not the closing dialog; on one pane it returns to the Settings list.
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("remote-authorization").fetchSemanticsNodes().isEmpty() }
         compose.waitForIdle()
-        Espresso.pressBack()
-        compose.waitUntil(10_000) { resumed() == MainActivity::class.java.name }
-        compose.onNodeWithTag("settings").assertExists()
+        val twoPane = compose.onAllNodesWithTag("list-detail-two-pane").fetchSemanticsNodes().isNotEmpty()
+        if (!twoPane) {
+            Espresso.pressBack()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("settings-sync").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("settings").assertExists()
+        }
         assertEquals(MainActivity::class.java.name, resumed())
     }
 }
