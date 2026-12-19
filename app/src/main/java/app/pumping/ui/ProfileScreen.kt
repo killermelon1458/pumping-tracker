@@ -142,35 +142,6 @@ fun ProfileScreen(
 }
 
 @Composable
-fun GoalEditor(vm: PumpViewModel, s: Settings, close: () -> Unit) {
-    var child by rememberSaveable { mutableStateOf(s.child) }
-    var start by rememberSaveable {
-        mutableStateOf(s.goalStart.ifBlank { LocalDate.now().toString() })
-    }
-    var end by rememberSaveable { mutableStateOf(s.goalEnd) }
-    EditorLayout(
-        "Journey & Goal",
-        close,
-        {
-            vm.launch {
-                val a = LocalDate.parse(start)
-                val b = LocalDate.parse(end)
-                require(b > a) { "Goal end must follow start" }
-                vm.repo.saveSharedJourney(SharedJourney(name=child,start=a.toString(),end=b.toString()))
-                close()
-            }
-        },
-    ) {
-        Field("Journey name (optional)", child, { child = it })
-        Field("Start date (YYYY-MM-DD)", start, { start = it })
-        Field("Goal date (YYYY-MM-DD)", end, { end = it })
-        Text(
-            "A name is optional. Store only information you are comfortable keeping on this device."
-        )
-    }
-}
-
-@Composable
 fun SettingsDetail(
     vm: PumpViewModel,
     s: Settings,

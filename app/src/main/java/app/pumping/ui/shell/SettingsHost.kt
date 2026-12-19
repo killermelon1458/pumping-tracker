@@ -58,9 +58,10 @@ internal fun SettingsHost(
     appearance: AppearanceController,
     dark: Boolean,
     sections: List<SettingsSection>,
+    lead: List<SettingsSection> = emptyList(),
 ) {
     val v = appearance.value
-    val all = listOf(SettingsSection("Display", listOf(appearanceEntry(identity, appearance, dark)))) + sections
+    val all = lead + listOf(SettingsSection("Display", listOf(appearanceEntry(identity, appearance, dark)))) + sections
     val pages = all.flatMap { it.entries }.filter { it.page != null }.associateBy { it.id }
     ShellBackHandler(state, rememberWindowSpace().twoPane)
     AppTheme(v.palette(identity), dark, v.layout, light = v.light, icons = v.icons) {

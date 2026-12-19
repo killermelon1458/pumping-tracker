@@ -47,12 +47,13 @@ class SettingsRouteParityTest {
 
     private fun settings(sync: SettingsSyncRows) = shell { pumpingSettingsSections(Settings(), { opened += it }, {}, null, sync) }
 
-    private fun shell(sections: @androidx.compose.runtime.Composable () -> List<app.pumping.ui.shell.SettingsSection>) {
+    private fun shell(lead: @androidx.compose.runtime.Composable () -> List<app.pumping.ui.shell.SettingsSection> = { emptyList() },
+                      sections: @androidx.compose.runtime.Composable () -> List<app.pumping.ui.shell.SettingsSection>) {
         compose.setContent {
             val state = rememberShellState("only")
             AppShell(PUMPING_IDENTITY, listOf(ShellDestination("only", "Only", { Icon(Icons.Outlined.Star, "Only") }) { scope ->
                 Text("content"); scope.SettingsAction()
-            }), state, AppearanceController(AppearanceChoice(), {}, {}, {}), sections())
+            }), state, AppearanceController(AppearanceChoice(), {}, {}, {}), sections(), leadSettings = lead())
         }
         compose.onNodeWithTag("settings-entry").performClick()
     }
@@ -72,27 +73,28 @@ class SettingsRouteParityTest {
 
     private fun fullSettings() {
         val prefs = PreferenceActions(store) { block -> kotlinx.coroutines.runBlocking { block() } }
-        shell {
-            val s by store.settings.collectAsState(Settings())
-            pumpingSettingsSections(s, PumpingSettingsHooks(
+        val hooks = PumpingSettingsHooks(
                 open = { opened += it }, profile = { actions += "profile" }, prefs = prefs,
                 backupPage = { Text("backup page body") }, diagnosticsPage = { Text("diagnostics page body") },
                 share = { actions += "share" }, legal = { actions += "legal" },
                 devTools = listOf("Pumping Synthetic Sync" to { actions += "synthetic" }),
                 sync = SettingsSyncRows(true, null, 0) { actions += "sync-activity" },
-            ))
+            )
+        shell({ val s by store.settings.collectAsState(Settings()); pumpingLeadSections(s, hooks) }) {
+            val s by store.settings.collectAsState(Settings())
+            pumpingSettingsSections(s, hooks)
         }
     }
 
     /** Parity matrix (docs/gui/SETTINGS_MIGRATION.md §2): each Profile item reaches the same sheet or handler. */
     @Test fun everyProfileFeatureIsReachableFromSettings() {
         fullSettings()
-        val sheets = listOf("reminders" to "reminderSettings", "feeding-reminders" to "feedingReminder", "journey" to "goal",
+        val sheets = listOf("profile" to "goal", "reminders" to "reminderSettings", "feeding-reminders" to "feedingReminder",
             "storage" to "storage", "pumps" to "pumps", "formulas" to "formulas", "parts" to "parts", "savings" to "savings",
             "sync-review" to "sync", "privacy" to "privacy")
         sheets.forEach { (row, _) -> tap("settings-$row") }
         assertEquals(sheets.map { it.second }, opened)
-        listOf("legal", "share", "profile", "sync", "dev-pumping-synthetic-sync").forEach { tap("settings-$it") }
+        listOf("legal", "share", "og-profile", "sync", "dev-pumping-synthetic-sync").forEach { tap("settings-$it") }
         assertEquals(listOf("legal", "share", "profile", "sync-activity", "synthetic"), actions)
         tap("settings-backup"); compose.onNodeWithText("backup page body").assertExists()
     }
@@ -115,7 +117,8 @@ class SettingsRouteParityTest {
         val ui = listOf(File("src/main/java/app/pumping/ui"), File("app/src/main/java/app/pumping/ui")).first { it.isDirectory }
         val profile = File(ui, "ProfileScreen.kt").readText().substringBefore("fun GoalEditor")
         val root = File(ui, "Root.kt").readText()
-        val settings = root.substringAfter("fun pumpingSettingsSections(s: Settings, h: PumpingSettingsHooks)").substringBefore("/** Pumping's product identity")
+        val settings = root.substringAfter("fun pumpingSettingsSections(s: Settings, h: PumpingSettingsHooks)").substringBefore("/** Pumping's product identity") +
+            File(ui, "SettingsPages.kt").readText().substringAfter("fun ProfilePage")
         listOf("prefs.inputUnit", "prefs.displayUnit", "prefs.clock24", "prefs::deepFreezer", "prefs::intervals", "shareIntent()",
             "legalDocumentsIntent(context)", "developmentLaunchers(context)", "BackupControls(vm)", "ObservabilityControls(vm)")
             .forEach { assertTrue("Profile uses $it", it in profile) }
@@ -134,7 +137,7 @@ class SettingsRouteParityTest {
     /** Followup 17 CP1 (PT-0040): with the app's sheet host, every sheet row is a page in the detail pane beside the list. */
     @Test @Config(qualifiers = "w1138dp-h712dp")
     fun hostedSheetsRenderBesideTheListOnWideWindows() {
-        val rows = listOf("reminders" to "reminderSettings", "feeding-reminders" to "feedingReminder", "journey" to "goal",
+        val rows = listOf("reminders" to "reminderSettings", "feeding-reminders" to "feedingReminder",
             "storage" to "storage", "pumps" to "pumps", "formulas" to "formulas", "parts" to "parts", "savings" to "savings",
             "privacy" to "privacy")
         shell { pumpingSettingsSections(Settings(), PumpingSettingsHooks(open = { opened += it },

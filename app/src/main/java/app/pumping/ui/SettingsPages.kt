@@ -3,7 +3,11 @@ package app.pumping.ui
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
-import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.pumping.PumpViewModel
 import app.pumping.data.Settings
 import app.pumping.ui.foundation.*
@@ -54,3 +58,136 @@ fun DiagnosticsPage(vm: PumpViewModel, onBack: (() -> Unit)?) {
         ObservabilityControls(vm)
     }
 }
+
+/* ---------- Profile (followup 17 CP2) ---------- */
+
+/**
+ * Settings → Profile, at the top of Settings: the journey and goal, and this device's synchronization name. The journey
+ * editor is a nested detail (it replaces this page, with Back to it); the device name is the existing synchronization
+ * setting ([SyncDeviceNameSource]), the same value Settings → Synchronization shows.
+ */
+@Composable
+fun ProfilePage(journey: JourneyActions, s: Settings, deviceName: SyncDeviceNameSource?, onBack: (() -> Unit)?) {
+    val page = app.pumping.ui.shell.LocalSettingsPage.current
+    if (page?.sub == JOURNEY_SUB) {
+        JourneyForm(journey, s, onClose = page::closeSub, onSaved = page::finishSub)
+        return
+    }
+    AppPage("Profile", rememberScrollState(), onBack, backTag = "profile-back") {
+        AppGroup("Journey", footer = "A name is optional. Store only information you are comfortable keeping on this device.") {
+            row { NavRow(s.child.ifBlank { "Your pumping journey" }, journeySummary(s), Icons.Outlined.Flag, Accent.ALT,
+                tag = "profile-journey") { page?.openSub(JOURNEY_SUB) } }
+        }
+        AppGroup("This device", footer = if (deviceName != null)
+            "The same name as Settings → Synchronization → This device. Changing it does not pair, register or turn on synchronization."
+            else null) {
+            if (deviceName != null) row(leading = false) { ContentRow { DeviceNameField(deviceName) } }
+            else row { InfoRow("Device name", "Only in builds with synchronization", Icons.Outlined.Smartphone) }
+        }
+    }
+}
+
+const val JOURNEY_SUB = "journey"
+
+/** How the journey editor saves: the app passes `vm::launch` and the repository's `saveSharedJourney`. */
+class JourneyActions(val launch: (suspend () -> Unit) -> Unit, val save: suspend (app.pumping.sync.SharedJourney) -> Unit)
+
+fun journeySummary(s: Settings): String = listOfNotNull(
+    s.goalStart.ifBlank { null }?.let { "Start $it" }, s.goalEnd.ifBlank { null }?.let { "Goal $it" },
+).joinToString(" · ").ifBlank { "No goal set · your records belong to you" }
+
+@androidx.compose.runtime.Immutable
+data class JourneyDraft(val name: String, val start: String, val end: String)
+
+private val JourneyDraftSaver = androidx.compose.runtime.saveable.Saver<JourneyDraft, Any>(
+    save = { arrayListOf(it.name, it.start, it.end) },
+    restore = { @Suppress("UNCHECKED_CAST") (it as List<String>).let { v -> JourneyDraft(v[0], v[1], v[2]) } },
+)
+
+/** The journey editor's validation: the same accepted values as before (ISO dates, goal after start). */
+fun journeyErrors(d: JourneyDraft): Map<String, String> = buildMap {
+    val start = runCatching { java.time.LocalDate.parse(d.start) }.getOrNull()
+    val end = runCatching { java.time.LocalDate.parse(d.end) }.getOrNull()
+    if (start == null) put("start", "Enter a date as YYYY-MM-DD")
+    if (end == null) put("end", "Enter a date as YYYY-MM-DD")
+    if (start != null && end != null && end <= start) put("end", "The goal date must be after the start date")
+}
+
+/**
+ * Journey & goal, rebuilt on the shared form contract: the same fields, defaults (start: saved or today), validation
+ * and save ([app.pumping.data.PumpRepository.saveSharedJourney], a synchronized record) as the former GoalEditor.
+ * Used by Settings → Profile and by the Stats goal entry point.
+ */
+@Composable
+fun JourneyForm(journey: JourneyActions, s: Settings, onClose: () -> Unit, onSaved: () -> Unit) {
+    val initial = androidx.compose.runtime.remember {
+        JourneyDraft(s.child, s.goalStart.ifBlank { java.time.LocalDate.now().toString() }, s.goalEnd)
+    }
+    val draft = rememberFormDraft(initial, JourneyDraftSaver, ::journeyErrors)
+    val guard = rememberSaveGuard()
+    val back = app.pumping.ui.shell.guardedLeave(draft.dirty, onClose)
+    val d = draft.draft
+    AppPage("Journey & goal", rememberScrollState(), back, backTag = "journey-back") {
+        AppGroup(footer = "Your journey is shared with a paired device. A name is optional.") {
+            row(leading = false) { ContentRow {
+                AppTextField("Journey name (optional)", d.name, { v -> draft.update("name") { it.copy(name = v) } }, tag = "journey-name")
+                AppTextField("Start date (YYYY-MM-DD)", d.start, { v -> draft.update("start") { it.copy(start = v) } },
+                    error = draft.visibleError("start"), tag = "journey-start")
+                AppTextField("Goal date (YYYY-MM-DD)", d.end, { v -> draft.update("end") { it.copy(end = v) } },
+                    error = draft.visibleError("end"), tag = "journey-end")
+            } }
+        }
+        PrimaryButton("Save", {
+            guard.run {
+                if (!draft.attemptSave()) false else {
+                    val value = draft.draft
+                    journey.launch {
+                        var ok = false
+                        try {
+                            journey.save(app.pumping.sync.SharedJourney(name = value.name,
+                                start = java.time.LocalDate.parse(value.start).toString(), end = java.time.LocalDate.parse(value.end).toString()))
+                            ok = true
+                        } finally { guard.completed(ok) }
+                        draft.committed(value)
+                        onSaved()
+                    }
+                    null
+                }
+            }
+        }, androidx.compose.ui.Modifier.fillMaxWidth().testTag("journey-save"), busy = guard.saving)
+    }
+}
+
+/**
+ * The synchronization device name, edited exactly as on the Synchronization screen: the runtime's validation, saved
+ * automatically after a short pause, and a pending name is saved when leaving (screen stop or closing this page).
+ */
+@Composable
+fun DeviceNameField(source: SyncDeviceNameSource) {
+    val saved by source.name.collectAsStateWithLifecycle(source.current)
+    var text by rememberSaveable { mutableStateOf(source.current) }
+    var failed by remember { mutableStateOf(false) }
+    val pending = source.clean(text) != saved
+    LaunchedEffect(text) {
+        if (source.clean(text) == source.current) return@LaunchedEffect
+        kotlinx.coroutines.delay(DEVICE_NAME_SAVE_DELAY_MS)
+        failed = try { source.save(text); false }
+        catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (_: Exception) { true }
+    }
+    val current by rememberUpdatedState(text)
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        fun flush() { if (source.clean(current) != source.current) source.saveDetached(current) }
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event -> if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) flush() }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer); flush() }
+    }
+    AppTextField("Device name", text, { text = it.take(48) }, tag = "profile-device-name",
+        helper = when { failed -> "Could not save the device name. The previous name is kept."
+            pending -> "Shown on the paired device. Saving…"
+            else -> "Shown on the paired device. Saved automatically." })
+}
+
+/** The same pause as the Synchronization screen's device-name autosave. */
+const val DEVICE_NAME_SAVE_DELAY_MS = 700L

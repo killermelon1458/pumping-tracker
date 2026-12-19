@@ -44,7 +44,7 @@ Abbreviations:
 | 6 | **Synchronization** | Activity | `TrackingSynchronizationActivity` (one runtime, `TrackingSyncRuntime.get`) | TS | Settings → Synchronization |
 | 7 | **Conflict review** | sheet `sync` | `SyncReviewScreen` | TS | Settings → Synchronization |
 | 7b | **Synchronization · conflict review** | sheet `sync` | `SyncReviewScreen` | not TS | Settings → Synchronization (same single row) |
-| 8 | Journey card (**name or "Your pumping journey"**, goal) → **Edit journey** | sheet `goal` | `GoalEditor` → `repo.saveSharedJourney` (a synchronized record) | always | Settings → Journey & goal |
+| 8 | Journey card (**name or "Your pumping journey"**, goal) → **Edit journey** | sheet `goal` | `GoalEditor` → `repo.saveSharedJourney` (a synchronized record); since followup 17 `JourneyForm` | always | Settings → Profile → Journey & goal |
 | 9 | **Pumping / Feeding / Stash Input Units** (oz · mL) | Inline choice | `store.string(pumpingInputUnit / feedingInputUnit / stashInputUnit)` | always | Units & time format page |
 | 10 | **Display Units** (oz · mL) | Inline choice | `store.string("displayUnit")` | always | Units & time format page |
 | 11 | **Time Format** (12h · 24h) | Inline choice | `store.bool("24h")` | always | Units & time format page |
@@ -82,9 +82,9 @@ Abbreviations:
 
 | Section | Rows |
 |---|---|
+| Profile (followup 17, first) | Profile page: Journey & goal (nested), device name (sync builds) |
 | Display | Appearance |
 | Tracking | Units & time format (page) · Pumping reminders · Feeding reminders |
-| Journey | Journey & goal |
 | Stash | Storage durations · Deep freezer (switch) |
 | Equipment | My pumps · My formulas · Pump parts reminder |
 | Statistics | Savings assumptions |
@@ -192,8 +192,8 @@ every sheet Profile opens. Visual: `settings-root-full-dark` (whole list), `sett
 | CP | Checkpoint | Status | Commit |
 |---|---|---|---|
 | 0 | Canonical docs, adaptive standard, route inventory and matrix (docs only) | Done | `7cd9979` |
-| 1 | Shared adaptive Settings navigation, nested routes, leave guard, top-left Back; legacy sheets hosted in the detail pane | Done | (CP1 commit) |
-| 2 | Profile category (top of Settings): Journey & goal rebuilt; synchronization device name shared with Synchronization | Planned | |
+| 1 | Shared adaptive Settings navigation, nested routes, leave guard, top-left Back; legacy sheets hosted in the detail pane | Done | `2d39ad8` |
+| 2 | Profile category (top of Settings): Journey & goal rebuilt; synchronization device name shared with Synchronization | Done | (CP2 commit) |
 | 3 | Retire the Profile tab and OG Profile after parity proof | Planned | |
 | 4 | Storage durations and Savings assumptions on shared adaptive pages | Planned | |
 | 5 | My pumps and My formulas: compact rows, Add tile, direct optional details | Planned | |

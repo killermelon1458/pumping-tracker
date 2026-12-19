@@ -225,6 +225,23 @@ fun SettingsLeaveGuard(dirty: Boolean) {
 
 internal val LocalShellState = staticCompositionLocalOf<ShellState?> { null }
 
+/**
+ * Leaving a form: returns the callback for its Back/Cancel. Inside Settings the shell confirms unsaved changes
+ * (through [SettingsLeaveGuard]) for every way of leaving; elsewhere (an overlay opened from a tracking tab) the form
+ * confirms itself, for its Back control and system Back.
+ */
+@Composable
+fun guardedLeave(dirty: Boolean, leave: () -> Unit): () -> Unit {
+    if (LocalShellState.current != null && LocalSettingsPage.current != null) {
+        SettingsLeaveGuard(dirty)
+        return leave
+    }
+    var confirm by rememberSaveable { mutableStateOf(false) }
+    val request = { if (dirty) confirm = true else leave() }
+    BackHandler(onBack = request)
+    if (confirm) app.pumping.ui.foundation.DiscardDialog({ confirm = false }, { confirm = false; leave() })
+    return request
+}
 
 @Composable
 fun rememberShellState(initial: String): ShellState = rememberSaveable(saver = ShellState.Saver) { ShellState(initial) }
@@ -255,6 +272,8 @@ fun AppShell(
     state: ShellState,
     appearance: AppearanceController,
     settings: List<SettingsSection>,
+    /** Sections listed before the shell's Display section (Pumping: Profile, at the very top). */
+    leadSettings: List<SettingsSection> = emptyList(),
     overlays: @Composable () -> Unit = {},
 ) {
     require(destinations.map { it.id }.toSet().size == destinations.size) { "destination IDs must be unique" }
@@ -282,7 +301,7 @@ fun AppShell(
         ) {
             ProvideWindowSpace(Modifier.fillMaxSize()) {
                 if (state.settingsOpen) CompositionLocalProvider(LocalShellState provides state) {
-                    SettingsHost(identity, state, appearance, dark, settings)
+                    SettingsHost(identity, state, appearance, dark, settings, leadSettings)
                 }
                 else Scaffold(bottomBar = { DestinationBar(destinations, current.id) { state.select(it) } }) { padding ->
                     Box(Modifier.padding(padding)) {

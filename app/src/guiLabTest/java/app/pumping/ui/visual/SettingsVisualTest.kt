@@ -55,17 +55,22 @@ class SettingsVisualTest {
             backupPage = {}, diagnosticsPage = {}, designLab = { _ -> },
             sync = SettingsSyncRows(true, "Sync off", 0) {},
             footer = "Pumping 0.0.0 · Local-first · Free · No ads",
+            profilePage = { onBack -> app.pumping.ui.ProfilePage(app.pumping.ui.JourneyActions({}, {}), journeySettings,
+                app.pumping.ui.FakeDeviceName("Synthetic tablet"), onBack) },
         )
     }
 
-    private fun settings(choice: AppearanceChoice, page: String? = null, scale: Float = 1f) = compose.setContent {
+    /** Synthetic journey (no owner data). */
+    private val journeySettings = Settings(child = "Synthetic journey", goalStart = "2026-01-05", goalEnd = "2026-07-05")
+
+    private fun settings(choice: AppearanceChoice, page: String? = null, scale: Float = 1f, sub: String? = null) = compose.setContent {
         val d = LocalDensity.current
         CompositionLocalProvider(LocalDensity provides Density(d.density, scale)) {
-            val state = remember { ShellState("pump", settingsOpen = true, page = page) }
+            val state = remember { ShellState("pump", settingsOpen = true, page = page, sub = sub) }
             AppShell(ShellIdentity("Pumping", ProductPalette.PINK),
                 listOf(ShellDestination("pump", "Pump", { Icon(Icons.Outlined.Star, "Pump") }) {}),
                 state, AppearanceController(choice, {}, {}, {}),
-                pumpingSettingsSections(Settings(), hooks))
+                pumpingSettingsSections(Settings(), hooks), leadSettings = app.pumping.ui.pumpingLeadSections(journeySettings, hooks))
         }
     }
 
@@ -126,5 +131,18 @@ class SettingsVisualTest {
     @Test fun tabletPortraitFont15SinglePane() {
         settings(AppearanceChoice(), scale = 1.5f)
         compose.verifyVisual("settings-w711-font15-dark")
+    }
+
+    // Followup 17 CP2: Profile at the top of Settings, its page and the nested journey editor beside the list.
+    @Config(qualifiers = "w1138dp-h712dp-xhdpi")
+    @Test fun profileExpandedDark() {
+        settings(AppearanceChoice(), page = "profile")
+        compose.verifyVisual("settings-profile-expanded-dark")
+    }
+
+    @Config(qualifiers = "w1138dp-h712dp-xhdpi")
+    @Test fun journeyNestedExpandedLightHarmony() {
+        settings(AppearanceChoice(ThemeMode.LIGHT, GroupLayout.HYBRID, LightSurface.LINEN), page = "profile", sub = "journey")
+        compose.verifyVisual("settings-journey-expanded-light-linen")
     }
 }

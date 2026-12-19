@@ -56,9 +56,9 @@ the route-parity matrix are in [SETTINGS_MIGRATION.md](SETTINGS_MIGRATION.md) §
 
 | Section | Rows |
 |---|---|
+| Profile (followup 17; `leadSettings`, above Display) | Profile page: Journey & goal (nested detail), synchronization device name |
 | Display | Appearance (shell page) |
 | Tracking | Units & time format (page) · Pumping reminders · Feeding reminders |
-| Journey | Journey & goal |
 | Stash | Storage durations · Deep freezer (inline switch) |
 | Equipment | My pumps · My formulas · Pump parts reminder |
 | Statistics | Savings assumptions |

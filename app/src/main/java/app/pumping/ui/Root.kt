@@ -36,6 +36,7 @@ import app.pumping.ui.foundation.LightSurface
 import app.pumping.ui.foundation.ProductPalette
 import app.pumping.ui.foundation.ThemeMode
 import app.pumping.ui.shell.*
+import app.pumping.sync.saveSharedJourney
 import androidx.compose.foundation.isSystemInDarkTheme
 import kotlinx.coroutines.delay
 
@@ -157,7 +158,8 @@ fun PumpingRoot(vm: PumpViewModel) {
     val syncLabel by remember { derivedStateOf { compactSyncLabel(syncStatus, now, s) } }
     val prefs = remember(vm) { PreferenceActions(vm.store, vm::launch) }
     val devTools = remember(context) { developmentLaunchers(context).map { (label, intent) -> label to { context.startActivity(intent) } } }
-    val settingsSections = pumpingSettingsSections(s, PumpingSettingsHooks(
+    val deviceName = remember(context) { syncDeviceNameSource(context) }
+    val settingsHooks = PumpingSettingsHooks(
         open = { sheet = it },
         // Settings rows host these sheets as pages (detail pane on wide windows), not as a full-window overlay.
         sheet = { id, close -> SettingsSheet(vm, s, id, requestNotification, close) },
@@ -173,11 +175,13 @@ fun PumpingRoot(vm: PumpViewModel) {
         sync = SettingsSyncRows(BuildConfig.TRACKING_SYNC, syncLabel, conflicts.size) {
             context.startActivity(trackingSyncIntent(context))
         },
-    ))
-    AppShell(PUMPING_IDENTITY, destinations, shell, appearance, settingsSections) {
+        profilePage = { onBack -> ProfilePage(JourneyActions(vm::launch) { vm.repo.saveSharedJourney(it) }, s, deviceName, onBack) },
+    )
+    AppShell(PUMPING_IDENTITY, destinations, shell, appearance, pumpingSettingsSections(s, settingsHooks),
+        leadSettings = pumpingLeadSections(s, settingsHooks)) {
         if (sheet.isNotEmpty())
             Dialog(
-                onDismissRequest = { if (sheet !in listOf("session", "bag", "use", "feeding", "feedingManual", "feedingReminder")) sheet = "" },
+                onDismissRequest = { if (sheet !in listOf("session", "bag", "use", "feeding", "feedingManual", "feedingReminder", "goal")) sheet = "" },
                 properties =
                     DialogProperties(
                         usePlatformDefaultWidth = false,
@@ -281,7 +285,7 @@ fun SettingsSheet(vm: PumpViewModel, s: Settings, id: String, notification: () -
         "feedingReminder" -> FeedingAutomaticSettingsScreen(vm, s, notification, close)
         "formulas" -> FormulaManager(vm, close)
         "pumps" -> PumpManager(vm, close)
-        "goal" -> GoalEditor(vm, s, close)
+        "goal" -> JourneyForm(JourneyActions(vm::launch) { vm.repo.saveSharedJourney(it) }, s, close, close)
         else -> SettingsDetail(vm, s, id, notification, close)
     }
 }
@@ -310,6 +314,8 @@ class PumpingSettingsHooks(
     val devTools: List<Pair<String, () -> Unit>> = emptyList(),
     val designLab: ((String) -> Unit)? = null,
     val sync: SettingsSyncRows? = null,
+    /** Settings → Profile (journey and goal, device name); listed first, above Display. */
+    val profilePage: (@Composable (onBack: (() -> Unit)?) -> Unit)? = null,
     /** About footer; tests pass a fixed text so references do not depend on the version name. */
     val footer: String = aboutFooter(),
 )
@@ -345,10 +351,6 @@ fun pumpingSettingsSections(s: Settings, h: PumpingSettingsHooks) = buildList {
             page = { onBack -> UnitsPage(s, prefs, onBack) }) },
         sheetRow("reminders", "reminderSettings", "Pumping reminders", "Every ${s.reminderMinutes} min", Icons.Outlined.Notifications),
         sheetRow("feeding-reminders", "feedingReminder", "Feeding reminders", "Automatic feeding reminder options", Icons.Outlined.Alarm),
-    )))
-    add(SettingsSection("Journey", listOf(
-        sheetRow("journey", "goal", "Journey & goal", listOfNotNull(s.child.ifBlank { null }, s.goalEnd.ifBlank { null }?.let { "Goal $it" })
-            .joinToString(" · ").ifBlank { "Name and goal date" }, Icons.Outlined.Flag, Accent.ALT),
     )))
     add(SettingsSection("Stash", listOfNotNull(
         sheetRow("storage", "storage", "Storage durations", "Fridge ${s.fridgeDays} d · Freezer ${s.freezerDays} d", Icons.Outlined.AcUnit, Accent.ALT),
@@ -387,7 +389,7 @@ fun pumpingSettingsSections(s: Settings, h: PumpingSettingsHooks) = buildList {
         SettingsEntry("share", "Share Pumping", null, Icons.Outlined.Share, Accent.NEUTRAL, action = h.share),
     ), footer = h.footer))
     add(SettingsSection("Comparison", listOf(
-        SettingsEntry("profile", "OG Profile", "The original Profile tab, kept for comparison", Icons.Outlined.Person, Accent.NEUTRAL, action = h.profile),
+        SettingsEntry("og-profile", "OG Profile", "The original Profile tab, kept for comparison", Icons.Outlined.Person, Accent.NEUTRAL, action = h.profile),
     )))
     val dev = buildList {
         h.designLab?.let { lab ->
@@ -402,6 +404,22 @@ fun pumpingSettingsSections(s: Settings, h: PumpingSettingsHooks) = buildList {
     }
     if (dev.isNotEmpty()) add(SettingsSection("Development", dev,
         footer = if (h.designLab != null) "GUI development builds only." else "Debug builds only."))
+}
+
+/**
+ * Sections listed above the shell's Display section: Profile, at the very top of Settings (owner, 2026-12-18). Its
+ * page holds the journey and goal and this device's synchronization name. Without a profile page (tests that do not
+ * supply one) the journey stays reachable as its sheet.
+ */
+fun pumpingLeadSections(s: Settings, h: PumpingSettingsHooks): List<SettingsSection> {
+    val journey = listOfNotNull(s.child.ifBlank { null }, s.goalEnd.ifBlank { null }?.let { "Goal $it" }).joinToString(" · ")
+    val page = h.profilePage
+    return listOf(SettingsSection("Profile", listOf(
+        if (page != null) SettingsEntry("profile", "Profile", journey.ifBlank { "Journey, goal and device name" }, Icons.Outlined.Person,
+            Accent.ALT, page = page)
+        else SettingsEntry("profile", "Profile", journey.ifBlank { "Journey and goal" }, Icons.Outlined.Person, Accent.ALT,
+            action = { h.open("goal") }),
+    )))
 }
 
 /** Pumping's product identity: its name and build-time default palette (another product configures its own). */

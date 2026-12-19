@@ -113,7 +113,7 @@ Columns: **Owner** = owner tablet observation of 1.6.37-gui (2026-12-18). **Targ
 | Appearance | shell page | Good (approved) | keep | Pass |
 | Units & time format | shell page | Good (approved) | keep | Pass |
 | Diagnostics | shell page | **Works** | keep | Pass |
-| Profile (new) → Journey & goal, device name | sheet `goal` | Fails split pane | CP1 host, CP2 rebuild | Open |
+| Profile (new, top of Settings) → Journey & goal (nested), device name | sheet `goal` | Fails split pane | CP2: shell page + nested form, shared components, leave guard | Pass (Robolectric expanded/compact; device check at CP9) |
 | Storage durations (+ Deep freezer switch) | sheet `storage` | Fails | CP1, CP4 | Open |
 | Savings assumptions | sheet `savings` | Fails | CP1, CP4 | Open |
 | My pumps (+ nested editor) | sheet `pumps` | Fails | CP1, CP5 | Open |
@@ -132,6 +132,26 @@ Columns: **Owner** = owner tablet observation of 1.6.37-gui (2026-12-18). **Targ
 
 **Compact behavior to verify for every row:** list → page → nested detail and Back in the same order; font 1.0, 1.3, 1.5
 and 2.0 fallbacks; rotation restoring the same page and nested route.
+
+## 4.1 Profile (CP2)
+
+- **Settings → Profile** is the first row of Settings, above Display (shell `leadSettings`). Its page has two groups:
+  - **Journey:** a row summarizing name, start and goal; it opens **Journey & goal** as a nested detail (`sub = "journey"`)
+    with top-left Back to Profile. The form uses `FormDraft`, `SaveGuard` and the leave guard. Same fields, the same
+    default (start: saved, else today), the same accepted values (ISO dates, goal strictly after start; the name is not
+    trimmed) and the same save (`saveSharedJourney`, a synchronized record). Invalid dates now show a field message
+    instead of the former error dialog. The Stats goal entry and the old Profile tab open the same `JourneyForm`;
+    `GoalEditor` was removed (one implementation).
+  - **This device:** the **synchronization device name**, the same setting as Settings → Synchronization → This device:
+    read from the runtime's options and written by `TrackingSyncRuntime.nameDevice` through `SyncDeviceNameBridge`
+    (loaded by name; the main source set cannot reference the runtime). Same validation (`cleanDeviceName`), the same
+    700 ms autosave, and a pending name is saved when leaving. No second preference, no inheritance, no identity,
+    pairing, registration or network change beyond the existing `nameDevice` behavior (which wakes an already running
+    synchronization loop, exactly as the Synchronization screen does). Builds without the runtime show "Only in builds
+    with synchronization".
+- Tests: `ProfilePageTest` (order, nested editor beside the list, validation, exact save, default start, discard, device
+  name autosave through the runtime validation, no-runtime explanation); visual `settings-profile-expanded-dark`,
+  `settings-journey-expanded-light-linen` (candidates).
 
 ## 5. Deferred, with owner approval to defer (not release-cleared by deferral)
 
