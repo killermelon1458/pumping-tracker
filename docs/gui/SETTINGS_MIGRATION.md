@@ -198,7 +198,7 @@ every sheet Profile opens. Visual: `settings-root-full-dark` (whole list), `sett
 | 5 | My pumps and My formulas: compact rows, Add tile, direct optional details | Done | `2a3f6d8` |
 | 6 | Backup & restore emphasis, About without Save, Share link, polish | Done | `da4bbfc` |
 | 7 | Terms & Privacy reader (list/reader), Download, consent entry via the existing workflow | Done | `9883144` |
-| 8 | Synchronization and Conflict review in the shared adaptive host | Done | (CP8 commit) |
+| 8 | Synchronization and Conflict review in the shared adaptive host | Done | `2ee7ae8` |
 | 9 | Qualification, one GUI APK, delivery, final reconciliation | Planned | |
 
 **Order rationale.** CP1 comes first because every later page relies on the shell's page, nested-route and leave-guard
