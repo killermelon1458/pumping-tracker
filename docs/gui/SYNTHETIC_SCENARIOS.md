@@ -210,6 +210,49 @@ whatever the engine produces; each scenario asserts the expected kind, summary a
 - Any review that renders poorly is reported against the existing defects (PT-0028 routine detail) and is **not**
   fixed here.
 
+### 4.1 Implementation and results (CP2)
+
+**Implementation:**
+- `ConflictScenarios` (src/guiScenario) has six sets, each a separate scenario in the chooser:
+
+  | Set | Codes |
+  |---|---|
+  | `conflicts-records` | C1–C6, C13, controls R1 and R2 |
+  | `conflicts-routine` | C7 |
+  | `conflicts-stash` | C8, C9, C12, and C15: a duplicate withdrawal, same bag and amount, 20 s apart |
+  | `conflicts-duplicates` | C10, C11 |
+  | `conflicts-resolution` | C14 |
+  | `control-pt0032` | R3 |
+
+- **Replicas:**
+  - Replica B is `peer.db` in the scenario folder, opened like the application database (sync triggers on creation).
+  - Pairing uses `adoptDataset`; exchange delivers every group both ways, twice, through `SyncEngine.receive`.
+- **Truthfulness:** nothing writes a conflict row; every review is engine output. Neither replica has a network identity.
+- **Order effect in the Stash set:** offline bag creation on both devices also gives the C9 allocation bags equal
+  numbers, so additional "Bags share a numerical label" reviews appear beside C12. That is genuine engine behaviour.
+
+**Tests:** `ConflictScenariosTest`, API 26 and 35.
+- Every set yields its expected kind, summary and record on **both** replicas.
+- The controls raise nothing.
+- Select version converges and persists after reopening replica B.
+- Delete/edit keeps the chosen edit.
+- INVENTORY and ALLOCATION hold bags and refuse Keep both.
+- `correctWithdrawal` releases the overdrawn bag without changing intake.
+- Merging duplicate pumps moves the linked bag; Keep both resolves the feeds.
+- The routine set and PT-0032 produce routine reviews; PT-0032's competing baselines are byte-identical.
+- Preparation is repeatable.
+
+**Device (S21):**
+- `conflicts-records` showed "7 unresolved conflicts".
+- The edit/delete review was resolved in the real review UI ("Use recorded version 1" → Confirm), leaving 6.
+- After Exit and reopening (a new process), 6 remained.
+- `control-pt0032` showed one "Competing power-pump routines" review.
+
+**Findings (existing defects, not fixed):**
+- **PT-0028:** the cards identify neither record nor difference until expanded, and routine versions show no phase
+  detail.
+- **PT-0032:** reproduced as intended.
+
 ## 5. CP3 two-peer synchronization (plan)
 
 1. **Automated qualification (always):** two real replicas share the CP1 baseline, diverge offline, exchange through
@@ -241,7 +284,8 @@ whatever the engine produces; each scenario asserts the expected kind, summary a
 |---|---|
 | 0 | This document; owner 1.6.38 review recorded in the backlog and standards |
 | 1 | Scenario host, chooser, inert reminders and the full dataset (`full-ml`, `full-oz`); tests `FullTrackingDatasetTest`, `ScenarioIsolationTest`, `ScenarioBoundaryTest` |
-| 2–4 | Pending |
+| 2 | Six conflict sets on real engine output (§4.1); `ConflictScenariosTest` |
+| 3–4 | Pending |
 
 ## 8. Owner guide
 
