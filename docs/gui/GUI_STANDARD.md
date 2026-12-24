@@ -254,6 +254,15 @@ Every option stays available, and none is a final default:
   - public releases and production signing;
   - the Elimination Tracker product, and cross-product synchronization.
 
+### Testing data (owner policy, 2026-12-21)
+
+- **The GUI development app is disposable.** Test with its normal screens, stores, Backup & restore, pairing, synchronization and conflict review. Do not add isolation, mock surfaces or labs merely to preserve its data.
+- **Labs and the synthetic scenarios are optional debug tools** for conditions that ordinary paths cannot reach.
+- **Never use the release app or its data** for testing, and build fixtures from invented data only. Verify the package before any destructive step.
+- **Conflict review redesign:** requirements are in [NEXT_PROTOTYPE_BACKLOG.md](NEXT_PROTOTYPE_BACKLOG.md), "Owner review of 1.6.40-gui". Not started.
+
+Full policy: [DEVELOPMENT.md](../../DEVELOPMENT.md), "Release and development data".
+
 ## 7. Future products (design sketch)
 
 A second product, for example Elimination Tracker, reuses `ui.foundation` and `ui.shell` unchanged. It supplies:

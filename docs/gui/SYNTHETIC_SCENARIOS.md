@@ -7,6 +7,12 @@ coverage matrices. Later checkpoints update the Status column and add the owner 
 Settings screens, real conflict reviews produced by the **real** synchronization engine, and a reproducible two-peer
 conflict exercise.
 
+**Superseded in part (owner policy, 2026-12-21, followup 19):** the development app is a disposable test environment, so
+owner testing no longer needs this extra isolation. Ordinary importable backups are now the default route
+([OWNER_TEST_FIXTURES.md](OWNER_TEST_FIXTURES.md)). The scenarios below stay available, unchanged, as optional debug
+tools. Statements here that importing into the normal development install is never offered describe the followup 18
+design, not current policy.
+
 **Not in scope:**
 - Settings polish, the logging redesign, the conflict-review redesign and engine fixes.
 - Reminder/notification/scheduling scenarios.

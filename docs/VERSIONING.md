@@ -246,7 +246,7 @@ Do not uninstall the production app, clear production storage, or replace the pr
 
 Production upgrades must preserve pumping sessions, stash inventory, transaction history, settings, reminders, and associated records.
 
-Development builds may contain disposable test data but must never affect production installation data.
+Development builds are disposable test environments, including any personal backup copies the owner imports into them. They must never affect production installation data. See DEVELOPMENT.md, "Release and development data".
 
 Development Git milestones
 

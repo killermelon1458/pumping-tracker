@@ -31,6 +31,8 @@ Both use namespace `app.pumping` and the same data/backup schemas. Android isola
 
 No automatic copying/migration between the two apps is performed. An old debug build using the production ID is not upgraded by the new Dev app. Never uninstall or clear a real-data production installation to run development tests.
 
+**Release and development data (owner policy, 2026-12-21).** The signed release app is the owner's daily-use app, and its records are authoritative. Development builds use separate app identities and are disposable test environments. Personal records the owner imports into one are disposable backup copies. In authorized tests, development data may be imported, edited, replaced, reset or deleted. Prefer the normal stores and workflows (Backup & restore, pairing, synchronization, conflict review) to extra isolation, mock surfaces or labs; use a lab only for conditions that ordinary paths cannot reach. Verify the target package before any destructive operation, never touch the release app's data for testing, and build fixtures from invented data only. Device, relay and network authorization still apply.
+
 ## Build and test
 
 ```bash

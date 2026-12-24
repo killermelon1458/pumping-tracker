@@ -91,6 +91,27 @@ Source: Agent Exchange `followups/13-expressive-migration-and-design-review.md` 
 | LOG-PICKER-SETTING | **Units & time format gains the picker choice** (Clock face / Scroll wheels):<br>• one shared persistent preference with the existing logging choice; the stored selection and default are preserved;<br>• a functional compact preview from the same real components, with one temporary editable example time:<br>&nbsp;&nbsp;– the wheel version shows the inline selector;<br>&nbsp;&nbsp;– the clock version is a normal field that opens the real modal;<br>&nbsp;&nbsp;– switching keeps the example time and makes the difference apparent;<br>• the preview writes only the preference, never records;<br>• no giant always-visible clock and no static mock;<br>• validate compact and expanded layouts, the real logging forms and change propagation. | Requirement |
 | LOG-BATCHING | Group the future Settings polish and tracking work into independent checkpoint commits with Exchange progress reports. No standalone review build for small Settings changes. | Process rule |
 
+## Owner review of 1.6.40-gui: conflict review (2026-12-21; Exchange followup 19)
+
+The owner reviewed screenshots of the conflict cards. These are requirements for the **future conflict-review redesign**. Recording them does not authorize implementation. Defect: **PT-0028**.
+
+**Observed:**
+- Cards give no record type or identity.
+- Some expanded Version 1 / Version 2 rows show no useful details.
+- The deletion wording is ambiguous.
+
+| ID | Requirement |
+|---|---|
+| CONF-IDENTITY | Show a meaningful record type and identifying context (such as time, name or bag number), both collapsed and expanded. |
+| CONF-COMPARE | Readable per-field comparison with units, including the unchanged fields that give useful context. |
+| CONF-ORIGIN | Show the actual origin or device label when it is reliably available. Never guess one. |
+| CONF-DELETE | Explain the choice as keeping or editing the record versus deleting it. Do not describe a record as "a deletion". |
+| CONF-CONSEQUENCES | Show linked consequences (bags, feeds, withdrawals, phases) and require explicit confirmation for destructive choices. |
+| CONF-NO-EMPTY | Never present an empty alternative. |
+| CONF-SEMANTICS | Preserve the real engine semantics: full-group selection, holds and refused actions. |
+
+**Keep separate:** PT-0032 is an engine defect, a review raised for identical routines. It is not a visual defect, and presentation must not hide it.
+
 ## Outside this backlog (separate assignments)
 
 - Production Settings and Profile migration.
