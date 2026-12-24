@@ -8,7 +8,7 @@
 | [GUI_STANDARD.md](GUI_STANDARD.md) | **Permanent GUI architecture and design standard**: the four adopted goals, component roles, choice-group and contrast rules, provisional choices and phase gates. Read first. |
 | [APPLICATION_SHELL.md](APPLICATION_SHELL.md) | Application shell, real Settings, appearance preferences (keys, backup, upgrade and downgrade), the tab-visibility plan and the Phase 3 handoff |
 | [SYNTHETIC_SCENARIOS.md](SYNTHETIC_SCENARIOS.md) | Optional debug tool (followup 18): synthetic owner testing scenarios: inventory, isolation design (scenario host), coverage matrices and the owner guide |
-| [OWNER_TEST_FIXTURES.md](OWNER_TEST_FIXTURES.md) | **Current work (followup 19):** ordinary importable backups with invented records and conflict reviews |
+| [OWNER_TEST_FIXTURES.md](OWNER_TEST_FIXTURES.md) | Followup 19, awaiting owner review: ordinary importable backups with invented records and conflict reviews |
 | [VISUAL_REGRESSION.md](VISUAL_REGRESSION.md) | Visual regression check, fixtures, baselines and the explicit approval workflow |
 | [DESIGN_LAB.md](DESIGN_LAB.md) | Candidate design standard, the recorded owner review, provenance and the native-versus-custom component mapping |
 | [EXPRESSIVE_MIGRATION.md](EXPRESSIVE_MIGRATION.md) | Compose / Material 3 Expressive dependency migration, licences, F-Droid notes, native-vs-custom mapping |
@@ -23,6 +23,6 @@
 
 **Latest delivered:** 1.6.40-gui / code 67 (source `fde7d24`, SHA-256 `6088be5e…5583`): synthetic scenarios (followup 18). The owner reviewed its conflict cards (2026-12-21; NEXT_PROTOTYPE_BACKLOG.md).
 
-**In progress:** followup 19, importable owner test fixtures (OWNER_TEST_FIXTURES.md). No new APK.
+**Awaiting owner review:** followup 19, importable owner test fixtures (OWNER_TEST_FIXTURES.md). No new APK.
 
 **Integration:** carry `docs/gui/` forward with the GUI branch; do not merge the lab into main without owner approval.

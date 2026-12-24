@@ -222,21 +222,39 @@ class ImportableFixturesTest {
         assertSameRecords(recordProjection(a), recordProjection(b))
         assertTrue(reviews(a).isEmpty() && reviews(b).isEmpty())
 
-        val pump = requireNotNull(a.dao.session("fx1-s-d0-0"))
-        a.saveSession(pump.copy(volume = FullTrackingDataset.ml(200)))
-        b.saveSession(pump.copy(volume = FullTrackingDataset.ml(210)))
-        a.saveSession(requireNotNull(a.dao.session("fx1-s-d0-1")).copy(notes = "Edited on A only"))
+        // The owner guide's offline edits (OWNER_TEST_FIXTURES.md §4), A then B.
+        val ml = FullTrackingDataset::ml
+        suspend fun pump(repo: Repository, id: String) = requireNotNull(repo.dao.session(id))
+        a.saveSession(pump(a, "fx1-s-d0-0").copy(volume = ml(85)))
+        b.saveSession(pump(b, "fx1-s-d0-0").copy(volume = ml(90)))
+        a.saveSession(pump(a, "fx1-s-d0-1").copy(notes = "Edited on A"))
+        b.deleteSession("fx1-s-d0-1")
+        val feed = requireNotNull(a.feeding.feeding("fx1-f-d0-3"))
+        a.saveFeeding(feed.copy(total = ml(100)))
+        b.saveFeeding(feed.copy(total = ml(120)))
+        val bag = a.dao.allBags().single { it.number == 10 }.id
+        val noon = anchor.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+        a.useBag(bag, ml(40), "Donation", noon, "")
+        b.useBag(bag, ml(40), "Other", noon, "")
+        val late = anchor.atTime(22, 0).atZone(zone).toInstant().toEpochMilli()
+        for (replica in listOf(a, b)) replica.saveSession(Session(start = late, end = late + 1_200_000, activeSeconds = 1200, volume = ml(100)))
+        val linked = pump(a, "fx1-s-d1-1") // 150 mL, of which 140 mL is already stored
+        a.saveSession(linked, listOf(Allocation(ml(10), "Fridge", 4)))
+        b.saveSession(linked, listOf(Allocation(ml(10), "Freezer", 180)))
+        a.saveSession(pump(a, "fx1-s-d0-2").copy(notes = "Edited on A only"))
         exchangeOperations(a, b)
+        val expected = listOf("ALLOCATION Linked bags exceed measured pump output", "DELETE_EDIT Competing changes need review",
+            "INVENTORY Bag #10 inventory needs reconciliation", "SEMANTIC Bags share a numerical label",
+            "SEMANTIC Possible duplicate pumps · Pump times overlap", "STRUCTURAL Competing changes need review", "STRUCTURAL Competing changes need review")
         for (replica in listOf(a, b)) {
-            val review = reviews(replica).single()
-            assertEquals("STRUCTURAL", review.kind)
-            assertTrue(review.data.contains("fx1-s-d0-0"))
-            assertEquals("Edited on A only", replica.dao.session("fx1-s-d0-1")!!.notes)
+            assertEquals(expected, reviews(replica).map { "${it.kind} ${it.summary}" }.sorted())
+            assertTrue(reviews(replica).none { it.data.contains("fx1-s-d0-2") })
+            assertEquals("Edited on A only", pump(replica, "fx1-s-d0-2").notes)
         }
-        val review = reviews(a).single()
+        val review = reviews(a).single { it.data.contains("fx1-s-d0-0") }
         a.sync.selectVersion(review.id, JSONObject(review.data).getJSONArray("groups").getString(0))
         exchangeOperations(a, b)
-        assertTrue(reviews(a).isEmpty() && reviews(b).isEmpty())
+        for (replica in listOf(a, b)) assertEquals(6, reviews(replica).size)
         assertSameRecords(recordProjection(a), recordProjection(b))
     }
 
