@@ -1,7 +1,11 @@
 package app.pumping.sync.preview
 
+import app.pumping.sync.MAX_ORIGIN_LENGTH
 import app.pumping.sync.SyncProgress
 import org.json.JSONObject
+
+/** Each import written before followup 22 added an origin for good. */
+private const val MAX_ORIGINS = 256
 
 internal enum class FreshnessCheck { VERIFIED, RECEIVED, DIFFERENT, CHECKPOINT_REQUIRED }
 
@@ -15,9 +19,9 @@ internal fun SyncProgress.json(): JSONObject = JSONObject()
 internal fun readProgress(raw: JSONObject): SyncProgress {
     val through = raw.getJSONObject("through")
     val tips = raw.getJSONObject("tips")
-    require(through.length() <= 32 && tips.length() <= through.length())
+    require(through.length() <= MAX_ORIGINS && tips.length() <= through.length())
     val positions = through.keys().asSequence().associateWith {
-        require(it.length in 1..96)
+        require(it.length in 1..MAX_ORIGIN_LENGTH)
         through.getLong(it).also { sequence -> require(sequence > 0) }
     }
     val digests = tips.keys().asSequence().associateWith {

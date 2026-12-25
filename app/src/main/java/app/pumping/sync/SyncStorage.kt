@@ -38,6 +38,8 @@ private const val GROUP_COLUMNS =
 
 data class SyncGroupHeader(@Embedded val value: SyncGroup, val payloadLength: Int)
 data class SyncSpan(val origin: String, val startSequence: Long, val endSequence: Long, val spanCount: Long)
+/** Journal origins are 73 characters, or 117 for an import written before followup 22. */
+internal const val MAX_ORIGIN_LENGTH = 128
 data class SyncWriter(val origin: String, val kind: String)
 data class SyncRoot(val digest: String, val context: String)
 

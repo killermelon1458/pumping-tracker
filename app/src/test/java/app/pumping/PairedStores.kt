@@ -30,6 +30,18 @@ internal class PairedStores : AutoCloseable {
             .addCallback(object : RoomDatabase.Callback() { override fun onCreate(db: SupportSQLiteDatabase) = installSyncTriggers(db) })
             .build().also { opened += it })
 
+    /** What every version up to 1.6.41 wrote: one group for the whole file, unaware of anything else. */
+    suspend fun earlierImport(r: Repository, text: String) {
+        val rows = withParsedBackup(settings(r)) { temp -> Backup(temp, settings(r)).importRecords(text); SyncRows.snapshot(temp.db).values.toList() }
+        val now = SyncRows.snapshot(r.db); val local = r.sync.localState(); val event = SyncImportEvent(newId(), "native", 7, "x", 1, true)
+        val eventRow = SyncRow("sync_imports", SyncRows.key("sync_imports", event.id), stableJson(JSONObject().put("id", event.id).put("format", "native").put("version", 7).put("digest", "x").put("acceptedAt", 1).put("shared", 1)))
+        val group = SyncGroup(event.id, local.dataset, "${local.replica}/${local.epoch}/import/${event.id}", 1, "{}",
+            stableJson(JSONArray((rows.filter { now[it.token]?.value != it.value } + eventRow).map { it.json() })), "", "import", event.id)
+        val digest = syncHash(stableJson(JSONObject().put("id", group.id).put("dataset", group.dataset).put("origin", group.origin).put("sequence", 1L).put("context", JSONObject())
+            .put("payload", JSONArray(group.payload)).put("kind", "import").put("importEvent", event.id)))
+        r.db.syncDao().group(group.copy(digest = digest)); r.sync.audit()
+    }
+
     fun settings(repo: Repository) = SettingsStore(context, repo.dao,
         PreferenceDataStoreFactory.create(scope = scope) { File(folder, "s${System.nanoTime()}.preferences_pb") })
 

@@ -528,14 +528,17 @@ class SyncEngine(private val repo:Repository) {
                 plan.restorable + plan.restorable.mapNotNull { markers[it.token]?.copy(value = null) }, after))
         dao.importEvent(event)
         val eventRow = SyncRows.read(db,"sync_imports",SyncRows.key("sync_imports",event.id)).single()
-        val origin = "${local.replica}/${local.epoch}/import/${event.id}"
+        // This device's ordinary origin. Until followup 22 each import had an origin of its own, with a name longer than progress
+        // messages accept: from the first import on, paired devices refused each other's progress (PT-0052).
+        val origin = "${local.replica}/${local.epoch}"
         val context = stableJson(JSONObject(frontier(dependencyReady(dao.groups(local.dataset)))))
         val groups = listOf(listOf(eventRow)) + plan.groups + reviews.filter { it.token !in after }.distinctBy { it.token }.map { listOf(it) }
         groups.forEachIndexed { index, rows ->
-            val group = SyncGroup(if (index == 0) event.id else newId(), local.dataset, origin, index + 1L, context,
+            val group = SyncGroup(if (index == 0) event.id else newId(), local.dataset, origin, Math.addExact(local.sequence, index + 1L), context,
                 stableJson(JSONArray(rows.map(SyncRow::json))), "", "import", event.id)
             dao.group(group.copy(digest = digest(group)))
         }
+        dao.local(local.copy(sequence = local.sequence + groups.size))
         reconcile();dao.clearDirty()
     }}
     private fun importReview(

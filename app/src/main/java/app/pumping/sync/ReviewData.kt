@@ -95,7 +95,7 @@ private suspend fun Repository.readReview(c: SyncConflict, records: Map<String, 
         val origin = when {
             id.endsWith(":accept-backup") -> ReviewOrigin.BACKUP
             id.endsWith(":retain-current") -> ReviewOrigin.NOW
-            stored == null || local == null || stored.kind == "checkpoint" || "/import/" in stored.origin -> ReviewOrigin.UNKNOWN
+            stored == null || local == null || stored.kind == "checkpoint" || stored.kind == "import" -> ReviewOrigin.UNKNOWN
             writer == local.replica -> ReviewOrigin.THIS_DEVICE
             stored.dataset == local.dataset -> ReviewOrigin.OTHER_DEVICE
             else -> ReviewOrigin.UNKNOWN

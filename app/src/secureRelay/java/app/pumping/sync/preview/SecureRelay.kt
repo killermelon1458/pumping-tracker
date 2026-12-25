@@ -30,6 +30,12 @@ internal class SecureRelay(
 ) {
     private val serial = Mutex()
 
+    private companion object {
+        /** What the relay hands out for one poll (ArqsCarrier). */
+        const val INBOX_SLICE = 2
+        const val MAX_POLLS = 6
+    }
+
     suspend fun cycle(
         submitPending: Boolean, pollInbox: Boolean, checkProgress: Boolean,
         mutedDrain: Boolean = false, explicitRepair: Boolean = false,
@@ -44,49 +50,58 @@ internal class SecureRelay(
             }
             val muted = !preview.peerAllows(peer, SyncTransport.RELAY)
             if (mutedDrain && (!muted || !routeCurrent())) return@withLock RelayInboxSlice.STOPPED
-            val inbox = if (pollInbox && (!muted || mutedDrain || explicitRepair)) carrier.poll() else emptyList()
+            var inbox = if (pollInbox && (!muted || mutedDrain || explicitRepair)) carrier.poll() else emptyList()
             var removed = 0
-            for (delivery in inbox) {
-                try {
-                    if (mutedDrain && !routeCurrent()) return@withLock RelayInboxSlice.STOPPED
-                    if (handleRepair(delivery)) {
-                        removed++
-                        continue
-                    }
-                    if (remote == null) {
-                        carrier.acknowledge(delivery.deliveryId, AckStatus.REJECTED)
-                        removed++
-                        continue
-                    }
-                    if (!routeCurrent()) continue
-                    val wire = carrier.envelopeFromPinnedPeer(delivery, local, remote)
-                    if (wire == null) {
-                        // The carrier acknowledges a permanently unusable frame before returning null.
-                        removed++
-                        continue
-                    }
-                    val defer = mutedDrain || !ordinaryAllowed()
-                    val disposition = preview.relayReceive(peer, wire, deferred = defer,
-                        controlReply = { submit("intent-ack:$local:$remote:$generation${delivery.deliveryId}", it) }) {
-                        if (defer || !ordinaryAllowed()) preview.deferApplicationReceipt(peer, delivery.deliveryId, it)
-                        else submit("receipt:$local:$remote:$generation${delivery.deliveryId}", it)
-                    }
-                    // Queue acknowledgment only; an application receipt was submitted above when one is due.
-                    if (mutedDrain && !routeCurrent()) return@withLock RelayInboxSlice.STOPPED
-                    when (disposition) {
-                        RelayDisposition.CONSUMED, RelayDisposition.REJECTED -> {
-                            carrier.acknowledge(delivery.deliveryId,
-                                if (disposition == RelayDisposition.CONSUMED) AckStatus.RECEIVED else AckStatus.REJECTED)
+            var polls = 1
+            while (true) {
+                val before = removed
+                for (delivery in inbox) {
+                    try {
+                        if (mutedDrain && !routeCurrent()) return@withLock RelayInboxSlice.STOPPED
+                        if (handleRepair(delivery)) {
                             removed++
+                            continue
                         }
-                        RelayDisposition.RETRY -> result = ResultCode.PENDING
+                        if (remote == null) {
+                            carrier.acknowledge(delivery.deliveryId, AckStatus.REJECTED)
+                            removed++
+                            continue
+                        }
+                        if (!routeCurrent()) continue
+                        val wire = carrier.envelopeFromPinnedPeer(delivery, local, remote)
+                        if (wire == null) {
+                            // The carrier acknowledges a permanently unusable frame before returning null.
+                            removed++
+                            continue
+                        }
+                        val defer = mutedDrain || !ordinaryAllowed()
+                        val disposition = preview.relayReceive(peer, wire, deferred = defer,
+                            controlReply = { submit("intent-ack:$local:$remote:$generation${delivery.deliveryId}", it) }) {
+                            if (defer || !ordinaryAllowed()) preview.deferApplicationReceipt(peer, delivery.deliveryId, it)
+                            else submit("receipt:$local:$remote:$generation${delivery.deliveryId}", it)
+                        }
+                        // Queue acknowledgment only; an application receipt was submitted above when one is due.
+                        if (mutedDrain && !routeCurrent()) return@withLock RelayInboxSlice.STOPPED
+                        when (disposition) {
+                            RelayDisposition.CONSUMED, RelayDisposition.REJECTED -> {
+                                carrier.acknowledge(delivery.deliveryId,
+                                    if (disposition == RelayDisposition.CONSUMED) AckStatus.RECEIVED else AckStatus.REJECTED)
+                                removed++
+                            }
+                            RelayDisposition.RETRY -> result = ResultCode.PENDING
+                        }
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (failure: Exception) {
+                        if (failure.arqsRouteMissing() || failure.arqsRegistrationDenied()) throw failure
+                        result = ResultCode.PENDING
                     }
-                } catch (cancel: CancellationException) {
-                    throw cancel
-                } catch (failure: Exception) {
-                    if (failure.arqsRouteMissing() || failure.arqsRegistrationDenied()) throw failure
-                    result = ResultCode.PENDING
                 }
+                // A full slice means more is waiting. At the idle pace of one poll in 20 seconds a backlog of checks would never
+                // drain, and every confirmation in it would arrive late (followup 22a). The muted drain has its own loop.
+                if (mutedDrain || explicitRepair || inbox.size < INBOX_SLICE ||
+                    removed - before < inbox.size || polls++ == MAX_POLLS || !routeCurrent()) break
+                inbox = carrier.poll()
             }
             val slice = when {
                 mutedDrain && (!routeCurrent() || preview.peerAllows(peer, SyncTransport.RELAY)) -> RelayInboxSlice.STOPPED
@@ -109,7 +124,8 @@ internal class SecureRelay(
                 if (++sent == 2) break
             }
             // Also while changes wait: the answer still shows whether this device has what the peer has (followup 22a).
-            if (checkProgress && ordinaryAllowed()) {
+            // An inbox that is still full holds newer evidence than a question could bring.
+            if (checkProgress && inbox.size < INBOX_SLICE && ordinaryAllowed()) {
                 preview.relayProgressRequest(peer)?.let { (challenge, wire) ->
                     val queued = carrier.send(local, requireNotNull(remote), challenge, wire)
                     require(queued.packetId == challenge && queued.result in setOf("accepted", "duplicate"))

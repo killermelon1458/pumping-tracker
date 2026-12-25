@@ -245,22 +245,22 @@ class SyncActivityIndicatorTest {
         }
         runCurrent()
         val loop = Loop()
+        // Real database and encryption work blocks: while a runTest body is suspended elsewhere, virtual delays run out by themselves.
+        fun send() = runBlocking { record(); a.send(relationship, a.pending(relationship).single(), loop) }
         repeat(3) {
             ShadowSystemClock.advanceBy(Duration.ofSeconds(20))
-            assertEquals(FreshnessCheck.VERIFIED, a.reconcileDirect(relationship, loop))
+            assertEquals(FreshnessCheck.VERIFIED, runBlocking { a.reconcileDirect(relationship, loop) })
             runCurrent()
         }
         assertFalse(transitions.contains("Syncing"))
-        record()
-        a.send(relationship, a.pending(relationship).single(), loop)
+        send()
         runCurrent()
         assertEquals("Syncing", transitions.last())
 
         // Followup 22a: the gap between batches of incomplete work is 45 seconds, counted from the last record that moved.
         advanceTimeBy(30_000)
         ShadowSystemClock.advanceBy(Duration.ofSeconds(30))
-        record()
-        a.send(relationship, a.pending(relationship).single(), loop)
+        send()
         runCurrent()
         advanceTimeBy(44_900)
         assertEquals("Syncing", transitions.last())
@@ -269,8 +269,7 @@ class SyncActivityIndicatorTest {
         assertFalse(transitions.last() == "Syncing")
 
         ShadowSystemClock.advanceBy(Duration.ofSeconds(20))
-        record()
-        a.send(relationship, a.pending(relationship).single(), loop)
+        send()
         runCurrent()
         assertEquals("Syncing", transitions.last())
         collector.cancelAndJoin()

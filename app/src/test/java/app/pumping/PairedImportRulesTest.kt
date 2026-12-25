@@ -175,17 +175,7 @@ class PairedImportRulesTest {
         assertEquals(before.keys, records(b).keys)
     }
 
-    /** What every version up to 1.6.41 wrote: one group for the whole file, unaware of anything else. */
-    private suspend fun earlierImport(r: Repository, text: String) {
-        val rows = withParsedBackup(stores.settings(r)) { temp -> Backup(temp, stores.settings(r)).importRecords(text); SyncRows.snapshot(temp.db).values.toList() }
-        val now = SyncRows.snapshot(r.db); val local = r.sync.localState(); val event = SyncImportEvent(newId(), "native", 7, "x", 1, true)
-        val eventRow = SyncRow("sync_imports", SyncRows.key("sync_imports", event.id), stableJson(JSONObject().put("id", event.id).put("format", "native").put("version", 7).put("digest", "x").put("acceptedAt", 1).put("shared", 1)))
-        val group = SyncGroup(event.id, local.dataset, "${local.replica}/${local.epoch}/import/${event.id}", 1, "{}",
-            stableJson(JSONArray((rows.filter { now[it.token]?.value != it.value } + eventRow).map { it.json() })), "", "import", event.id)
-        val digest = syncHash(stableJson(JSONObject().put("id", group.id).put("dataset", group.dataset).put("origin", group.origin).put("sequence", 1L).put("context", JSONObject())
-            .put("payload", JSONArray(group.payload)).put("kind", "import").put("importEvent", event.id)))
-        r.db.syncDao().group(group.copy(digest = digest)); r.sync.audit()
-    }
+    private suspend fun earlierImport(r: Repository, text: String) = stores.earlierImport(r, text)
 
     @Test fun recordsHiddenByAnEarlierVersionComeBackWithAnyChoice() = runBlocking {
         val other = phone(); for (d in 1..5) other.saveSession(pump("p$d", d)); val text = export(other)
@@ -236,7 +226,7 @@ class PairedImportRulesTest {
         other.mutate { for (d in 1..400) other.saveSession(pump("s$d", d, "note ".repeat(20))) }
         val (a, b) = paired(export(phone().also { it.saveSession(pump("own", 900)) }))
         val started = System.nanoTime(); import(a, export(other))
-        val written = a.sync.groups().filter { "/import/" in it.origin }
+        val written = a.sync.groups().filter { it.kind == "import" }
         assertTrue(written.all { it.payload.length < 100_000 })
         val imported = System.nanoTime()
         written.forEach { b.sync.receive(it) }

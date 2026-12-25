@@ -294,10 +294,10 @@ class SyncBadgeActivityTest : SyncBadgeBehavior() {
         assertEquals(25, b.repo.dao.allSessions().size)
 
         // The relay stops delivering in the middle.
-        repeat(8) { a.repo.saveSession(pump("n$it", 50 + it)) }; a.due = 0
+        repeat(40) { a.repo.saveSession(pump("n$it", 50 + it)) }; a.due = 0
         while (b.repo.dao.allSessions().size < 27) run(1)
         toB.accepts = false; toA.accepts = false; toA.queue.clear(); toB.queue.clear()
-        assertTrue(b.repo.dao.allSessions().size < 33)
+        assertTrue(b.repo.dao.allSessions().size < 65)
         run(30); val last = b.preview.recordActivity.value!!.last
         while (b.label() == "Syncing") run(1)
         val gap = syncClock() - last
@@ -386,4 +386,45 @@ class SyncBadgeLabelTest : SyncBadgeBehavior() {
         ShadowSystemClock.advanceBy(Duration.ofSeconds(90)); a.preview.loadTrackingStatus(peer)
         assertTrue(a.label().startsWith("Last synced "))
     }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = PumpingApp::class)
+class SyncBadgeLargeImportTest : SyncBadgeBehavior() {
+    /** A backup of six weeks, imported by Merge while paired: one unbroken "Syncing" on both devices, then "Synced". */
+    private fun sixWeeks(relay: Boolean) = runBlocking {
+        val other = device("C"); repeat(270) { other.repo.saveSession(pump("w$it", 100 + it, "imported")) }
+        pair(relay)
+        val settings = PairedStores().settings(a.repo)
+        val text = app.pumping.data.Backup(other.repo, PairedStores().settings(other.repo)).export()
+        app.pumping.data.Backup(a.repo, settings).import(text, sharedConfirmed = true); a.due = 0
+        var received = 0
+        run(if (relay) 330 else 180) { s -> if (received == 0 && b.repo.dao.allSessions().size == 271) received = s }
+        report("270 imported records ${if (relay) "relay" else "lan"}, all received after $received s")
+        for (d in listOf(a, b)) assertEquals(d.name, listOf("Syncing", "Synced"), d.sequence().dropWhile { it == "Synced" })
+        assertTrue("$received", received in 1..400)
+    }
+    /** PT-0052: from the first import on, an earlier version's journal stopped every confirmation. Both devices updated: it works again. */
+    @Test fun rule2_aStoreWithAnImportFromAnEarlierVersionIsConfirmedAgain() = runBlocking {
+        val stores = PairedStores(); val other = device("C"); other.repo.saveSession(pump("old", 100))
+        val text = stores.backup(other.repo).export()
+        for (relay in listOf(false, true)) {
+            pair(relay)
+            repeat(3) { stores.earlierImport(a.repo, text) }
+            assertTrue(a.repo.sync.progress().through.keys.any { it.length > 96 })
+            a.due = 0; run(120); a.labels.clear(); b.labels.clear(); run(120)
+            for (d in listOf(a, b)) assertEquals("${d.name} relay=$relay", mapOf("Synced" to 120), d.counts())
+            assertNotNull(b.repo.dao.session("old"))
+        }
+    }
+    /** What an older app accepts: a name of at most 96 characters, and `replica/epoch`. */
+    @Test fun anImportKeepsOriginNamesThatEveryVersionAccepts() = runBlocking {
+        val stores = PairedStores(); val other = device("C"); other.repo.saveSession(pump("one", 100))
+        pair(false)
+        repeat(40) { stores.backup(a.repo).import(stores.backup(other.repo).export(), sharedConfirmed = true) }
+        val origins = a.repo.sync.progress().through.keys
+        assertTrue(origins.all { it.matches(Regex("[^/]{1,59}/[a-f0-9-]{36}")) }); assertTrue(origins.size <= 3)
+    }
+    @Test fun rule1_aSixWeekImportOverTheLocalNetwork() = sixWeeks(false)
+    @Test fun rule1_aSixWeekImportOverTheRelay() = sixWeeks(true)
 }

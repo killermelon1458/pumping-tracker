@@ -59,7 +59,7 @@ internal data class JoinManifest(
             val dataset = body.getString("dataset")
             val origin = body.getString("origin")
             val position = body.getLong("position")
-            require(dataset.length in 1..96 && origin.length in 1..96 && position >= 0)
+            require(dataset.length in 1..96 && origin.length in 1..MAX_ORIGIN_LENGTH && position >= 0)
             val entries = body.getJSONObject("entries")
             require(entries.length() <= MAX_ENTRIES)
             val hashes = entries.keys().asSequence().associateWith { key ->
