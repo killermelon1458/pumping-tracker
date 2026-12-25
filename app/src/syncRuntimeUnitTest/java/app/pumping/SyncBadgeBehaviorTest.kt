@@ -49,7 +49,11 @@ import us.voidpoint.arqs.e2ee.android.TransactionRunner
 abstract class SyncBadgeBehavior {
     internal val databases = mutableListOf<PumpDatabase>()
     /** Robolectric moves only the elapsed clock. Without this no confirmation would ever age and these tests would prove nothing. */
-    @Before fun clocks() { val base = System.currentTimeMillis() - syncClock(); wallClockSource = { base + syncClock() } }
+    @Before fun clocks() {
+        // Always from eight in the morning: a run near midnight would turn the time in "Last synced" into "yesterday".
+        val base = java.time.LocalDate.now().atTime(8, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli() - syncClock()
+        wallClockSource = { base + syncClock() }
+    }
     @After fun close() { wallClockSource = System::currentTimeMillis; databases.forEach { it.close() } }
     internal lateinit var peer: RelationshipId
     internal lateinit var a: Device

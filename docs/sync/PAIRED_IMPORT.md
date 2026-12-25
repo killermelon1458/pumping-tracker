@@ -13,8 +13,8 @@ set the other group aside as a whole, and compaction erased it. (PT-0048)
 
 - **One plan** (`planSharedImport`) decides for each record: new, already here, competing, or deleted here. The preview and the
   import use the same plan.
-- **Each new record is a journal group of its own**, together with the rows that belong only to it. All of them share one origin
-  for the import event. A group is also far below the 128 KiB limit of a secure message.
+- **Each new record is a journal group of its own**, together with the rows that belong only to it. They use
+  the device's ordinary origin and continue its sequence. A group is also far below the 128 KiB limit of a secure message.
 - **A competing record is set aside** in a review of its own. The version that is here stays visible until someone decides.
 - **Deleted records stay deleted** unless restoring them is approved separately; that then becomes a review. A new feed or bag
   that belonged to a deleted record is added without the link, as when the record is deleted in the app.
@@ -44,4 +44,15 @@ whole groups aside.
 - When both devices add *different versions of one record* before they synchronize, or Merge pairing finds such a record, that
   record and the rows linked to it are not shown until it is decided. Unrelated records are. Showing one version meanwhile
   needs a change of the projection, and devices with different app versions would then show different records.
-- An authenticated progress message allows 32 journal origins, and each import adds one for good (PT-0052).
+- A large import takes longer to reach the other device than one message did: 270 records took 34 seconds over the local
+  network and 136 seconds over the relay in the two-device test. The badge says "Syncing" throughout.
+
+## Imports used to stop confirmations (PT-0052)
+
+An import had a journal origin of its own, `replica/epoch/import/event`, 117 characters. Progress messages accept 96. So after the
+first import into shared history, each device refused the other's progress: "Last synced" stood still for good. Records still
+travelled, because each device sends its own.
+
+- New imports use `replica/epoch`, which every version accepts.
+- This version also reads the longer names. A store that already contains such an import is confirmed again when **both**
+  devices have this version. With an older app on one side it stays as it was.

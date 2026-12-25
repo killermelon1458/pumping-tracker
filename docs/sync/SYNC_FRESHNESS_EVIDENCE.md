@@ -15,7 +15,7 @@ Scope: owner brief "GUI-1 Revision and Validation" §2 (PT-0024). This uses only
 
 **When manifests are sent.**
 - **IP:** every foreground pass, every 1–20 s with backoff, runs a challenge-bound `progress-v1` exchange with the reachable peer.
-- **ARQS:** each relay cycle that may ask deposits a `relay-progress-request-v1`, also while local changes wait. The interval is ≥15 s, which is one for each idle 20 s poll, and ≥2 s after a change when nothing waits. It was ≥30 s, so one for every second poll, and a confirmation could be more than a minute old. The four newest questions stay answerable for 60 s.
+- **ARQS:** each relay cycle that may ask deposits a `relay-progress-request-v1`, also while local changes wait. The interval is ≥15 s, which is one for each idle 20 s poll, and ≥2 s after a change when nothing waits. It was ≥30 s, so one for every second poll, and a confirmation could be more than a minute old. The four newest questions stay answerable for 60 s. A pass reads up to six full slices of two deliveries, so a backlog drains.
 - **Offline changes:** they create groups that carry sender state when they are later submitted.
 - **Asynchronous use:** a sleeping peer's mailbox accumulates the awake device's groups and progress requests. On waking, it drains them, applies the groups, then evaluates their sender states.
 
