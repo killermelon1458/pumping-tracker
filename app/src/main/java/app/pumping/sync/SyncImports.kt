@@ -33,6 +33,25 @@ internal suspend fun Repository.restoreSyncBusiness(root:JSONObject) {
         SyncRows.write(db,row)
     }
 }
+/** Bags whose recorded stock may be inconsistent because its inventory review is open; every such bag has one. */
+internal fun inventoryReviewBags(reviews: List<SyncConflict>): Set<String> = reviews.filter { it.kind == "INVENTORY" }
+    .flatMap { c -> JSONArray(c.bags).let { a -> (0 until a.length()).map(a::getString) } }.toSet()
+
+/**
+ * Linked bags may exceed a pump's output only while the review of exactly these records is open, as two devices can store
+ * the same milk before they synchronize. [open] holds the open reviews; any other over-allocation rejects the import.
+ */
+internal suspend fun Repository.requireReviewedAllocations(open: List<SyncConflict>) {
+    val sessions = dao.allSessions().sortedBy { it.id }
+    val bags = dao.allBags().sortedBy { it.id }
+    val linked = bags.filter { it.sourceSession != null }.groupBy { it.sourceSession }
+    if (sessions.none { s -> linked[s.id].orEmpty().sumOf { it.initial } > s.volume }) return
+    val decided = db.syncDao().decisions().map { it.id }.toSet()
+    val reviewed = open.filter { it.kind == "ALLOCATION" && it.id !in decided }.map { it.id }.toSet()
+    require(SemanticConflicts.allocations(sessions, bags, SyncRows.snapshot(db)).all { it.id in reviewed }) {
+        "Allocations exceed output"
+    }
+}
 data class SharedImportPreview(val newRecords:Int,val duplicates:Int,val conflicts:Int,val deleted:Int,val linked:Boolean,val reviewStamp:String)
 internal suspend fun Repository.importPreview(incoming:List<SyncRow>):SharedImportPreview {
     val current=SyncRows.snapshot(db);val markers=dao.deletions();var fresh=0;var duplicate=0;var conflicts=0;var deleted=0

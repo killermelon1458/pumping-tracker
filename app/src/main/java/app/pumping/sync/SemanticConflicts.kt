@@ -63,19 +63,7 @@ object SemanticConflicts {
         bags.groupBy { it.number }.values.forEach { sameNumber ->
             pairs(sameNumber) { a, b -> if (!duplicateBag(a, b)) reviewBags(a, b, false) }
         }
-        val bagsBySession = bags.filter { it.sourceSession != null }.groupBy { it.sourceSession }
-        for (session in sessions) {
-            val linked = bagsBySession[session.id].orEmpty()
-            if (linked.sumOf { it.initial } <= session.volume) continue
-            val sessionRow = snapshot.getValue("sessions/${SyncRows.key("sessions", session.id)}")
-            val rows = linked.map { snapshot.getValue("bags/${SyncRows.key("bags", it.id)}") }
-            val values = JSONArray((listOf(sessionRow) + rows).map { it.json() })
-            val id = syncHash("allocation-v1:${stableJson(values)}")
-            val data = JSONObject().put("category", "pump-allocation").put("table", "sessions")
-                .put("rows", JSONArray(listOf(sessionRow.json())))
-            result += SyncConflict(id, "ALLOCATION", "Linked bags exceed measured pump output",
-                stableJson(data), JSONArray(linked.map { it.id }).toString())
-        }
+        result += allocations(sessions, bags, snapshot)
         bags.forEach {bag->
             require(bag.initial in 1..Volume.MAX && bag.number>0 && bag.location in listOf("Fridge","Freezer","Deep Freezer")) {"Invalid bag"}
             val ledger=movesByBag[bag.id].orEmpty()
@@ -87,6 +75,22 @@ object SemanticConflicts {
             }
         }
         return result
+    }
+    /** Pumps whose linked bags exceed their output. The ID covers the exact pump and bag values. */
+    internal fun allocations(sessions: List<Session>, bags: List<Bag>, snapshot: Map<String, SyncRow>): List<SyncConflict> {
+        val bagsBySession = bags.filter { it.sourceSession != null }.groupBy { it.sourceSession }
+        return sessions.mapNotNull { session ->
+            val linked = bagsBySession[session.id].orEmpty()
+            if (linked.sumOf { it.initial } <= session.volume) return@mapNotNull null
+            val sessionRow = snapshot.getValue("sessions/${SyncRows.key("sessions", session.id)}")
+            val rows = linked.map { snapshot.getValue("bags/${SyncRows.key("bags", it.id)}") }
+            val values = JSONArray((listOf(sessionRow) + rows).map { it.json() })
+            val id = syncHash("allocation-v1:${stableJson(values)}")
+            val data = JSONObject().put("category", "pump-allocation").put("table", "sessions")
+                .put("rows", JSONArray(listOf(sessionRow.json())))
+            SyncConflict(id, "ALLOCATION", "Linked bags exceed measured pump output",
+                stableJson(data), JSONArray(linked.map { it.id }).toString())
+        }
     }
     private inline fun <T> timePairs(
         rows: List<T>, crossinline time: (T) -> Long, horizon: (T) -> Long, compare: (T, T) -> Unit

@@ -368,6 +368,8 @@ class Backup(private val repo: Repository, private val settings: SettingsStore) 
             "Missing pump profile in backup"
         }
         repo.mutate {
+            // Reviews already open on this device; Replace discards them with its records.
+            val openReviews = if (replace) emptyList() else repo.db.syncDao().allConflicts()
             if (replace) repo.clearAllRecordsForReplacement()
             if(version>=7)repo.restoreSyncBusiness(root)
             val incomingState = DeletedRecords(incomingDeletions)
@@ -416,6 +418,9 @@ class Backup(private val repo: Repository, private val settings: SettingsStore) 
                 "Duplicate backup IDs"
             }
 
+            val restoredReviews = if (version < 7) emptyList() else
+                repo.db.syncDao().reviews().map { conflictFromJson(JSONObject(it.snapshot)) }
+            val reviewedInFile = inventoryReviewBags(restoredReviews)
             bags.forEach { b ->
                 require(
                     b.number > 0 &&
@@ -428,14 +433,9 @@ class Backup(private val repo: Repository, private val settings: SettingsStore) 
                 require(b.sourceSession == null || sessions.any { it.id == b.sourceSession }) {
                     "Missing source session"
                 }
-                if(version<7 || !repo.db.syncDao().reviews().any{r->val c=conflictFromJson(JSONObject(r.snapshot));val a=JSONArray(c.bags);(0 until a.length()).any{a.getString(it)==b.id}}) validateInventoryLedger(b,moves.filter { it.bagId==b.id },allowReturns=version>=5,allowCorrections=version>=7)
+                if (b.id !in reviewedInFile) validateInventoryLedger(b,moves.filter { it.bagId==b.id },allowReturns=version>=5,allowCorrections=version>=7)
             }
             require(moves.all { m -> bags.any { it.id == m.bagId } }) { "Missing bag" }
-            sessions.forEach { s ->
-                require(bags.filter { it.sourceSession == s.id }.sumOf { it.initial } <= s.volume) {
-                    "Allocations exceed output"
-                }
-            }
             val oldProfiles = repo.dao.allPumpProfiles().associateBy { it.id }
             require(inputProfiles.all { oldProfiles[it.id] == null || oldProfiles[it.id] == it }) { "Pump profile conflicts with existing records" }
             require(inputProfiles.all { p -> oldProfiles.values.none { it.id != p.id && it.nickname.equals(p.nickname, ignoreCase = true) } }) { "Pump nickname conflicts with existing records" }
@@ -457,15 +457,9 @@ class Backup(private val repo: Repository, private val settings: SettingsStore) 
             }) { "Timing intervals conflict with the saved session. Nothing was imported." }
             val unionMoves = oldM.values.toList() + moves.filter { it.id !in oldM }
             val unionBags = oldB.values.toList() + bags.filter { it.id !in oldB }
+            val reviewedHere = reviewedInFile + inventoryReviewBags(openReviews)
             unionBags.forEach { b ->
-                if(version<7 || !repo.db.syncDao().reviews().any{r->JSONArray(conflictFromJson(JSONObject(r.snapshot)).bags).toString().contains(JSONObject.quote(b.id))}) validateInventoryLedger(b,unionMoves.filter { it.bagId==b.id },allowReturns=true,allowCorrections=version>=7)
-            }
-            (oldS.values.toList() + sessions.filter { it.id !in oldS }).forEach { s ->
-                require(
-                    unionBags.filter { it.sourceSession == s.id }.sumOf { it.initial } <= s.volume
-                ) {
-                    "Merged allocations exceed pump output"
-                }
+                if (b.id !in reviewedHere) validateInventoryLedger(b,unionMoves.filter { it.bagId==b.id },allowReturns=true,allowCorrections=version>=7)
             }
 
             inputProfiles.filter { it.id !in oldProfiles }.forEach { repo.dao.insertPumpProfile(it) }
@@ -486,6 +480,7 @@ class Backup(private val repo: Repository, private val settings: SettingsStore) 
             legacyMetadata.forEach { repo.dao.putLegacyMetadata(it) }
             incomingDeletions.forEach { repo.dao.markDeleted(it) }
             repo.dao.reconcileDeletedLinks()
+            repo.requireReviewedAllocations(openReviews + restoredReviews)
             repo.dao.synchronizeLegacyReservations()
             if (preferenceChanges != null)
                 repo.dao.putLegacyPreferences(

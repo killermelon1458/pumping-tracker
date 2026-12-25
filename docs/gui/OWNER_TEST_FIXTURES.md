@@ -107,8 +107,8 @@ made on one phone only is reported as a conflict, and the two power routines rai
 6. **Both:** Resume synchronization, and **Sync now** if nothing happens within a minute. Expect
    **7** reviews on both phones. Resolve on one phone; the other follows.
 
-**While the "Linked bags exceed" review is open, a backup exported from the app cannot be imported** (PT-0045). That is
-why no file contains that case.
+**In 1.6.40-gui, a backup exported while the "Linked bags exceed" review is open cannot be imported** (PT-0045). That is
+why no file contains that case. It is fixed for the next GUI build, which can also import backups already made that way.
 
 ## 5. What was checked
 

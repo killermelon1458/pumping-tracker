@@ -90,7 +90,7 @@ class ImportableFixturesTest {
         val a = store()
         val expected = ConflictScenarios.prepare(set, a.repo, store().repo, a.settings, anchor, zone)
         if (set == ConflictScenarios.Set.STASH) {
-            // An open allocation review cannot be restored from a backup (PT-0045), so it is corrected first, as a
+            // The delivered file 4 was made before PT-0045 was fixed, so its allocation review was corrected first, as a
             // user would: the pump really measured 190 mL, which covers both devices' bags.
             val c9 = requireNotNull(a.repo.dao.session("fx2-c9-pump"))
             a.repo.saveSession(c9.copy(volume = FullTrackingDataset.ml(190)))
@@ -179,13 +179,29 @@ class ImportableFixturesTest {
         }
     }
 
-    /** PT-0045: the importer refuses the application's own export while an allocation review is open. */
-    @Test fun openAllocationReviewIsNotRestorable() = runBlocking {
+    /** The files delivered to the owner, when PUMPING_DELIVERED_FIXTURES names their folder; otherwise skipped. */
+    @Test fun deliveredFilesImportWithTheirDocumentedCounts() = runBlocking {
+        val dir = System.getenv("PUMPING_DELIVERED_FIXTURES")
+        org.junit.Assume.assumeTrue(dir != null)
+        // Pumps, feeds, bags, open reviews.
+        val expected = mapOf("1-full-history" to listOf(92, 129, 11, 0), "2-conflict-records" to listOf(6, 1, 0, 7),
+            "3-conflict-routine" to listOf(1, 0, 0, 1), "4-conflict-stash" to listOf(1, 2, 6, 4), "5-duplicates" to listOf(2, 2, 1, 2),
+            "6-resolutions" to listOf(1, 0, 0, 3), "7-false-pt0032" to listOf(0, 0, 0, 1))
+        for ((name, counts) in expected) {
+            val target = replace(File(dir, "$name.json").readText()).repo
+            assertEquals(name, counts, listOf(target.dao.allSessions().size, target.feeding.allFeedings().size,
+                target.dao.allBags().size, reviews(target).size))
+        }
+    }
+
+    /** PT-0045: the whole Stash set, with its allocation review open, comes back with the same reviews and records. */
+    @Test fun openAllocationReviewIsRestorable() = runBlocking {
         val a = store()
         ConflictScenarios.prepare(ConflictScenarios.Set.STASH, a.repo, store().repo, a.settings, anchor, zone)
         assertTrue(reviews(a.repo).any { it.kind == "ALLOCATION" })
-        val failure = runCatching { replace(Backup(a.repo, a.settings).export()) }.exceptionOrNull()
-        assertEquals("Allocations exceed output", failure?.message)
+        val target = replace(Backup(a.repo, a.settings).export())
+        assertSameRecords(recordProjection(a.repo), recordProjection(target.repo))
+        assertEquals(reviews(a.repo).map { it.id }.toSet(), reviews(target.repo).map { it.id }.toSet())
     }
 
     /**
