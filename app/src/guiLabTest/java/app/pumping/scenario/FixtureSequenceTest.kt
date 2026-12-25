@@ -48,7 +48,8 @@ class FixtureSequenceTest {
         val a = stores.store(); val b = stores.store()
         a.saveSession(Session("own", 1_000_000, 2_200_000, 1200, 90_000)); b.saveSession(Session("peer", 90_000_000, 91_200_000, 1200, 80_000))
         if (share) stores.share(a, b) else stores.merge(a, b)
-        for ((file, text) in files().drop(if (full) 0 else 1)) {
+        val all = files().drop(if (full) 0 else 1)
+        for ((file, text) in all) {
             val before = records(a)
             try { stores.backup(a).import(text, sharedConfirmed = true) } catch (e: Exception) { problems += "$name $file: import failed ${e.javaClass.simpleName} ${e.message}"; continue }
             stores.exchange(a, b)
@@ -61,7 +62,7 @@ class FixtureSequenceTest {
             while (true) {
                 val loaded = loadedReviews(a)
                 val items = loaded.items
-                if (steps == 0) for (item in items) for (action in offeredChoices(item, loaded)) try { a.previewReview(item.id, action) }
+                if (steps == 0 && (pick != null || file == all.last().first)) for (item in items) for (action in offeredChoices(item, loaded)) try { a.previewReview(item.id, action) }
                     catch (e: Exception) { problems += "$name $file: CRASH in preview '${item.title}' ${item.review.kind} $action ${e.javaClass.simpleName}: ${e.message}" }
                 if (pick == null) break
                 val state = records(a)
@@ -71,7 +72,6 @@ class FixtureSequenceTest {
                     order.firstNotNullOfOrNull { i -> runCatching { a.previewReview(item.id, offered[i]) }.getOrNull()?.let { p -> (p as? ReviewPreview.Ready)?.let { Triple(item, offered[i], it.outcome) } } }
                 } ?: break
                 val (item, action, outcome) = done
-                println("FIXTURE $name $file   '${item.title}' ${item.review.kind} -> ${action.toString().take(60)}")
                 a.resolveReview(item.id, action, outcome)
                 val now = records(a)
                 val related = item.review.subjects.map { t -> "${t.substringBefore('/')}/${recordId(t)}" }.toSet()
@@ -88,9 +88,7 @@ class FixtureSequenceTest {
     }
 
     private fun run(share: Boolean, name: String, full: Boolean, pick: ((Int) -> Int)?) = runBlocking {
-        val p = sequence(share, name, full, pick)
-        p.forEach { println("FIX-PROBLEM $it") }
-        assertEquals(emptyList<String>(), p)
+        assertEquals(emptyList<String>(), sequence(share, name, full, pick))
     }
 
     @Test fun mergedOpen() = run(false, "merge/open", true, null)

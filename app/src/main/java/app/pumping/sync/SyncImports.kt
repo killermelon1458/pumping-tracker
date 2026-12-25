@@ -54,19 +54,15 @@ internal suspend fun Repository.requireReviewedAllocations(open: List<SyncConfli
 }
 data class SharedImportPreview(val newRecords:Int,val duplicates:Int,val conflicts:Int,val deleted:Int,val linked:Boolean,val reviewStamp:String)
 internal suspend fun Repository.importPreview(incoming:List<SyncRow>):SharedImportPreview {
-    val current=SyncRows.snapshot(db);val markers=dao.deletions();var fresh=0;var duplicate=0;var conflicts=0;var deleted=0
-    incoming.forEach {r->
-        val existing=current[r.token]
-        val id=r.value?.let{JSONObject(it).optString("id")}
-        if(id!=null && markers.any{it.id==id && markerTable(it.kind)==r.table})deleted++
-        else if(existing==null)fresh++ else if(existing.value==r.value)duplicate++ else conflicts++
-    }
+    val plan = sync.planImport(incoming)
+    fun count(state: ImportState) = plan.states.values.count { it == state }
     val state = sync.localState()
     val groups = db.syncDao().groups(state.dataset)
     val stamp = JSONArray().put(state.dataset).put(state.linked)
         .put(JSONArray(groups.map { it.digest }.sorted()))
         .put(JSONArray(incoming.sortedBy { it.token }.map { it.json() }))
-    return SharedImportPreview(fresh, duplicate, conflicts, deleted, state.linked, syncHash(stableJson(stamp)))
+    return SharedImportPreview(count(ImportState.NEW), count(ImportState.SAME) + count(ImportState.HELD), plan.competing.size,
+        count(ImportState.DELETED), state.linked, syncHash(stableJson(stamp)))
 }
 internal fun markerTable(kind:String)=when(kind){"session"->"sessions";"bag"->"bags";"movement"->"movements";"feeding"->"feedings";"formula"->"formula_profiles";"feeding-withdrawal"->"feeding_withdrawals";else->null}
 

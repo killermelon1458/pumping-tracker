@@ -576,11 +576,14 @@ class SyncEngineTest {
         assertTrue(runCatching { backup.import(text) }.isFailure)
         assertTrue(target.dao.allSessions().isEmpty())
         val event = newId()
-        repeat(2) { backup.import(text, importEventId = event, sharedConfirmed = true) }
+        backup.import(text, importEventId = event, sharedConfirmed = true)
+        val written = target.sync.groups()
+        backup.import(text, importEventId = event, sharedConfirmed = true)
+        assertEquals("a replay adds nothing", written, target.sync.groups())
         exchange(target, peer)
         assertEquals(saved, peer.dao.session(saved.id))
         assertEquals(event, peer.db.syncDao().imports().single().id)
-        assertEquals(1, target.sync.groups().count { it.importEvent == event })
+        assertTrue(written.any { it.importEvent == event })
     }
 
     @Test fun coupledWithdrawalsHoldAllBagsWhenOneLedgerConflicts() = runBlocking {

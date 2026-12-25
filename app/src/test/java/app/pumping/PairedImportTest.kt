@@ -56,7 +56,6 @@ class PairedImportTest {
                 val missing = where.filterValues { it != "present" }
                 if (lost.isNotEmpty() || missing.isNotEmpty()) log += "$step on $name: changed or gone ${lost.keys.sorted()}; not visible ${missing.toSortedMap()}"
             }
-            println("PAIRED-IMPORT share=$share choice=$choice $step reviews=${reviews(c).size} A=${records(c).size} B=${records(b).size} ${whereabouts(c, known).toSortedMap()}")
         }
         import(c, first); stores.exchange(c, b); check("first import")
         known = known + records(a).keys
@@ -78,7 +77,6 @@ class PairedImportTest {
             }
             assertEquals(records(c), records(b))
             val cut = c.sync.checkpointCandidate(); c.sync.compact(cut.digest); b.sync.compact(cut.digest)
-            println("PAIRED-IMPORT share=$share choice=$choice compacted ${whereabouts(c, known).toSortedMap()}")
             assertEquals(records(c), records(b))
         }
         return log

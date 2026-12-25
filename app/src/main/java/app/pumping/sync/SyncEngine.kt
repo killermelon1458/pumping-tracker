@@ -11,7 +11,8 @@ import kotlin.coroutines.coroutineContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-private class Capturing(val db:PumpDatabase,val resolution:Boolean=false):AbstractCoroutineContextElement(Key) {companion object Key:CoroutineContext.Key<Capturing>}
+/** [stated] rows are written to the journal even when the visible record already has that value. */
+private class Capturing(val db:PumpDatabase,val resolution:Boolean=false,val stated:MutableSet<String> = mutableSetOf()):AbstractCoroutineContextElement(Key) {companion object Key:CoroutineContext.Key<Capturing>}
 
 internal data class SyncProgress(
     val dataset: String,
@@ -63,7 +64,10 @@ class SyncEngine(private val repo:Repository) {
         val c=requireNotNull(dao.conflict(id)){"This conflict changed; refresh"}
         val value=block()
         val current=SyncRows.snapshot(db).values.filter {row->JSONObject(c.data).optJSONArray("rows")?.let{a->(0 until a.length()).any{i->val j=a.getJSONObject(i);SyncRow.from(j.optJSONObject("change") ?: j).token==row.token}}==true}
-        dao.decision(SyncDecision(id,"manual:${syncHash(stableJson(JSONArray(current.map{it.json()})))}",(JSONObject(c.data).optJSONArray("groups") ?: JSONArray()).toString()))
+        val contested=contested(c)
+        val aside=setAside(c,contested,emptySet())
+        contested.filter{token->current.any{it.token==token}}.forEach { state(it) }
+        dao.decision(SyncDecision(id,"manual:${syncHash(stableJson(JSONArray(current.map{it.json()})))}",JSONArray(aside).toString()))
         value
     }
     suspend fun replicaId():String= db.withTransaction{initialize().replica}
@@ -72,11 +76,13 @@ class SyncEngine(private val repo:Repository) {
 
     suspend fun <T> change(kind:String="mutation",importEvent:String?=null,block:suspend()->T):T {
         if(coroutineContext[Capturing]?.db===db)return block()
-        return db.withTransaction {withContext(Capturing(db,kind=="resolution")) {
+        val capturing=Capturing(db,kind=="resolution")
+        return db.withTransaction {withContext(capturing) {
             initialize();val initial=SyncRows.snapshot(db);dao.clearDirty()
             val result=block()
-            val changed=dao.dirty().map {d->SyncRows.read(db,d.tableName,d.rowKey).singleOrNull() ?: SyncRow(d.tableName,d.rowKey,null)}
-                .filter{initial[it.token]?.value!=it.value}
+            val dirty=dao.dirty().map{SyncRow(it.tableName,it.rowKey,null)}+capturing.stated.map{SyncRow(it.substringBefore('/'),it.substringAfter('/'),null)}
+            val changed=dirty.distinctBy{it.token}.map {d->SyncRows.read(db,d.table,d.key).singleOrNull() ?: d}
+                .filter{it.token in capturing.stated || initial[it.token]?.value!=it.value}
             if(changed.isNotEmpty()) {append(requireNotNull(dao.local()),changed,kind,importEvent);reconcile()}
             dao.clearDirty();result
         }}
@@ -462,7 +468,6 @@ class SyncEngine(private val repo:Repository) {
             dao.group(group);reconcile();dao.clearDirty();requireNotNull(dao.receipt(group.id))
         }}} catch(e:IllegalArgumentException){throw e}
     }
-    private fun semanticValue(row:SyncRow)=row.value?.let {text->stableJson(JSONObject(text).apply {listOf("created","updated","revision").forEach(::remove)})}
     internal suspend fun separateDataset(preserveReviews: Boolean = false) = db.withTransaction {
         val old = initialize()
         if (preserveReviews) {
@@ -481,61 +486,48 @@ class SyncEngine(private val repo:Repository) {
             dao.clearDirty()
         }
     }
-    internal suspend fun acceptImport(event:SyncImportEvent,incoming:List<SyncRow>,restoreDeleted:Boolean,reviewStamp:String?=null,preserveCompeting:Boolean=false)=db.withTransaction {withContext(Capturing(db)) {
+    /** What merging [incoming] would do now. Reads only. */
+    internal suspend fun planImport(incoming: List<SyncRow>, restoreDeleted: Boolean = false): SharedImport {
+        val local = initialize()
+        val ready = dependencyReady(dao.groups(local.dataset))
+        val setAside = dao.decisions().flatMap { JSONArray(it.suppressed).strings() }.toSet()
+        val held = ready.filter { it.kind != "checkpoint" && it.id !in setAside && dao.receipt(it.id)?.outcome != "applied" }
+            .flatMap(::rows).filter { it.value != null }.groupBy { it.token }
+        val decided = dao.decisions().map { it.id }.toSet()
+        return planSharedImport(incoming, SyncRows.snapshot(db), held, dao.allConflicts().map { it.id }.toSet(), decided, restoreDeleted)
+    }
+
+    /**
+     * Merges a backup into shared history. It adds records and never changes one that is here: a competing version waits in a
+     * review of its own. Records are written as independent groups, so no later disagreement about one can hold another.
+     */
+    internal suspend fun acceptImport(event:SyncImportEvent,incoming:List<SyncRow>,restoreDeleted:Boolean,reviewStamp:String?=null)=db.withTransaction {withContext(Capturing(db)) {
         val local=initialize()
         dao.importEvent(event.id)?.let{require(it.digest==event.digest && it.format==event.format){"Import identity conflicts"};return@withContext}
         if (reviewStamp != null) require(repo.importPreview(incoming).reviewStamp == reviewStamp) {
             "Shared history changed after review. Reopen the backup and review the updated preview."
         }
+        val plan = planImport(incoming, restoreDeleted)
         val current = SyncRows.snapshot(db)
-        val deletionRows = current.values.filter { it.table == "deletions" }.mapNotNull { row ->
+        val after = current + plan.added.associateBy { it.token }
+        val markers = current.values.filter { it.table == "deletions" }.associateBy { row ->
             val marker = JSONObject(requireNotNull(row.value))
-            val table = markerTable(marker.getString("kind")) ?: return@mapNotNull null
-            "$table/${SyncRows.key(table, marker.getString("id"))}" to row
-        }.toMap()
-        val suppressed = incoming.filter { it.token in deletionRows && it.value != null }
-            .associateBy { it.token }.toMutableMap()
-        // Children of suppressed parents cannot be staged independently of the parent.
-        do {
-            val previous = suppressed.size
-            incoming.filter { it.value != null && references(it).any(suppressed::containsKey) }
-                .forEach { suppressed[it.token] = it }
-        } while (previous != suppressed.size)
-        val floor = dao.checkpointHeader(local.dataset)?.value?.let(::context).orEmpty()
-        val safe = incoming.filterNot { it.token in suppressed }
-        val competing = (if (floor.isEmpty() && !preserveCompeting) emptyList() else safe.filter { row ->
-            if (preserveCompeting && row.table == "deletions") {
-                val marker = JSONObject(requireNotNull(row.value))
-                val table = markerTable(marker.getString("kind"))
-                if (table != null && "$table/${SyncRows.key(table, marker.getString("id"))}" in current) return@filter true
-            }
-            current[row.token]?.let { semanticValue(it) != semanticValue(row) } == true
-        }).toMutableList()
-        val competingKeys = competing.mapTo(mutableSetOf()) { it.token }
-        if (preserveCompeting) {
-            do {
-                val added = safe.filter { row ->
-                    row.value != null && row.token !in competingKeys && references(row).any(competingKeys::contains)
-                }
-                competing.addAll(added)
-                competingKeys += added.map(SyncRow::token)
-            } while (added.isNotEmpty())
+            markerTable(marker.getString("kind"))?.let { syncToken(it, marker.getString("id")) }
         }
-        val reviews = buildList {
-            if (restoreDeleted && suppressed.isNotEmpty()) {
-                add(importReview("RESTORE", "DELETE_EDIT", "Backup restoration needs review",
-                    suppressed.values + suppressed.keys.mapNotNull { deletionRows[it]?.copy(value = null) }, current))
-            }
-            if (competing.isNotEmpty()) {
-                add(importReview("IMPORT", "STRUCTURAL", "Backup versions need review", competing, current))
-            }
-        }
+        val reviews = plan.competing.map { importReview("IMPORT", "STRUCTURAL", "Backup versions need review", it, after) } +
+            if (plan.restorable.isEmpty()) emptyList() else listOf(importReview("RESTORE", "DELETE_EDIT", "Backup restoration needs review",
+                plan.restorable + plan.restorable.mapNotNull { markers[it.token]?.copy(value = null) }, after))
         dao.importEvent(event)
         val eventRow = SyncRows.read(db,"sync_imports",SyncRows.key("sync_imports",event.id)).single()
-        val changed = (safe.filter { it.token !in competingKeys && it.value != current[it.token]?.value } +
-            eventRow + reviews.filter { it.token !in current }).distinctBy { it.token }
-        var group=SyncGroup(event.id,local.dataset,"${local.replica}/${local.epoch}/import/${event.id}",1,stableJson(JSONObject(if (preserveCompeting) frontier(dependencyReady(dao.groups(local.dataset))) else floor)),stableJson(JSONArray(changed.map{it.json()})),"","import",event.id)
-        group=group.copy(digest=digest(group));dao.group(group);reconcile();dao.clearDirty()
+        val origin = "${local.replica}/${local.epoch}/import/${event.id}"
+        val context = stableJson(JSONObject(frontier(dependencyReady(dao.groups(local.dataset)))))
+        val groups = listOf(listOf(eventRow)) + plan.groups + reviews.filter { it.token !in after }.distinctBy { it.token }.map { listOf(it) }
+        groups.forEachIndexed { index, rows ->
+            val group = SyncGroup(if (index == 0) event.id else newId(), local.dataset, origin, index + 1L, context,
+                stableJson(JSONArray(rows.map(SyncRow::json))), "", "import", event.id)
+            dao.group(group.copy(digest = digest(group)))
+        }
+        reconcile();dao.clearDirty()
     }}
     private fun importReview(
         reason: String, kind: String, summary: String, proposed: Collection<SyncRow>, current: Map<String, SyncRow>
@@ -677,20 +669,7 @@ class SyncEngine(private val repo:Repository) {
         validateProjection()
         all.forEach {g->dao.receipt(SyncReceipt(g.id,g.digest,when {g.id !in readyIds || g.id in pending->"pending-dependency";g.id in blocked->"pending-conflict";else->"applied"}))}
     }
-    private fun references(row:SyncRow):List<String> {
-        val j=JSONObject(row.value!!)
-        val refs=when(row.table){
-            "sessions"->listOf("pumpProfileId" to "pump_profiles")
-            "bags"->listOf("sourceSession" to "sessions")
-            "movements"->listOf("bagId" to "bags")
-            "feedings"->listOf("formulaProfileId" to "formula_profiles")
-            "feeding_withdrawals"->listOf("feedingId" to "feedings","bagId" to "bags","movementId" to "movements","reversalMovementId" to "movements")
-            "session_phases"->listOf("sessionId" to "sessions")
-            else->emptyList()
-        }
-        return refs.filterNot { (field, _) -> j.isNull(field) }
-            .map { (field, table) -> "$table/${SyncRows.key(table, j.getString(field))}" }
-    }
+    private fun references(row:SyncRow):List<String> = syncReferences(row)
     private fun applyProjection(desired:Map<String,SyncRow>) {
         val current=SyncRows.snapshot(db);val changed=(current.keys+desired.keys).filter{current[it]?.value!=desired[it]?.value}.toSet()
         // Phase position swaps need a complete parent-list replacement to respect the unique index.
@@ -756,8 +735,9 @@ class SyncEngine(private val repo:Repository) {
         val a=JSONArray(conflict.bags);for(i in 0 until a.length()){val bag=requireNotNull(repo.dao.bag(a.getString(i)));validateInventoryLedger(bag,repo.dao.allMovements().filter{it.bagId==bag.id})}
         dao.decision(SyncDecision(id,"keep-both"))
     }
-    suspend fun selectVersion(id:String,groupId:String)=change("resolution") {
-        val c=requireNotNull(dao.conflict(id)){"This conflict changed; refresh"};val data=JSONObject(c.data);val ids=data.getJSONArray("groups").let{a->(0 until a.length()).map{a.getString(it)}}
+    suspend fun selectVersion(id:String,groupId:String)=db.withTransaction { select(id,groupId) }
+    private suspend fun select(id:String,groupId:String)=change("resolution") {
+        val c=requireNotNull(dao.conflict(id)){"This conflict changed; refresh"};val data=JSONObject(c.data);val ids=data.getJSONArray("groups").strings()
         require(groupId in ids)
         if (data.has("reviewReason") && groupId == "$id:accept-backup") {
             val alternatives = data.getJSONArray("rows")
@@ -770,23 +750,157 @@ class SyncEngine(private val repo:Repository) {
                 }
             }
         }
-        val values = dao.group(groupId)?.let(::rows) ?: run {
+        // Held records may reference others that are held too. The projection rebuilt below checks every reference.
+        db.openHelper.writableDatabase.execSQL("PRAGMA defer_foreign_keys=ON")
+        val contested = contested(c)
+        val selected = dao.group(groupId)
+        val chosen = if (selected != null) journalVersion(c, selected, contested) else {
             val alternative = requireNotNull(data.optJSONObject("restoredAlternatives")?.optJSONArray(groupId)) {
                 "This backup lacks the complete change group. Correct the record manually."
             }
             require(alternative.length() <= 100000)
-            (0 until alternative.length()).map { SyncRow.from(alternative.getJSONObject(it)) }
+            val rows = (0 until alternative.length()).map { SyncRow.from(alternative.getJSONObject(it)) }
+            // A whole earlier import restored with its review: only the reviewed record is a choice, the rest is added.
+            if (rows.none { it.table == "sync_imports" }) rows
+            else rows.filter { it.token in contested || it.table in recordSyncTables && it.value != null && SyncRows.read(db, it.table, it.key).isEmpty() }
+        }.associateBy { it.token }.let { withoutDeletedLinks(it) }
+        val aside = setAside(c, contested, chosen.keys, groupId)
+        store((chosen + followDeletions(chosen, ids)).values)
+        contested.forEach { state(it) }
+        dao.decision(SyncDecision(id,"selected:$groupId",JSONArray(aside).toString()))
+    }.also { require(resolutionApplied(id)) { "Another open review holds records this choice needs. Decide that review first." } }
+
+    private fun JSONArray.strings() = (0 until length()).map(::getString)
+    private suspend fun state(token: String) { requireNotNull(coroutineContext[Capturing]).stated += token }
+
+    /** Writes rows children-last. Intervals are replaced as a list, because two may swap places. */
+    private suspend fun store(rows: Collection<SyncRow>) {
+        val order = SyncRows.tables.keys.toList()
+        rows.filter { it.table == "session_phases" }.forEach { SyncRows.write(db, it.copy(value = null)) }
+        rows.filter { it.value == null }.sortedByDescending { order.indexOf(it.table) }.forEach { SyncRows.write(db, it) }
+        rows.filter { it.value != null }.sortedBy { order.indexOf(it.table) }.forEach { SyncRows.write(db, it) }
+        rows.forEach { state(it.token) }
+    }
+
+    private fun contested(c: SyncConflict): Set<String> {
+        val rows = JSONObject(c.data).optJSONArray("rows") ?: return emptySet()
+        return (0 until rows.length()).map { i -> rows.getJSONObject(i).let { SyncRow.from(it.optJSONObject("change") ?: it).token } }.toSet()
+    }
+
+    /** A baseline or an import states many records that were not changed together; other groups are one edit. */
+    private val SyncGroup.states get() = kind == "baseline" || kind == "import"
+
+    /** Every version still in effect, by record, from groups no decision has set aside. */
+    private suspend fun effective(): Map<String, List<Pair<SyncGroup, SyncRow>>> {
+        val aside = dao.decisions().flatMap { JSONArray(it.suppressed).strings() }.toSet()
+        return dependencyReady(dao.groups(requireNotNull(dao.local()).dataset)).filter { it.id !in aside }
+            .flatMap { g -> rows(g).map { g to it } }.groupBy { it.second.token }.mapValues { heads(it.value) }
+    }
+
+    private fun sessionOf(row: SyncRow): String? = when (row.table) {
+        "sessions" -> row.token
+        "session_phases" -> row.value?.let { syncToken("sessions", JSONObject(it).getString("sessionId")) }
+        else -> null
+    }
+
+    /** What choosing [selected] writes: its version of the reviewed record, and for an ordinary edit everything it changed. */
+    private suspend fun journalVersion(c: SyncConflict, selected: SyncGroup, contested: Set<String>): List<SyncRow> {
+        val own = rows(selected)
+        val effective = effective()
+        val sessions = (JSONObject(c.data).getJSONArray("rows").let { a -> (0 until a.length()).map { SyncRow.from(a.getJSONObject(it).getJSONObject("change")) } })
+            .mapNotNull(::sessionOf).toSet()
+        val phases = own.filter { it.table == "session_phases" && sessionOf(it) in sessions }
+        val chosen = own.mapNotNull { row ->
+            when {
+                row.token in contested || sessionOf(row) in sessions -> row
+                selected.states -> null
+                // Edited again since, without a disagreement: the later edit stands.
+                else -> effective[row.token].orEmpty().map { it.second }.takeIf { h -> h.isNotEmpty() && h.distinctBy(::semanticValue).size == 1 }?.first() ?: row
+            }
         }
-        values.filter{it.value==null}.sortedByDescending{SyncRows.tables.keys.indexOf(it.table)}.forEach{SyncRows.write(db,it)}
-        values.filter{it.value!=null}.sortedBy{SyncRows.tables.keys.indexOf(it.table)}.forEach{SyncRows.write(db,it)}
-        dao.decision(SyncDecision(id,"selected:$groupId",JSONArray(ids).toString()))
+        // An ordinary edit lists only the intervals it changed; a baseline or import lists them all.
+        val others = if (!selected.states) emptyList() else effective.values.flatten().map { it.second }
+            .filter { it.table == "session_phases" && it.value != null && sessionOf(it) in sessions }
+        return chosen + others.map { it.copy(value = null) }.distinctBy { it.token }.filter { o -> phases.none { it.token == o.token } }
+    }
+
+    /**
+     * The groups a decision replaces. An edit that was not chosen is set aside as a whole. A baseline or import is not: its
+     * other records stay in effect. Only competing interval lists cannot stay side by side; then the group is set aside and
+     * its other records are stated again, so that nothing else goes with it.
+     */
+    private suspend fun setAside(c: SyncConflict, contested: Set<String>, chosen: Set<String>, selected: String? = null): List<String> {
+        val ids = (JSONObject(c.data).optJSONArray("groups") ?: JSONArray()).strings()
+        val stored = ids.mapNotNull { dao.group(it) }.filter { it.states }
+        if (stored.isEmpty()) return ids
+        val effective = effective()
+        val sessions = JSONObject(c.data).getJSONArray("rows").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+            .mapNotNull { sessionOf(SyncRow.from(it.optJSONObject("change") ?: it)) }.toSet()
+        val lists = effective.values.flatten().filter { (_, r) -> r.table == "session_phases" && r.value != null && sessionOf(r) in sessions }.map { it.first }.distinctBy { it.id }
+        val aside = if (lists.size < 2) emptyList() else lists
+        val replaced = (ids.filter { id -> stored.none { it.id == id } } + aside.map { it.id }).distinct()
+        val restated = aside.filter { it.states }.flatMap(::rows).map { it.token }.distinct()
+            .filter { it !in chosen && it !in contested }.mapNotNull { token ->
+                val versions = effective[token].orEmpty()
+                if (versions.none { it.first.id in replaced }) return@mapNotNull null
+                val one = versions.map { it.second }.distinctBy(::semanticValue).singleOrNull() ?: versions.find { it.first.id == selected }?.second
+                one?.takeIf { sessionOf(it) !in sessions }
+            }
+        store(restated)
+        return replaced
+    }
+
+    /** Deleting a record, or keeping one against a deletion, also settles what refers to it, as the application does. */
+    private suspend fun followDeletions(chosen: Map<String, SyncRow>, ids: List<String>): Map<String, SyncRow> {
+        if (chosen.keys.none { it.substringBefore('/') in setOf("sessions", "bags", "feedings", "formula_profiles") }) return emptyMap()
+        val gone = chosen.values.filter { it.value == null }.map { it.token }.toSet()
+        val result = mutableMapOf<String, SyncRow>()
+        val kept = chosen.values.filter { it.value != null }.map { it.token }.toSet()
+        val effective = effective().mapValues { (_, h) -> h.map { it.second } }
+        val visible = SyncRows.snapshot(db)
+        for (kind in listOf("session", "bag", "movement", "feeding", "formula", "feeding-withdrawal")) {
+            val table = requireNotNull(markerTable(kind))
+            for (token in kept) if (token.substringBefore('/') == table) {
+                val id = SyncRows.clauses(table, token.substringAfter('/')).second.first()
+                val marker = "deletions/" + SyncRows.key("deletions", JSONObject().put("kind", kind).put("id", id))
+                if (marker !in chosen && (marker in visible || effective[marker].orEmpty().any { it.value != null })) result[marker] = SyncRow("deletions", marker.substringAfter('/'), null)
+            }
+        }
+        if (gone.isEmpty()) return result
+        val rows = (visible.values + effective.values.filter { h -> h.distinctBy(::semanticValue).size == 1 }.map { it.first() }).associateBy { it.token }.values.filter { it.value != null && it.token !in chosen }
+        val lost = gone.toMutableSet()
+        do {
+            val size = lost.size
+            for (row in rows) if (row.token !in lost && row.table in recordSyncTables && row.table != "sync_corrections") {
+                val left = withoutDeletedParents(row) { it in lost }
+                if (left == null) { lost += row.token; result[row.token] = row.copy(value = null) } else if (left.value != row.value) result[row.token] = left
+            }
+        } while (size != lost.size)
+        return result
+    }
+
+    /** A version that still links to a record deleted since keeps its content and loses the link, as deleting here does. */
+    private suspend fun withoutDeletedLinks(chosen: Map<String, SyncRow>): Map<String, SyncRow> {
+        val visible = SyncRows.snapshot(db)
+        val deleted = repo.dao.deletions().mapNotNull { m -> markerTable(m.kind)?.let { syncToken(it, m.id) } }
+            .filter { it !in visible && chosen[it]?.value == null }.toSet()
+        return if (deleted.isEmpty()) chosen else chosen.mapValues { (_, row) ->
+            if (row.value == null || row.table !in recordSyncTables || row.table == "sync_corrections") row
+            else withoutDeletedParents(row) { it in deleted } ?: row.copy(value = null)
+        }
+    }
+
+    /** False when the rows of the decision still wait for a record that another review holds. */
+    private suspend fun resolutionApplied(id: String): Boolean {
+        val local = requireNotNull(dao.local())
+        val last = dao.groups(local.dataset).filter { it.origin == "${local.replica}/${local.epoch}" }.maxByOrNull { it.sequence } ?: return true
+        return !last.payload.contains(id) || dao.receipt(last.id)?.outcome == "applied"
     }
     suspend fun manual(id:String,changes:List<SyncRow>)=change("resolution") {
         val c=requireNotNull(dao.conflict(id)){"This conflict changed; refresh"};require(changes.isNotEmpty())
-        changes.filter{it.value==null}.sortedByDescending{SyncRows.tables.keys.indexOf(it.table)}.forEach{SyncRows.write(db,it)}
-        changes.filter{it.value!=null}.sortedBy{SyncRows.tables.keys.indexOf(it.table)}.forEach{SyncRows.write(db,it)}
-        val ids=JSONObject(c.data).optJSONArray("groups") ?: JSONArray()
-        dao.decision(SyncDecision(id,"manual:${syncHash(stableJson(JSONArray(changes.map{it.json()})))}",ids.toString()))
+        val aside=setAside(c,contested(c),changes.map{it.token}.toSet())
+        store(changes)
+        dao.decision(SyncDecision(id,"manual:${syncHash(stableJson(JSONArray(changes.map{it.json()})))}",JSONArray(aside).toString()))
     }
 }
 fun conflictJson(c:SyncConflict)=JSONObject().put("id",c.id).put("kind",c.kind).put("summary",c.summary).put("data",c.data).put("bags",c.bags)

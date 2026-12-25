@@ -40,6 +40,6 @@ internal suspend fun recoverTrackingStore(target: Repository, source: Repository
     val fingerprint = syncHash(snapshot.values.sortedBy(SyncRow::token).joinToString("\n") { stableJson(it.json()) })
     val event = SyncImportEvent(eventId, "tracking-store-upgrade", 1, fingerprint,
         System.currentTimeMillis(), false)
-    target.sync.acceptImport(event, snapshot.values.toList(), restoreDeleted = true, preserveCompeting = true)
+    target.sync.acceptImport(event, snapshot.values.toList(), restoreDeleted = true)
     markRecoveredLocally(target)
 }
