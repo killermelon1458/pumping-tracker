@@ -117,6 +117,7 @@ internal fun GalleryPage(lab: LabState, back: () -> Unit) {
 
         Section("Selection")
         AppGroup {
+            row { FactRow("7 pumps", "1 new · 6 already here", Icons.Outlined.WaterDrop) }
             row { SwitchRow("On", d.gallerySwitch, { d.gallerySwitch = it }, "Whole row toggles; the thumb shows a check", Icons.Outlined.ToggleOn) }
             row { SwitchRow("Disabled with a fix", false, {}, "Needs a prerequisite", Icons.Outlined.ToggleOff, enabled = false,
                 reason = "Turn on the switch above first.", resolveLabel = "Turn it on", resolve = { d.gallerySwitch = true }) }

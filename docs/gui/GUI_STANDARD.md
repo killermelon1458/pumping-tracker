@@ -170,6 +170,7 @@ in the app's real appearance. Adding a shared component includes adding its gall
 | Text input | `AppTextField` | Native filled `TextField` |
 | Progress | `AppProgress` | Native `LinearWavyProgressIndicator` |
 | Switch / radio rows / checkbox | `SwitchRow`, `RadioRows`, `AckRow` | Native controls inside custom rows |
+| Read-only fact | `FactRow` | A value with its explanation, spoken as one item. Not tappable |
 | Groups and rows | `AppGroup`, `NavRow`, `ChoiceRow`, `InfoRow`, `ContentRow` | **Custom** (owner preference): Flow / Mosaic / Harmony |
 | Managed item lists | `AddRow` (whole-row "Add new …"), `ItemRow` + `RowAction` (name with Edit/Archive on the right when there is room, beneath otherwise) | Custom (followup 17 CP5); state an action's consequence in the group footer or action description |
 | Dialogs | `AppDialog` + `DialogAction` | **Custom** hierarchy (owner preference): stacked full-width actions |
