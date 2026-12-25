@@ -1,6 +1,6 @@
 # Conflict review: design and behavior (followup 21)
 
-**Status:** adopted for `dev/gui` 2026-12-24; owner review of the result pending. This is the reference for the Conflict
+**Status:** implemented on `dev/gui` 2026-12-24 (1.6.41-gui); owner review pending. Test guide: §6. This is the reference for the Conflict
 review screen. The engine ([handoff](../sync/CONFLICT_ENGINE_AND_GUI_HANDOFF.md)) decides what a review is and what each
 choice does. This screen only presents it. Requirements CONF-*: [NEXT_PROTOTYPE_BACKLOG.md](NEXT_PROTOTYPE_BACKLOG.md).
 
@@ -28,7 +28,7 @@ choice does. This screen only presents it. Requirements CONF-*: [NEXT_PROTOTYPE_
 - Comparison columns sit side by side when each has at least 150 dp at the current font scale; otherwise each field stacks
   its values under the field name.
 - Reviews about the same record that come from one disagreement (a competing resolution and its versions) form **one item**. It
-  says how many reviews it covers, and the others stay reachable from its page.
+  says how many reviews it covers. If a choice leaves one of them open, that one is listed on its own.
 
 ## 3. Origin labels
 
@@ -72,3 +72,33 @@ ALLOCATION put their bags on hold. The engine extends a hold to bags it treats a
   bag is still overdrawn. The screen names the other route.
 - **Correcting by hand** opens the existing editor. Its result is whatever is saved there, so only the effect of dropping the
   versions can be shown beforehand.
+
+## 6. Owner test guide (about 10 minutes, one phone, nothing to import)
+
+All records are invented. Open **Settings → Development → Pumping Synthetic Scenarios**, choose a scenario, then tap the
+conflict banner. The first opening prepares the data (a few seconds to a minute). **Reset** brings every item back.
+
+| Minutes | Scenario | Do | Check |
+|---|---|---|---|
+| 3 | Conflicts · records and equipment | Read the list without opening anything | You can tell what each item is about |
+| | | Open the pump with two amounts | Differences come first; each version says which device it is from |
+| | | Tap a **Keep** button, read the dialog, then **Not now** | It says what is kept and not kept; nothing changed |
+| | | Open the pump that one device deleted, tap **Delete the pump** | The dialog names the pump and its amount. Confirm or leave |
+| 1 | Conflicts · power-pump routine | Open the item | The bars and intervals show how the routines differ |
+| 3 | Conflicts · Stash | Open **Bag #1** | It says how much too much was taken, and why Keep both is missing |
+| | | **See what this changes**, then save the correction | The bag can be used again |
+| | | Open the pump whose bags hold too much | It names the working route: correct the amount, or delete a bag in Stash |
+| 2 | Conflicts · duplicates | Open the two similar pumps, choose one of the **One pump** buttons | The dialog says which record is removed and what happens to its bag |
+| 1 | Known defect PT-0032 | Open the item | It says plainly that no difference was found |
+
+**Questions for you:** Is the wording clear when tired? Is anything important still missing before you confirm? Is there too
+much text? On the tablet, is the list beside the details useful?
+
+## 7. Tests
+
+- `ReviewOutcomeTest`: for every scenario, restored backups of three of them, and both backup reviews, each offered choice is
+  applied to a fresh copy and the stored records and open reviews are compared with the stated outcome.
+- `ConflictReviewPageTest`: deciding later, confirming, deletion, focus, stale outcomes, a review settled elsewhere, touch
+  targets and spoken comparisons.
+- `ConflictReviewVisualTest`: candidate references `review-*` (dark and light, phone and wide, fonts 1.0 to 1.5, both unit
+  and time settings, a long device name).

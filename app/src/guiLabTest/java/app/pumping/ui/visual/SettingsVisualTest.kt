@@ -263,7 +263,7 @@ class SettingsVisualTest {
         val vm = app.pumping.PumpViewModel(context)
         val rows = SettingsSyncRows(true, "Sync off", 0,
             page = { onBack -> source.Page(onBack) { false } },
-            reviewPage = { onBack -> app.pumping.ui.SyncReviewScreen(vm, Settings(), onBack ?: {}, null, onBack = onBack, ownBack = false) { _, _, _ -> } }) {}
+            reviewPage = { onBack -> app.pumping.ui.SyncReviewScreen(vm, Settings(), null, onBack) { _, _, _ -> } }) {}
         compose.setContent {
             val state = remember { ShellState("pump", settingsOpen = true, page = page) }
             AppShell(ShellIdentity("Pumping", ProductPalette.PINK),

@@ -180,7 +180,7 @@ fun PumpingRoot(vm: PumpViewModel) {
             // Followup 17 CP8: the runtime's own screen as a Settings page; the invitation rule follows the page.
             page = syncPage?.let { source -> { onBack -> source.Page(onBack) { !(shell.settingsOpen && shell.settingsPage == "sync") } } },
             reviewPage = { onBack ->
-                SyncReviewScreen(vm, s, onBack ?: {}, null, onBack = onBack, ownBack = false) { table, id, conflict ->
+                SyncReviewScreen(vm, s, null, onBack) { table, id, conflict ->
                     resolveManually(table, id, conflict, fromSettings = true)
                 }
             },
@@ -203,9 +203,9 @@ fun PumpingRoot(vm: PumpViewModel) {
             ) {
                 Surface(Modifier.fillMaxSize().systemBarsPadding()) {
                     when (sheet) {
-                        "sync" -> SyncReviewScreen(vm, s, { sheet=""; reviewFocus=null }, reviewFocus) { table,id,conflict->
+                        "sync" -> PumpingFoundationTheme(s) { SyncReviewScreen(vm, s, reviewFocus, { sheet=""; reviewFocus=null }) { table,id,conflict->
                             resolveManually(table, id, conflict, fromSettings = false)
-                        }
+                        } }
                         "session" ->
                             if (editId != timer.id || timer.draftEnd > 0)
                                 SessionEditor(
@@ -490,7 +490,7 @@ private fun reviewEntry(sync: SettingsSyncRows, title: String, idle: String?, op
     val summary = if (sync.conflicts > 0) "${sync.conflicts} to review" else idle
     val accent = if (sync.conflicts > 0) Accent.WARNING else Accent.INFO
     val page = sync.reviewPage
-    return if (page != null) SettingsEntry("sync-review", title, summary, Icons.Outlined.RuleFolder, accent, page = page)
+    return if (page != null) SettingsEntry("sync-review", title, summary, Icons.Outlined.RuleFolder, accent, page = page, ownsPanes = true)
     else SettingsEntry("sync-review", title, summary, Icons.Outlined.RuleFolder, accent, action = { open("sync") })
 }
 

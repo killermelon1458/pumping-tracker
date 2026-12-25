@@ -50,7 +50,7 @@ internal object ConflictScenarios {
                 override fun onCreate(db: SupportSQLiteDatabase) = installSyncTriggers(db)
             }).build()
 
-    private suspend fun pair(a: Repository, b: Repository) {
+    internal suspend fun pair(a: Repository, b: Repository) {
         val dataset = a.sync.localState().dataset
         a.sync.adoptDataset(dataset)
         b.sync.adoptDataset(dataset)

@@ -292,6 +292,7 @@ and 2.0 fallbacks; rotation restoring the same page and nested route.
   of changes not yet confirmed or held by the relay. The runtime reports no transfer size or share done, so no
   percentage is shown. Determinate progress needs engine/protocol work and is deferred as **GUI-SYNC-PROGRESS**
   (`NEXT_PROTOTYPE_BACKLOG.md`).
+- **Superseded by followup 21:** Conflict review is now a list and detail that owns both panes, as Legal does ([CONFLICT_REVIEW.md](CONFLICT_REVIEW.md)). The notes below describe 1.6.38-gui.
 - **Conflict review** is a Settings page with a top-left Back. The two-pane page has no Back; system Back follows the
   shell. The tab conflict banners still open the review sheet with its record focus, now with the same top-left
   header. A correction started from the Settings page opens the existing record editor and returns to the page.

@@ -1,5 +1,6 @@
 package app.pumping
 
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -55,11 +56,11 @@ class SyncReviewWorkflowTest {
             compose.onAllNodesWithTag("sync-conflict-banner").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithTag("sync-conflict-banner").performClick()
-        compose.onNodeWithText("Review", substring = false).performClick()
-        compose.onNodeWithText("Keep deletion", substring = false).assertExists()
-        compose.onNodeWithText("Restore backup records", substring = false).performScrollTo().performClick()
+        openOnlyReview()
+        compose.onNodeWithText("Leave deleted", substring = false).assertExists()
+        choose("Restore from the backup")
         assertEquals(null, runBlocking { app.repository.dao.session(recorded.id) })
-        compose.onNodeWithText("Confirm", substring = false).performClick()
+        confirm("Restore from the backup")
         compose.waitUntil(10000) {
             compose.onAllNodesWithText("No unresolved conflicts").fetchSemanticsNodes().isNotEmpty()
         }
@@ -68,6 +69,27 @@ class SyncReviewWorkflowTest {
             assertFalse(app.repository.dao.isDeleted("session", recorded.id))
         }
     }
+
+    private val row = SemanticsMatcher("a review row") {
+        it.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.TestTag)?.startsWith("conflict-") == true
+    }
+
+    private fun await(matcher: SemanticsMatcher) =
+        compose.waitUntil(10000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun openOnlyReview() {
+        await(row)
+        compose.onNode(row).performClick()
+        await(hasTestTag("choice"))
+    }
+
+    private fun choose(label: String) {
+        compose.onNode(hasTestTag("choice") and hasText(label)).performScrollTo().performClick()
+        await(hasTestTag("outcome-Kept"))
+    }
+
+    private fun confirm(label: String) =
+        compose.onNode(hasText(label) and hasClickAction() and hasAnyAncestor(hasTestTag("outcome-dialog"))).performClick()
 
     @Test fun conflictBannerOpensReviewAndKeepBothPreservesRecords() {
         val app = compose.activity.application as SyntheticTestApplication
@@ -84,9 +106,9 @@ class SyncReviewWorkflowTest {
             compose.onAllNodesWithTag(banner).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithTag(banner).performClick()
-        compose.onNodeWithText("Review", substring = false).performClick()
-        compose.onNodeWithText("Keep both", substring = false).performClick()
-        compose.onNodeWithText("Confirm", substring = false).performClick()
+        openOnlyReview()
+        choose("Keep both pumps")
+        confirm("Keep both pumps")
         compose.waitUntil(10000) {
             compose.onAllNodesWithText("No unresolved conflicts").fetchSemanticsNodes().isNotEmpty()
         }

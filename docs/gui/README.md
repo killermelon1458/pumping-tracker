@@ -26,4 +26,6 @@
 
 **Awaiting owner review:** followup 19, importable owner test fixtures (OWNER_TEST_FIXTURES.md). No new APK.
 
+**Awaiting owner review:** 1.6.41-gui / code 68: conflict review redesign (followup 21) and the PT-0045 import fix (followup 20). Guide: CONFLICT_REVIEW.md §6.
+
 **Integration:** carry `docs/gui/` forward with the GUI branch; do not merge the lab into main without owner approval.

@@ -84,6 +84,7 @@ internal fun ReviewDetailPage(
         if (d.companions.any { it.isNotEmpty() }) AppGroup("Saved together with it", footer = "A choice applies to everything that device saved together.") {
             d.companions.forEachIndexed { i, lines -> if (lines.isNotEmpty()) row(leading = false) { ContentRow { Labelled(d.origins[i], lines) } } }
         }
+        ReviewChoices(item, d, loaded, source, scope, onLater = onBack, onDone)
         if (item.linked.isNotEmpty()) Supporting("${item.linked.size + 1} reviews are about this record. A choice above normally settles all of them; the outcome says so before you confirm.")
     }
 }

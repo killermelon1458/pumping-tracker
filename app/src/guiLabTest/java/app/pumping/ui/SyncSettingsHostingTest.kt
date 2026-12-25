@@ -56,7 +56,7 @@ class SyncSettingsHostingTest {
             val state = rememberShellState("only").also { shell = it }
             val rows = SettingsSyncRows(true, "Sync off", 0, openActivity = { error("the activity is not used") },
                 page = { onBack -> source.Page(onBack) { !(state.settingsOpen && state.settingsPage == "sync") } },
-                reviewPage = { onBack -> SyncReviewScreen(vm, Settings(), onBack ?: {}, null, onBack = onBack, ownBack = false) { _, _, _ -> } })
+                reviewPage = { onBack -> SyncReviewScreen(vm, Settings(), null, onBack) { _, _, _ -> } })
             AppShell(PUMPING_IDENTITY, listOf(ShellDestination("only", "Only", { Icon(Icons.Outlined.Star, "Only") }) { scope ->
                 Text("content"); scope.SettingsAction()
             }), state, AppearanceController(AppearanceChoice(), {}, {}, {}),
@@ -104,15 +104,15 @@ class SyncSettingsHostingTest {
         assertEquals("left by the user: fresh state, as a new activity had", "", pairing().qrInstruction)
     }
 
-    @Test fun conflictReviewIsAPageBesideTheList() {
+    @Test fun conflictReviewUsesBothPanesItself() {
         settings("sync-review")
         compose.onNodeWithTag("hosted-sync-review").assertDoesNotExist() // a page of its own, not a legacy sheet host
         compose.onNodeWithTag("sync-conflicts").assertExists()
-        compose.onNodeWithTag("list-pane").assertExists()
-        compose.onNodeWithTag("conflicts-back").assertDoesNotExist()
         compose.onNodeWithText("No unresolved conflicts").assertExists()
-        back() // two panes: Back closes Settings, as for every page
-        assertFalse(shell.settingsOpen)
+        compose.onNodeWithTag("conflicts-back").performClick() // a page with its own list and detail, as Legal is
+        compose.waitForIdle()
+        assertTrue(shell.settingsOpen)
+        compose.onNodeWithTag("sync-conflicts").assertDoesNotExist()
     }
 
     @Config(qualifiers = "w411dp-h891dp")
