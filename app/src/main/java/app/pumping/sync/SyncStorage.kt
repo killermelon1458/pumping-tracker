@@ -47,17 +47,23 @@ data class SyncRoot(val digest: String, val context: String)
     @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun local(value:SyncLocal)
     @Query("""
         SELECT g.origin, min(g.sequence) AS startSequence, max(g.sequence) AS endSequence, count(*) AS spanCount
-        FROM sync_groups g JOIN sync_receipts r ON r.id=g.id
-        WHERE g.dataset=:dataset AND g.sequence>0 AND r.outcome='applied'
+        FROM sync_groups g WHERE g.dataset=:dataset AND g.sequence>0
         GROUP BY g.origin
     """)
-    suspend fun appliedSpans(dataset: String): List<SyncSpan>
+    suspend fun receivedSpans(dataset: String): List<SyncSpan>
     @Query("""
-        SELECT g.sequence FROM sync_groups g JOIN sync_receipts r ON r.id=g.id
-        WHERE g.dataset=:dataset AND g.origin=:origin AND g.sequence>:floor AND r.outcome='applied'
+        SELECT g.sequence FROM sync_groups g
+        WHERE g.dataset=:dataset AND g.origin=:origin AND g.sequence>:floor
         ORDER BY g.sequence
     """)
-    suspend fun appliedSequences(dataset: String, origin: String, floor: Long): List<Long>
+    suspend fun receivedSequences(dataset: String, origin: String, floor: Long): List<Long>
+    /** What the changes that still wait for something build on. Null for a change that was stored but not looked at yet. */
+    @Query("""
+        SELECT DISTINCT CASE WHEN r.outcome IS NULL THEN NULL ELSE g.context END
+        FROM sync_groups g LEFT JOIN sync_receipts r ON r.id=g.id
+        WHERE g.dataset=:dataset AND (r.outcome IS NULL OR r.outcome='pending-dependency')
+    """)
+    suspend fun waitingContexts(dataset: String): List<String?>
     @Query("SELECT digest FROM sync_groups WHERE dataset=:dataset AND origin=:origin AND sequence=:sequence")
     suspend fun digestAt(dataset: String, origin: String, sequence: Long): String?
     @Query("SELECT digest,context FROM sync_groups WHERE dataset=:dataset AND origin='checkpoint' AND sequence=0")

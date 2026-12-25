@@ -104,11 +104,12 @@ internal class SecureRelay(
             for (operation in if (submitPending) preview.pending(peer) else emptyList()) {
                 if (!ordinaryAllowed()) break
                 val key = "operation:${peer.toHex()}:$local:$remote:$generation${operation.id}"
-                if (!preview.relayRetryDue(key, System.currentTimeMillis())) continue
+                if (!preview.relayRetryDue(key, wallClock())) continue
                 submit(key, preview.prepare(peer, operation), operation.id)
                 if (++sent == 2) break
             }
-            if (checkProgress && ordinaryAllowed() && preview.pendingCount(peer) == 0) {
+            // Also while changes wait: the answer still shows whether this device has what the peer has (followup 22a).
+            if (checkProgress && ordinaryAllowed()) {
                 preview.relayProgressRequest(peer)?.let { (challenge, wire) ->
                     val queued = carrier.send(local, requireNotNull(remote), challenge, wire)
                     require(queued.packetId == challenge && queued.result in setOf("accepted", "duplicate"))
@@ -143,7 +144,9 @@ internal class SecureRelay(
         check(routeCurrent()) { "Relay route changed" }
         val queued = carrier.send(local, requireNotNull(remote), packet, wire)
         require(queued.packetId == packet && queued.result in setOf("accepted", "duplicate"))
+        // A record went out. Control packets, receipts and a repeated upload are not record movement.
+        if (operation != null && queued.result == "accepted") preview.recordsMoved()
         afterCustody()
-        preview.submitted(key, packet, if (operation != null) System.currentTimeMillis() else null)
+        preview.submitted(key, packet, if (operation != null) wallClock() else null)
     }
 }

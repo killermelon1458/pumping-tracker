@@ -179,25 +179,34 @@ class SyncEngine(private val repo:Repository) {
     suspend fun groups():List<SyncGroup> = db.withTransaction{val local=initialize();dao.groups(local.dataset)}
 
     /** Projects applied journal positions. The unchanged path reads no record payloads. */
+    /**
+     * What this device has received without a gap. [SyncProgress.complete] is false only when a change is known to exist and
+     * has not arrived. A change that waits for the owner's decision has arrived: an open review does not stop two devices
+     * from holding the same changes (followup 22 C).
+     */
     internal suspend fun progress(): SyncProgress = db.withTransaction {
         val dataset = initialize().dataset
         val root = dao.progressRoot(dataset)
         val clock = JSONObject(root?.context ?: "{}")
         val through = clock.keys().asSequence().associateWith { clock.getLong(it) }.toMutableMap()
-        var complete = !dao.hasUnappliedGroups(dataset)
-        for (span in dao.appliedSpans(dataset)) {
+        var complete = true
+        for (span in dao.receivedSpans(dataset)) {
             val floor = through[span.origin] ?: 0L
             if (span.startSequence > floor && span.startSequence - floor == 1L && span.endSequence - floor == span.spanCount) {
                 through[span.origin] = span.endSequence
             } else {
                 complete = false
                 var position = floor
-                for (sequence in dao.appliedSequences(dataset, span.origin, floor)) {
+                for (sequence in dao.receivedSequences(dataset, span.origin, floor)) {
                     if (sequence - position != 1L) break
                     position = sequence
                 }
                 if (position > 0) through[span.origin] = position
             }
+        }
+        // A waiting change can build on one from another device that has not arrived.
+        complete = complete && dao.waitingContexts(dataset).all { raw ->
+            raw != null && JSONObject(raw).let { c -> c.keys().asSequence().all { c.getLong(it) <= (through[it] ?: 0L) } }
         }
         val tips = buildMap {
             for ((origin, sequence) in through) dao.digestAt(dataset, origin, sequence)?.let { put(origin, it) }

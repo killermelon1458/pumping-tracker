@@ -63,7 +63,7 @@ class TrackingFreshnessLedgerTest {
         ledger.recordMutual(peer, dataset) // 7:35: still equal, nothing transferred
         assertEquals(base + minutes(5), shown())
         val status = TrackingSyncStatus(enabled = true, pairing = SyncPairing.PAIRED, mutualAt = shown())
-        assertTrue(compactSyncLabel(status, now + 10_000L, Settings())!!.startsWith("Last synced"))
+        assertEquals("Synced", compactSyncLabel(status, now + 10_000L, Settings()))
     }
 
     @Test fun persistedFreshnessSurvivesRestartWithoutNetwork() {
@@ -127,9 +127,9 @@ class TrackingFreshnessLedgerTest {
         assertEquals(now, shown())
     }
 
-    @Test fun outstandingLocalChangesKeepTimeButNotSynced() {
+    @Test fun outstandingLocalChangesDoNotRemoveSynced() {
         ledger.recordMutual(peer, dataset)
         val status = TrackingSyncStatus(enabled = true, pairing = SyncPairing.PAIRED, mutualAt = shown(), pending = 1)
-        assertEquals(true, compactSyncLabel(status, now + 5_000L, Settings())!!.startsWith("Last synced"))
+        assertEquals("Synced", compactSyncLabel(status, now + 5_000L, Settings()))
     }
 }

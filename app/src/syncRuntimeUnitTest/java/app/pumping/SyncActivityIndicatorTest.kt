@@ -236,7 +236,7 @@ class SyncActivityIndicatorTest {
     @Test fun actualRecordProgressDrivesPillAndIdlePassesCannotExtendIt() = runTest {
         val transitions = mutableListOf<String?>()
         val collector = backgroundScope.launch {
-            observeRecordActivity(a.transferAt, ::syncClock) { active ->
+            observeRecordActivity(a.recordActivity, ::syncClock) { active ->
                 transitions += compactSyncLabel(
                     TrackingSyncStatus(enabled = true, pairing = SyncPairing.PAIRED, mutualAt = a.lastReconciliation.value, transferring = active),
                     System.currentTimeMillis(), Settings(),
@@ -256,14 +256,15 @@ class SyncActivityIndicatorTest {
         runCurrent()
         assertEquals("Syncing", transitions.last())
 
-        advanceTimeBy(900)
-        ShadowSystemClock.advanceBy(Duration.ofMillis(900))
+        // Followup 22a: the gap between batches of incomplete work is 45 seconds, counted from the last record that moved.
+        advanceTimeBy(30_000)
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(30))
         record()
         a.send(relationship, a.pending(relationship).single(), loop)
         runCurrent()
-        advanceTimeBy(700)
+        advanceTimeBy(44_900)
         assertEquals("Syncing", transitions.last())
-        advanceTimeBy(701)
+        advanceTimeBy(101)
         runCurrent()
         assertFalse(transitions.last() == "Syncing")
 

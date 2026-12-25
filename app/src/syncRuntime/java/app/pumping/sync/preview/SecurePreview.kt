@@ -51,6 +51,9 @@ import us.voidpoint.arqs.e2ee.android.BackupExclusion
 import us.voidpoint.arqs.e2ee.android.SupportSqliteStores
 import us.voidpoint.arqs.e2ee.android.TransactionRunner
 
+/** At most one progress question for each idle mailbox poll (20 s), so each device is confirmed well inside a minute. */
+private const val RELAY_PROBE_MS = 15_000L
+
 /** Runtime for the lab and the isolated production-interface build. */
 internal class SecurePreview private constructor(
     private val room: PumpDatabase,
@@ -304,8 +307,18 @@ internal class SecurePreview private constructor(
     private val lastTransfer = MutableStateFlow(0L)
     /** When this device last completed a record transfer: a delivery it sent or a new operation it applied. */
     val transferAt = lastTransfer.asStateFlow()
-    internal fun recordsMoved() { lastTransfer.value = syncClock() }
-    internal fun clearRecordActivity() { lastTransfer.value = 0L }
+    private val movement = MutableStateFlow<RecordActivity?>(null)
+    val recordActivity = movement.asStateFlow()
+    internal fun recordsMoved() {
+        val now = syncClock()
+        lastTransfer.value = now
+        movement.update { it.moved(now) }
+    }
+    internal fun clearRecordActivity() { lastTransfer.value = 0L; movement.value = null }
+    /** A confirmation ends the activity it covers. Records that moved after [seen] was read keep theirs. */
+    private fun activityConfirmed(seen: RecordActivity?) {
+        if (seen != null) movement.compareAndSet(seen, seen.copy(completed = true))
+    }
     internal fun clearRelayProof() { lastRelayProofAt = null }
 
     suspend fun setLocalDeviceName(name: String) = withContext(Dispatchers.IO) {
@@ -359,15 +372,26 @@ internal class SecurePreview private constructor(
     private suspend fun recordTrackingStatus(peer: RelationshipId, mutual: SyncProgress? = null, coverage: Long? = null) {
         if (lab || !dataAllowed(peer)) return
         val dataset = repository.sync.localState().dataset
-        room.withTransaction {
-            if (mutual != null && repository.sync.progress() == mutual) freshness.recordMutual(peer.toHex(), dataset)
+        val seen = movement.value
+        val agreed = room.withTransaction {
             if (coverage != null) freshness.recordCoverage(peer.toHex(), dataset, coverage)
+            (mutual != null && repository.sync.progress() == mutual).also { if (it) freshness.recordMutual(peer.toHex(), dataset) }
         }
+        // The new time is published before the activity ends, so nothing shows between "Syncing" and "Synced".
         loadTrackingStatus(peer)
+        if (agreed || coverage != null && !hasUnconfirmedLocalWork(peer)) activityConfirmed(seen)
+    }
+
+    /**
+     * The peer answered this device's own challenge with [remote], and everything in it is here: this device has what the peer
+     * has, as of [asked] on its own clock. True also while local changes still wait to be sent (followup 22a).
+     */
+    private suspend fun confirmCoverage(peer: RelationshipId, remote: SyncProgress, asked: Long) {
+        if (!lab && remote.tips.keys == remote.through.keys && repository.sync.covers(remote)) recordTrackingStatus(peer, coverage = asked)
     }
 
     private suspend fun signedState(): JSONObject = room.withTransaction {
-        JSONObject().put("asOf", System.currentTimeMillis()).put("progress", repository.sync.progress().json())
+        JSONObject().put("asOf", wallClock()).put("progress", repository.sync.progress().json())
     }
 
     /** Called inside replay/inbox commit. The summary alone never advances the UI. */
@@ -376,7 +400,7 @@ internal class SecurePreview private constructor(
         storePeerDeviceName(peer, body)
         val state = body.optJSONObject("senderState") ?: return
         val at = state.optLong("asOf", 0)
-        if (at !in 1L..System.currentTimeMillis()) return
+        if (at !in 1L..wallClock()) return
         val raw = state.optJSONObject("progress") ?: return
         val progress = runCatching { readProgress(raw) }.getOrNull() ?: return
         if (progress.dataset != dataset || !progress.complete || progress.tips.keys != progress.through.keys) return
@@ -387,16 +411,21 @@ internal class SecurePreview private constructor(
     private suspend fun advanceCoverage(peer: RelationshipId) {
         if (lab || !dataAllowed(peer)) return
         val dataset = repository.sync.localState().dataset
+        val seen = movement.value
+        val before = freshness.load(peer.toHex(), dataset).second ?: 0L
         val covered = room.withTransaction {
             freshness.advance(peer.toHex(), dataset) { repository.sync.covers(readProgress(JSONObject(it))) }
-        }
-        if (covered != null) loadTrackingStatus(peer)
+        } ?: return
+        loadTrackingStatus(peer)
+        if (covered > before && covered == freshness.newest(peer.toHex(), dataset) && !hasUnconfirmedLocalWork(peer)) activityConfirmed(seen)
     }
     private data class RelayProbe(
         val peer: RelationshipId, val id: UUID, val progress: SyncProgress, val started: Long,
-        val checkpoint: CheckpointRequest? = null,
+        val checkpoint: CheckpointRequest? = null, val asked: Long = wallClock(),
     )
     private val relayProbe = java.util.concurrent.atomic.AtomicReference<RelayProbe>()
+    /** Progress questions still inside their 60 seconds. An answer takes two mailbox polls, so a newer one may already be out. */
+    private val askedProgress = java.util.concurrent.atomic.AtomicReference<List<RelayProbe>>(emptyList())
     private val relayApplications = java.util.concurrent.atomic.AtomicInteger()
     private val ipReceipts = java.util.concurrent.atomic.AtomicInteger()
     private val relayReceipts = java.util.concurrent.atomic.AtomicInteger()
@@ -408,7 +437,7 @@ internal class SecurePreview private constructor(
         private set
 
     private fun authenticatedSuccess(path: PathKind) {
-        successfulPath.value = path to System.currentTimeMillis()
+        successfulPath.value = path to wallClock()
     }
     var lastRelayReconciliation: Long? = null
         private set
@@ -551,17 +580,12 @@ internal class SecurePreview private constructor(
             if (accepted.outcome == ReceiveOutcome.ACCEPTED && !previouslyConfirmed) ResultCode.SUCCESS else ResultCode.DUPLICATE,
             path, durationMs = syncClock() - started))
         queuedAt?.let { queued ->
-            val duration = System.currentTimeMillis() - queued
+            val duration = wallClock() - queued
             if (duration >= 0) observe(ObservationEvent(Observation.RELAY_CUSTODY_TO_RECEIPT,
                 ResultCode.SUCCESS, path, durationMs = duration))
         }
         val confirmed = accepted.outcome == ReceiveOutcome.ACCEPTED && !previouslyConfirmed
         if (confirmed) {
-            // A recent peer application receipt can substantiate an outgoing relay delivery.
-            // Old mailbox receipts and transport custody alone never animate the pill.
-            if (path == PathKind.ARQS && queuedAt?.let { System.currentTimeMillis() - it in 0..25_000L } == true) {
-                recordsMoved()
-            }
             (if (path == PathKind.ARQS) relayReceipts else ipReceipts).incrementAndGet()
             authenticatedSuccess(path)
         }
@@ -627,6 +651,7 @@ internal class SecurePreview private constructor(
         }
         requireAuthorized(peer)
         val started = syncClock()
+        val asked = wallClock()
         val local = repository.sync.progress()
         val nonce = UUID.randomUUID().toString()
         val request = attachDeviceName(JSONObject().put("type", "progress-v1").put("challenge", nonce).put("progress", local.json()))
@@ -648,6 +673,7 @@ internal class SecurePreview private constructor(
                 requirePeerOrigin(peer, group)
                 val receipt = applyAndReply(acceptVerified(reply, group, PathKind.IP))
                 advanceCoverage(peer)
+                if (reply.relationshipId == peer) confirmCoverage(peer, remote, asked)
                 val confirmation = e2ee.open(route.exchange(receipt)).verifiedMessage ?: error("Unverified receipt confirmation")
                 require(confirmation.relationshipId == peer)
                 val recorded = decode(confirmation.payload())
@@ -661,12 +687,15 @@ internal class SecurePreview private constructor(
                 when {
                 remote.checkpoint != local.checkpoint -> FreshnessCheck.CHECKPOINT_REQUIRED
                     accepted && remote.complete && remote == local && repository.sync.progress() == local -> {
-                    if (lab) reconciliation.value = System.currentTimeMillis()
+                    if (lab) reconciliation.value = wallClock()
                     else recordTrackingStatus(peer, mutual = local)
                     authenticatedSuccess(PathKind.IP)
                     FreshnessCheck.VERIFIED
                 }
-                else -> FreshnessCheck.DIFFERENT
+                else -> {
+                    if (accepted) confirmCoverage(peer, remote, asked)
+                    FreshnessCheck.DIFFERENT
+                }
                 }
             }
             else -> error("Unsupported progress response")
@@ -805,7 +834,7 @@ internal class SecurePreview private constructor(
             val state = room.withTransaction { currentIntent(peer, dataset) }
             if (!state.pending) return@withLock null
             val token = "$route:${state.revision}:${state.peerRevision}"
-            val now = System.currentTimeMillis()
+            val now = wallClock()
             val previous = intents.outbound(peer.toHex(), dataset, token)
             if (previous != null && now - previous.sentAt in 0..<60_000L) return@withLock null
             val attempt = previous?.copy(sentAt = now) ?: run {
@@ -895,12 +924,14 @@ internal class SecurePreview private constructor(
         val progress = repository.sync.progress()
         val previous = relayProbe.get()
         if (previous != null && previous.peer == peer &&
-            now - previous.started < if (previous.progress == progress) 30_000 else 2_000) return@withContext null
+            now - previous.started < if (previous.progress == progress || pendingCount(peer) > 0) RELAY_PROBE_MS else 2_000) return@withContext null
         val probe = RelayProbe(peer, UUID.randomUUID(), progress, now)
         val json = attachDeviceName(JSONObject().put("type", "relay-progress-request-v1").put("challenge", probe.id.toString()))
         if (!lab) json.put("senderState", signedState())
         val wire = e2ee.seal(peer, withIntent(json, peer).toString().encodeToByteArray()).envelopeBytes()
-        if (relayProbe.compareAndSet(previous, probe)) probe.id to wire else null
+        if (!relayProbe.compareAndSet(previous, probe)) return@withContext null
+        askedProgress.updateAndGet { old -> (old.filter { now - it.started <= 60_000 } + probe).takeLast(4) }
+        probe.id to wire
     }
 
     private data class ConnectionTest(val peer: RelationshipId, val nonce: UUID, val start: Long)
@@ -914,16 +945,15 @@ internal class SecurePreview private constructor(
     }
 
     private suspend fun verifyRelayProgress(verified: VerifiedMessage, body: JSONObject) {
-        val probe = relayProbe.get()
-        if (probe == null || verified.relationshipId != probe.peer || body.optString("challenge") != probe.id.toString() ||
-            syncClock() - probe.started > 60_000) {
+        val probe = askedProgress.get().find { it.id.toString() == body.optString("challenge") }
+        if (probe == null || verified.relationshipId != probe.peer || syncClock() - probe.started > 60_000) {
             // A late or superseded response is still the peer's authenticated sender state: coverage only, never mutual.
             if (!lab) acceptProgressMetadata(verified, body, repository.sync.localState().dataset)
             return
         }
         val remote = readProgress(body.getJSONObject("progress"))
         val local = repository.sync.progress()
-        if (!relayProbe.compareAndSet(probe, null)) return
+        if (askedProgress.getAndUpdate { old -> old - probe }.none { it === probe }) return
         val accepted = acceptProgressMetadata(verified, body, local.dataset)
         if (accepted) {
             lastRelayProofAt = syncClock()
@@ -931,12 +961,12 @@ internal class SecurePreview private constructor(
         }
         val same = accepted && local.complete && remote == local && probe.progress == local
         if (same) {
-            val time = System.currentTimeMillis()
+            val time = wallClock()
             lastRelayReconciliation = time
             if (lab) reconciliation.value = time
             else recordTrackingStatus(verified.relationshipId, mutual = local)
             authenticatedSuccess(PathKind.ARQS)
-        }
+        } else if (accepted) confirmCoverage(verified.relationshipId, remote, probe.asked)
         observe(ObservationEvent(Observation.PREVIEW_RECONCILIATION,
             if (same) ResultCode.SUCCESS else ResultCode.PENDING, PathKind.ARQS,
             durationMs = syncClock() - probe.started))
@@ -1150,7 +1180,8 @@ internal class SecurePreview private constructor(
         } else if (body.optString("type") == "receipt") {
             val group = requireNotNull(room.syncDao().group(body.getString("id")))
             requireAuthorized(opened.relationshipId, group.dataset)
-            if (acceptReceipt(opened, group, PathKind.IP, receiving)) inboundProgress.tryEmit(Unit)
+            // The peer took this record out of the exchange that is still open, so it was just sent.
+            if (acceptReceipt(opened, group, PathKind.IP, receiving)) { recordsMoved(); inboundProgress.tryEmit(Unit) }
             val result = JSONObject().put("type", "receipt-recorded-v1").put("id", group.id).put("digest", group.digest)
             e2ee.seal(opened.relationshipId, result.toString().encodeToByteArray()).envelopeBytes()
         } else if (body.optString("type") == "connect") {

@@ -256,9 +256,14 @@ class RelayRejectionTest {
         val relay = SecureRelay(a.preview, mailbox, local, remote, peer)
         val before = a.preview.transferAt.value
 
-        repeat(4) { relay.cycle(submitPending = true, pollInbox = true, checkProgress = false) }
+        // Uploading the record is sending it (followup 22a). Its custody afterwards neither starts nor extends activity.
+        relay.cycle(submitPending = true, pollInbox = true, checkProgress = false)
+        val uploaded = a.preview.transferAt.value
+        assertTrue(uploaded > before)
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(5))
+        repeat(3) { relay.cycle(submitPending = true, pollInbox = true, checkProgress = false) }
         val oldWire = mailbox.sent.single()
-        assertEquals(before, a.preview.transferAt.value)
+        assertEquals(uploaded, a.preview.transferAt.value)
         assertEquals(1, a.preview.relayCustodyCount(peer, "$local:$remote:"))
         assertEquals(0, a.preview.relayCustodyCount(peer, "$remote:$local:"))
         assertEquals(group, a.preview.pending(peer).single())

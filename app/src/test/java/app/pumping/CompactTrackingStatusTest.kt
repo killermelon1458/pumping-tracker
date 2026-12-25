@@ -15,7 +15,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CompactTrackingStatusTest {
-    @Test fun labelsUseCalendarBoundariesAndKeepTheVerifiedPointWhenPending() {
+    @Test fun labelsUseCalendarBoundariesAndPendingChangesDoNotRemoveSynced() {
         val saved = Locale.getDefault()
         Locale.setDefault(Locale.US)
         try {
@@ -25,13 +25,13 @@ class CompactTrackingStatusTest {
             val status = TrackingSyncStatus(enabled = true, pairing = SyncPairing.PAIRED)
             val settings = Settings(clock24 = true)
             fun label(at: Long) = compactSyncLabel(status.copy(mutualAt = at), now, settings)
-            assertEquals("Last synced 08:59", label(now - 1_000))
-            assertEquals("Last synced 09:00", label(now + 700))
+            assertEquals("Synced", label(now - 1_000))
+            assertEquals("Synced", label(now + 700)) // PT-0025: the display tick lags the confirmation
             assertEquals("Last synced 08:00", label(date(2026, 12, 7, 8)))
             assertEquals("Last synced yesterday", label(date(2026, 12, 6, 8)))
             assertEquals("Last synced Dec 3", label(date(2026, 12, 3, 8)))
             assertEquals("Last synced Dec 3, 2025", label(date(2025, 12, 3, 8)))
-            assertEquals("Last synced 08:59", compactSyncLabel(status.copy(mutualAt = now - 1_000, pending = 2), now, settings))
+            assertEquals("Synced", compactSyncLabel(status.copy(mutualAt = now - 1_000, pending = 2), now, settings))
             assertEquals("Syncing", compactSyncLabel(status.copy(transferring = true), now, settings))
         } finally {
             Locale.setDefault(saved)
@@ -52,12 +52,12 @@ class CompactTrackingStatusTest {
         assertEquals("Review history", label(SyncPairing.LINKING))
         assertEquals("Syncing", label(SyncPairing.LINKING) { it.copy(transferring = true) })
         assertEquals("Not yet synced", label(SyncPairing.PAIRED))
-        // Relay custody and pending work never count as synced; the verified point keeps its causal meaning.
-        assertTrue(label(SyncPairing.PAIRED) { it.copy(peerCoverageAt = now - 5_000) }!!.startsWith("Last synced"))
+        // Followup 22a: elapsed time since the last confirmation is the only condition.
+        assertEquals("Synced", label(SyncPairing.PAIRED) { it.copy(peerCoverageAt = now - 5_000) })
         assertEquals("Sync paused", label(SyncPairing.PAIRED) { it.copy(paused = true, transferring = true) })
         assertEquals("Sync off", label(SyncPairing.PAIRED) { it.copy(enabled = false, mutualAt = now - 500) })
-        assertTrue(label(SyncPairing.PAIRED) { it.copy(peerCoverageAt = now - 5_000, custody = 1, pending = 1) }!!.startsWith("Last synced"))
-        assertTrue(label(SyncPairing.PAIRED) { it.copy(mutualAt = now - 5_000, actionable = "Relay unavailable") }!!.startsWith("Last synced"))
+        assertEquals("Synced", label(SyncPairing.PAIRED) { it.copy(peerCoverageAt = now - 5_000, custody = 1, pending = 1) })
+        assertEquals("Synced", label(SyncPairing.PAIRED) { it.copy(mutualAt = now - 5_000, actionable = "Relay unavailable") })
         // Offline is reported in settings; the pill keeps the last verified time instead of guessing.
         assertTrue(label(SyncPairing.PAIRED) { it.copy(mutualAt = now - 120_000, offline = true) }!!.startsWith("Last synced"))
         val paired = TrackingSyncStatus(pairing = SyncPairing.PAIRED)

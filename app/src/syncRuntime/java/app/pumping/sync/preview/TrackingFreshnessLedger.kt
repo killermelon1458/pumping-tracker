@@ -17,7 +17,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  */
 internal class TrackingFreshnessLedger(
     private val sql: () -> SupportSQLiteDatabase,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val clock: () -> Long = ::wallClock,
 ) {
     /** Records a peer sender state. Returns false when its time is not usable. Call inside the acceptance transaction. */
     fun stage(peer: String, dataset: String, at: Long, cut: String, summary: String): Boolean {
@@ -50,6 +50,11 @@ internal class TrackingFreshnessLedger(
         recordCoverage(peer, dataset, covered)
         return covered
     }
+
+    /** The time of the newest staged sender state, covered or not. */
+    fun newest(peer: String, dataset: String): Long? =
+        sql().query("SELECT max(as_of) FROM sync_interface_coverage WHERE peer=? AND dataset=?", arrayOf(peer, dataset))
+            .use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
 
     fun recordMutual(peer: String, dataset: String) {
         ensure(peer, dataset)

@@ -80,7 +80,7 @@ class CompactTrackingHeaderTest {
         compose.onNodeWithText("Pair device").assertDoesNotExist()
         compose.runOnIdle { status.value = status.value.copy(pairing = SyncPairing.PAIRED, mutualAt = 1_800_000_000_000L - 1_000) }
         compose.onNodeWithTag("tracking-sync-status").assertIsDisplayed()
-        compose.onNodeWithText("Last synced", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Synced").assertIsDisplayed()
         compose.runOnIdle { status.value = TrackingSyncStatus(enabled = true, pairing = SyncPairing.ABSENT) }
         compose.onNodeWithText("Pair device").assertIsDisplayed()
     }

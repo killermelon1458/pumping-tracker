@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PriorityHigh
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -22,7 +23,12 @@ import app.pumping.domain.dayOf
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+private const val SYNCED_MS = 60_000L
+
 /**
+ * The sync badge. Its four states are settled by the owner (followup 22a; docs/gui/GUI_STANDARD.md, "Sync badge"):
+ * changing them needs an explicit owner decision.
+ *
  * Compact header label, or null while the pairing has not been read yet (the pill is withheld rather than
  * guessing). Freshness keeps its causal meaning: only mutual verification or authenticated peer coverage
  * count as synced; relay acceptance and custody never do.
@@ -40,7 +46,10 @@ internal fun compactSyncLabel(status: TrackingSyncStatus, now: Long, settings: S
     if (status.transferring) return "Syncing"
     if (status.awaitingApproval) return "Review history"
     val time = status.lastSynced ?: return "Not yet synced"
-    // The runtime has validated the timestamp against its clock. Compose's one-second tick can lag that event.
+    // Elapsed time is the only condition: pending changes, custody, notices, reviews and checks never remove "Synced".
+    // The runtime has validated the timestamp against its clock. Compose's one-second tick can lag that event, so a slightly
+    // newer time has age zero (PT-0025). One further ahead means the clock was set back, and proves nothing about now.
+    if (now - time in -SYNCED_MS..<SYNCED_MS) return "Synced"
     val today = dayOf(maxOf(now, time))
     val day = dayOf(time)
     return "Last synced " + when {
@@ -65,6 +74,9 @@ internal fun CompactSyncControls(
                     Row(Modifier.padding(horizontal = 9.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (label == "Syncing") {
                             CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
+                            Spacer(Modifier.width(4.dp))
+                        } else if (label == "Synced") {
+                            Icon(Icons.Filled.Check, null, Modifier.size(13.dp).testTag("synced-check"))
                             Spacer(Modifier.width(4.dp))
                         }
                         Text(label, style = MaterialTheme.typography.labelSmall)

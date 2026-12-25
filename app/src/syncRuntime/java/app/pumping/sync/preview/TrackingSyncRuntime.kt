@@ -708,19 +708,18 @@ internal class TrackingSyncRuntime internal constructor(
         launch {
             combine(replica.lastReconciliation, replica.lastPeerCoverage) { mutual, coverage -> mutual to coverage }
                 .collect { (mutual, coverage) ->
-                    val current = TrackingSyncStatusStore.status.value
-                    if (current.paired && !current.awaitingApproval) {
-                        TrackingSyncStatusStore.publish(current.copy(mutualAt = mutual, peerCoverageAt = coverage))
+                    TrackingSyncStatusStore.update { current ->
+                        if (current.paired && !current.awaitingApproval) current.copy(mutualAt = mutual, peerCoverageAt = coverage) else current
                     }
                 }
         }
         launch {
-            observeRecordActivity(replica.transferAt, ::syncClock) { active ->
-                TrackingSyncStatusStore.update { it.copy(transferring = active && _options.value.running) }
+            observeRecordActivity(replica.recordActivity, ::syncClock) { active ->
+                TrackingSyncStatusStore.update { current -> replica.withActivity(current, active && _options.value.running) }
             }
         }
         launch { relay.routeChanges.collect { request() } }
-        var cooldown = ACTIVE_INTERVAL
+        val cadence = PassCadence()
         var nextRelaySetup = 0L
         try {
             while (_options.value.running) {
@@ -729,7 +728,7 @@ internal class TrackingSyncRuntime internal constructor(
                     if (peer == null) {
                         mutedRoute.value = null
                         if (syncClock() >= nextRelaySetup) {
-                            nextRelaySetup = syncClock() + IDLE_INTERVAL
+                            nextRelaySetup = syncClock() + PassCadence.IDLE_INTERVAL
                             prepareRelay()
                         }
                         update(replica, null, null)
@@ -737,7 +736,7 @@ internal class TrackingSyncRuntime internal constructor(
                     }
                     replica.recoverInbox()
                     val carrier = if (syncClock() >= nextRelaySetup) {
-                        nextRelaySetup = syncClock() + IDLE_INTERVAL
+                        nextRelaySetup = syncClock() + PassCadence.IDLE_INTERVAL
                         prepareRelay()
                     } else relay.takeIf { networkEligible() && it.enabled() }
                     val direct: (suspend (RelationshipId) -> OpaqueRoute?)? =
@@ -752,9 +751,7 @@ internal class TrackingSyncRuntime internal constructor(
                     outcome.directProgress || outcome.receivedViaRelay > 0 || outcome.relayReceipts > 0 ||
                         outcome.custody > previousCustody && outcome.pending > outcome.custody
                 }
-                val wait = if (productive) ACTIVE_INTERVAL else cooldown
-                cooldown = if (productive) ACTIVE_INTERVAL else (cooldown * 2).coerceAtMost(IDLE_INTERVAL)
-                if (withTimeoutOrNull(wait) { wake.receive() } != null) cooldown = ACTIVE_INTERVAL
+                if (withTimeoutOrNull(cadence.next(productive)) { wake.receive() } != null) cadence.woken()
             }
         } finally {
             mutedWorker.cancel()
@@ -781,7 +778,7 @@ internal class TrackingSyncRuntime internal constructor(
         TrackingSyncStatusStore.publish(TrackingSyncStatus(
             enabled = current.enabled, paused = current.suspended, offline = offline(),
             pairing = when { peer == null -> SyncPairing.ABSENT; approved -> SyncPairing.PAIRED; else -> SyncPairing.LINKING },
-            transferring = current.running && recordActivityRemaining(replica.transferAt.value, syncClock()) > 0,
+            transferring = current.running && (replica.recordActivity.value?.remaining(syncClock()) ?: 0L) > 0,
             pending = result?.pending ?: 0, custody = result?.custody ?: 0,
             mutualAt = replica.lastReconciliation.value.takeIf { approved },
             peerCoverageAt = replica.lastPeerCoverage.value.takeIf { approved },
@@ -1079,8 +1076,6 @@ internal class TrackingSyncRuntime internal constructor(
         private const val TRACKING_PORT = 38494
         private const val RECOVERY_JOB = 14027
         internal const val IMMEDIATE_JOB = 14028
-        private const val ACTIVE_INTERVAL = 1_000L
-        private const val IDLE_INTERVAL = 20_000L
         private var runtime: TrackingSyncRuntime? = null
         /** Test seam replacing the durable local read (the audit's "local pairing loader"). Never set in production. */
         @androidx.annotation.VisibleForTesting
