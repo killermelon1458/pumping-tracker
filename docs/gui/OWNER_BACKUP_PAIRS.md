@@ -13,6 +13,8 @@ from what you do. Times are US Central; the last day is 23 December 2026.
 | `pair2-phone-a.json` | Phone A, four days after both phones started from one backup | 47 | 46 | 3 | 2 | 1 |
 | `pair2-phone-b.json` | Phone B, the same | 47 | 45 | 3 | 2 | 1 |
 
+**Units:** amounts below are in mL. A new installation shows ounces: choose mL in Settings → Units & time format.
+
 **To import:** Settings → Backup & restore → Import backup, and pick the file. A page opens. Nothing is stored until you
 choose **Merge into these records** or **Replace all records** on it.
 
