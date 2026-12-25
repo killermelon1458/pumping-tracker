@@ -27,6 +27,8 @@
 
 **Awaiting owner review:** followup 19, importable owner test fixtures (OWNER_TEST_FIXTURES.md). No new APK.
 
-**Latest delivered, awaiting owner review:** 1.6.41-gui / code 68 (source `43bfd58`, SHA-256 `651a3600…a5e5`; physical phone checks outstanding): conflict review redesign (followup 21) and the PT-0045 import fix (followup 20). Guide: CONFLICT_REVIEW.md §6.
+**Latest delivered, awaiting owner review:** 1.6.42-gui / code 69 (source `415d8a4`, SHA-256 `7e38bf04…a794`; no physical device checks): import page and clearer reviews (followup 23), paired import and sync-time fixes (followups 22, 22a). Guide: [OWNER_BACKUP_PAIRS.md](OWNER_BACKUP_PAIRS.md).
+
+**Before that:** 1.6.41-gui / code 68 (source `43bfd58`, SHA-256 `651a3600…a5e5`; physical phone checks outstanding): conflict review redesign (followup 21) and the PT-0045 import fix (followup 20). Guide: CONFLICT_REVIEW.md §6.
 
 **Integration:** carry `docs/gui/` forward with the GUI branch; do not merge the lab into main without owner approval.
