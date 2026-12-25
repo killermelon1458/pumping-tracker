@@ -43,5 +43,18 @@ class ReviewStores : AutoCloseable {
         return a
     }
 
+    /** A saved pump and a formula, archived here after the backup was made, and a pump edited since. One review each. */
+    internal suspend fun backupItems(): Repository {
+        val a = store("items-${System.nanoTime()}"); val b = store("peer-${System.nanoTime()}")
+        ConflictScenarios.pair(a, b)
+        a.savePumpProfile(PumpProfile(id = "wearable", nickname = "Wearable", brand = "Example", model = "One")); a.saveFormula(FormulaProfile(id = "gentle", name = "Gentle"))
+        val pump = Session("pump", 1_798_000_000_000, 1_798_001_200_000, 1_200, 130_000, created = 1, updated = 1)
+        a.saveSession(pump)
+        val old = Backup(a, settings(a)).export()
+        a.archivePumpProfile("wearable", true); a.archiveFormula("gentle", true); a.saveSession(pump.copy(volume = 140_000))
+        Backup(a, settings(a)).import(old, sharedConfirmed = true)
+        return a
+    }
+
     override fun close() { opened.forEach { it.close() }; scope.cancel(); folder.deleteRecursively() }
 }

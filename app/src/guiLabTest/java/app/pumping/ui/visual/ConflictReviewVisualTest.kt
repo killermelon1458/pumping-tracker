@@ -95,6 +95,8 @@ class ConflictReviewVisualTest {
 
     @Config(qualifiers = "w411dp-h1700dp-xhdpi")
     @Test fun backupRestoresDeletedDark() { show(runBlocking { stores.backupReview(true) }, { true }); compose.verifyVisual("review-backup-dark"); dialog("Restore from the backup", "review-backup-outcome-dark") }
+    @Test fun backupSavedPumpDark() { show(runBlocking { stores.backupItems() }, about("wearable")); compose.verifyVisual("review-backup-saved-pump-dark"); dialog("Show Wearable", "review-backup-saved-pump-outcome-dark") }
+    @Test fun backupListDark() { show(runBlocking { stores.backupItems() }, null); compose.verifyVisual("review-backup-list-dark") }
     @Config(qualifiers = "w411dp-h1700dp-xhdpi")
     @Test fun longDeviceNameLight() { show(ConflictScenarios.Set.RECORDS, about("fx2-c1-pump"), dark = false, scale = 1.3f, peer = "Grandparents' living-room tablet (upstairs)"); compose.verifyVisual("review-long-name-light") }
     // The allocation review has no reference: bags that share a number are told apart by a device code, which is random here.

@@ -66,7 +66,7 @@ internal fun recordFrom(name: String, origin: String) = if (origin.startsWith("R
 
 /** Which version an option keeps, under its button. */
 internal fun versionFrom(origin: String) = when {
-    origin == "On this device now" -> "What this device has now"
+    origin == "On this device now" -> "Your copy, as it is on this device now"
     origin.startsWith("Version ") -> origin
     else -> "The version from ${midSentence(origin)}"
 }
@@ -110,6 +110,18 @@ private fun decisionLabel(decision: String?, name: String): String? = when {
 
 private fun keepWords(row: CompareRow, i: Int, comparison: RecordComparison): String {
     val value = row.values[i].replace('\n', ' ')
+    fun cell(key: String) = (comparison.different + comparison.same).find { it.key == key }?.values?.get(i)
+    // Saved pumps and formulas are named in every choice, with their place in the list when that differs.
+    if (comparison.token.table in listOf("pump_profiles", "formula_profiles")) {
+        val name = cell("nickname") ?: cell("name") ?: noun(comparison.token.table)
+        val place = comparison.different.find { it.key == "archived" }?.values?.get(i)?.let { if (it == ReviewText.HIDDEN) "hidden from your list" else "in your list" }
+        return when {
+            place != null -> "Keep $name $place"
+            row.key == "nickname" || row.key == "name" -> "Keep the name “$name”"
+            value == ReviewText.NONE || value == ABSENT -> "Keep $name with no ${row.label.lowercase()}"
+            else -> "Keep $name with ${row.label.lowercase()} “${if (value.length > 40) value.take(39).trimEnd() + "…" else value}”"
+        }
+    }
     return when {
         row.key.startsWith("phase") -> "Keep " + value.replaceFirstChar(Char::lowercase) + " as ${row.label.lowercase()}"
         row.key in listOf("volume", "total", "initial", "location", "source") -> "Keep $value"
@@ -117,14 +129,20 @@ private fun keepWords(row: CompareRow, i: Int, comparison: RecordComparison): St
             fun of(key: String) = (comparison.different + comparison.same).find { it.key == key }?.values?.get(i)
             val start = of("start"); val end = of("end")
             if (comparison.token.table == "shared_journey") "Keep the goal ending $end".takeIf { row.key == "end" } ?: "Keep the goal starting $start"
-            else if (start == null || end == null) "Keep $value" else "Keep ${start.substringAfter(" · ")} to ${end.substringAfter(" · ")}"
+            else if (start == null || end == null) "Keep ${row.label.lowercase()}: $value" else "Keep start and end ${start.substringAfter(" · ")} to ${end.substringAfter(" · ")}"
         }
         row.key in listOf("nickname", "name") -> "Keep the name “$value”"
-        row.key == "archived" -> if (value == "Yes") "Keep it archived" else "Keep it active"
         value == ReviewText.NONE || value == ABSENT -> "Keep it with no ${row.label.lowercase()}"
         row.key == "notes" -> "Keep “${if (value.length > 40) value.take(39).trimEnd() + "…" else value}”"
         else -> "Keep ${row.label.lowercase()}: $value"
     }
+}
+
+/** The backup's version of a single record, named by what using it changes. */
+private fun backupWords(keep: String, c: RecordComparison, i: Int): String {
+    val place = c.different.find { it.key == "archived" }?.values?.get(i) ?: return "Use ${keep.removePrefix("Keep ")} from the backup"
+    val name = (c.different + c.same).find { it.key == "nickname" || it.key == "name" }?.values?.get(i) ?: "it"
+    return if (place == ReviewText.HIDDEN) "Hide $name from your list, as in the backup" else "Show $name in your list, as in the backup"
 }
 
 /** The routine in one line: "10 min pump, 5 min rest, 15 min pump". */
@@ -142,7 +160,8 @@ internal fun ReviewText.versionOptions(review: ReviewData, records: Map<String, 
     val labels = versions.mapIndexed { i, v ->
         val c = all.singleOrNull()
         when {
-            review.kind == ReviewKind.BACKUP -> if (v.origin == ReviewOrigin.NOW) "Keep what is on this device" else "Use the backup"
+            review.kind == ReviewKind.BACKUP && (c == null || c.different.isEmpty() || c.present.any { !it }) -> if (v.origin == ReviewOrigin.NOW) "Keep what is on this device" else "Use the backup"
+            review.kind == ReviewKind.BACKUP && v.origin == ReviewOrigin.BACKUP -> backupWords(keepWords(c!!.different.first(), i, c), c, i)
             review.kind == ReviewKind.RESTORE -> if (v.origin == ReviewOrigin.NOW) "Leave deleted" else "Restore from the backup"
             c == null -> if (all.isEmpty()) decisionLabel(v.decision, name) ?: "Keep the choice from ${from(i)}" else "Keep all changes from ${from(i)}"
             !c.present[i] -> "Delete the $name"

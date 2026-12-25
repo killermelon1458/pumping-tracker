@@ -79,7 +79,7 @@ internal fun ReviewChoices(item: ReviewItem, d: ReviewDetail, loaded: LoadedRevi
         missingChoice(review, records)?.let { why -> row(leading = false) { ContentRow { Supporting(why, Modifier.testTag("missing-choice")) } } }
         row(leading = false) { ContentRow {
             if (onLater != null) AppTextButton("Decide later", onLater, modifier = Modifier.testTag("decide-later"))
-            Supporting("Nothing changes until you confirm a choice. This item stays here.")
+            Supporting("Nothing changes until you confirm a choice.")
         } }
     }
     pending?.let { p -> OutcomeDialog(p, review, loaded, source, scope, { pending = null }) { done -> pending = null; onDone(done) } }
@@ -112,8 +112,8 @@ private fun OverdrawnSummary(review: ReviewData, records: Records, text: ReviewT
 }
 
 private fun signed(delta: Long, text: ReviewText) = if (delta < 0) "−${text.amount(-delta)}" else "+${text.amount(delta)}"
-private fun movementLabel(m: JSONObject, text: ReviewText) = "${dateTime(m.getLong("time"), text.s)} · " + when (m.getString("kind")) {
-    "CORRECTION" -> "Correction"; "RETURN" -> "Returned"; "TRANSFER" -> "Moved"; else -> text.kindOfWithdrawal(m.getString("kind")) }
+private fun movementLabel(m: JSONObject, text: ReviewText) = dateTime(m.getLong("time"), text.s).let { at -> when (m.getString("kind")) {
+    "CORRECTION" -> "Corrected $at"; "RETURN" -> "Returned $at"; "TRANSFER" -> "Moved $at"; else -> "${text.kindOfWithdrawal(m.getString("kind"))} · taken $at" } }
 
 @Composable
 private fun AllocationSummary(review: ReviewData, records: Records, text: ReviewText) {
@@ -138,7 +138,7 @@ private fun WithdrawalCorrection(review: ReviewData, records: Records, text: Rev
     val claims = remember(review) { withdrawals(review).sortedBy { it.getLong("time") } }
     val counted = review.data.optString("extra").takeIf { it.isNotBlank() }?.let(::JSONObject)
     fun current(m: JSONObject) = counted?.optLong(m.id(), -m.getLong("delta")) ?: -m.getLong("delta")
-    fun name(m: JSONObject, exact: Boolean) = "${text.amount(current(m))} · ${if (exact) text.exactTime(m.getLong("time")) else dateTime(m.getLong("time"), s)}"
+    fun name(m: JSONObject, exact: Boolean) = "${text.amount(current(m))} · taken ${if (exact) text.exactTime(m.getLong("time")) else dateTime(m.getLong("time"), s)}"
     val names = claims.map { name(it, false) }.let { l -> if (l.distinct().size == l.size) l else claims.map { name(it, true) } }
         .let { l -> if (l.distinct().size == l.size) l else l.mapIndexed { i, n -> "$n (${i + 1})" } }
     var chosen by rememberSaveable(id) { mutableIntStateOf(claims.lastIndex) }

@@ -51,6 +51,8 @@ internal fun detailOf(item: ReviewItem, loaded: LoadedReviews): ReviewDetail {
 
 /** What the rest of the app shows for the record until a choice is made. */
 private fun waitingText(review: ReviewData, records: Map<String, SyncRow>, text: ReviewText): String? {
+    if (review.kind == ReviewKind.BACKUP) return "Your ${if (review.subjects.size == 1) "copy stays" else "copies stay"} in use until you choose. The import changed nothing about ${if (review.subjects.size == 1) "it" else "them"}."
+    if (review.kind == ReviewKind.RESTORE) return if (review.subjects.size == 1) "It stays deleted unless you restore it." else "They stay deleted unless you restore them."
     val token = review.subjects.singleOrNull() ?: return null
     if (review.kind !in listOf(ReviewKind.EDITS, ReviewKind.EDIT_OR_DELETE, ReviewKind.ROUTINE, ReviewKind.CHOICES)) return null
     val name = noun(token.table)
@@ -81,10 +83,14 @@ internal fun ReviewDetailPage(
         if (d.identical) StatusBanner(StatusKind.INFO, "No difference found",
             "Both versions have the same values, including everything saved with them. This is a known problem with power pumps after two devices are paired again. Either choice keeps the same record.")
         Comparisons(item, d)
-        if (d.companions.any { it.isNotEmpty() }) AppGroup("Saved together with it", footer = "A choice applies to everything that device saved together.") {
+        val together = d.companions.sumOf { it.size }
+        if (together > 0) Supporting("A choice also applies to ${if (together == 1) "1 other record" else "$together other records"} saved together with it, listed below.")
+        ReviewChoices(item, d, loaded, source, scope, onLater = onBack, onDone)
+        // Everything that does not tell the versions apart comes after the choice.
+        if (together > 0) AppGroup("Saved together with it") {
             d.companions.forEachIndexed { i, lines -> if (lines.isNotEmpty()) row(leading = false) { ContentRow { Labelled(d.origins[i], lines) } } }
         }
-        ReviewChoices(item, d, loaded, source, scope, onLater = onBack, onDone)
+        SameValues(d)
         if (item.linked.isNotEmpty()) Supporting("${item.linked.size + 1} reviews are about this record. A choice above normally settles all of them; the outcome says so before you confirm.")
     }
 }
@@ -111,16 +117,20 @@ private fun Comparisons(item: ReviewItem, d: ReviewDetail) {
                 Column(Modifier.semantics(mergeDescendants = true) {}) {
                     Text(d.origins[i], style = MaterialTheme.typography.labelLarge, color = LocalAppRoles.current.accentText)
                     if (!present) Text(if (d.origins[i] == "On this device now") "This ${noun(c.token.substringBefore('/'))} is deleted" else "Deleted this ${noun(c.token.substringBefore('/'))}", style = MaterialTheme.typography.bodyLarge)
-                    else (c.different + c.same).filter { it.values[i] != ReviewText.NONE }.forEach { Text("${it.label}: ${it.values[i].replace("\n", ", ")}", style = MaterialTheme.typography.bodyMedium) }
+                    else (c.different + c.same).filter { it.values[i] != ReviewText.NONE }.take(if (many) Int.MAX_VALUE else KEY_FIELDS).forEach { Text("${it.label}: ${it.values[i].replace("\n", ", ")}", style = MaterialTheme.typography.bodyMedium) }
                 }
             } } }
         } else {
             if (c.different.isNotEmpty()) AppGroup(if (many) c.title else "What differs") {
                 if (d.routines.size == d.origins.size && !many && c.different.any { it.key.startsWith("phase") })
                     row(leading = false) { ContentRow { RoutineBars(d) } }
-                row(leading = false) { ContentRow { CompareTable(d.origins, c.different) } }
+                row(leading = false) { ContentRow {
+                    CompareTable(d.origins, c.different)
+                    if (c.different.any { it.label == ReviewText.IN_LIST }) Supporting("Archived means hidden from the list when you log. Past records keep it.", Modifier.testTag("archive-meaning"))
+                } }
             }
-            if (c.same.isNotEmpty()) AppGroup(if (many) "Same in both" else if (c.different.isEmpty()) "Both versions" else "Same in both") {
+            // Without any difference, this is all there is to see.
+            if (c.different.isEmpty() && c.same.isNotEmpty()) AppGroup(if (many) c.title else "Both versions") {
                 row(leading = false) { ContentRow { c.same.forEach { Pair(it.label, it.values.first()) } } }
             }
         }
@@ -129,6 +139,21 @@ private fun Comparisons(item: ReviewItem, d: ReviewDetail) {
 }
 
 private const val FEW_RECORDS = 6
+/** What identifies a record that another version deleted; the rest follows the choice. */
+private const val KEY_FIELDS = 5
+
+/** The values that do not help to choose, below the choice. */
+@Composable
+private fun SameValues(d: ReviewDetail) {
+    val c = d.comparisons.singleOrNull() ?: return
+    val i = c.present.indexOf(true)
+    if (c.present.any { !it }) {
+        val rest = (c.different + c.same).filter { i >= 0 && it.values[i] != ReviewText.NONE }.drop(KEY_FIELDS)
+        if (rest.isNotEmpty()) AppGroup("More about it") { row(leading = false) { ContentRow { rest.forEach { Pair(it.label, it.values[i]) } } } }
+    } else if (c.different.isNotEmpty() && c.same.isNotEmpty()) AppGroup("Same in both") {
+        row(leading = false) { ContentRow { c.same.forEach { Pair(it.label, it.values.first()) } } }
+    }
+}
 
 @Composable
 internal fun Pair(label: String, value: String) = Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

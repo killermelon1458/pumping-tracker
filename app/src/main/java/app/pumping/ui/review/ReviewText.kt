@@ -109,7 +109,7 @@ internal class ReviewText(val s: Settings, private val records: Map<String, Sync
         val j = r.row(token); val table = token.table
         if (j == null) return typeName(table, null)
         return when (table) {
-            "sessions", "feedings" -> "${typeName(table, j)} · ${dateTime(j.getLong("start"), s)}"
+            "sessions", "feedings" -> "${typeName(table, j)} · started ${dateTime(j.getLong("start"), s)}"
             "bags" -> bag(j)
             "pump_profiles" -> "Saved pump · ${j.getString("nickname")}"
             "formula_profiles" -> "Formula · ${j.getString("name")}"
@@ -200,18 +200,18 @@ internal class ReviewText(val s: Settings, private val records: Map<String, Sync
                 r.remaining(id).let { f.list += ReviewField("remaining", "Remaining", it, amount(it), exactAmount(it)) }
                 f.add("location", "Location", j.getString("location"))
                 f.time("stored", "Stored"); f.time("expires", "Estimated expiry")
-                f.add("sourceSession", "From pump", j.text("sourceSession")?.let { p -> r.find("sessions", p)?.let { dateTime(it.getLong("start"), s) } ?: "A pump that no longer exists" } ?: NONE)
+                f.add("sourceSession", "From pump", j.text("sourceSession")?.let { p -> r.find("sessions", p)?.let { "Started ${dateTime(it.getLong("start"), s)}" } ?: "A pump that no longer exists" } ?: NONE)
                 f.add("notes", "Notes", j.getString("notes"))
                 f.used += "originId" // Which installation created it: bookkeeping, shown through the bag label.
             }
             "pump_profiles" -> {
                 f.add("nickname", "Name", j.getString("nickname")); f.add("type", "Type", pumpType(j)); f.add("customType", "Custom type", j.getString("customType"))
                 f.add("brand", "Brand", j.getString("brand")); f.add("model", "Model", j.getString("model"))
-                f.add("archived", "Archived", yesNo(j, "archived")); f.add("notes", "Notes", j.getString("notes"))
+                f.add("archived", IN_LIST, if (j.optInt("archived") != 0) HIDDEN else "Yes"); f.add("notes", "Notes", j.getString("notes"))
             }
             "formula_profiles" -> {
                 f.add("name", "Name", j.getString("name")); f.add("brand", "Brand", j.getString("brand")); f.add("variant", "Variant", j.getString("variant"))
-                f.add("archived", "Archived", yesNo(j, "archived")); f.add("notes", "Notes", j.getString("notes"))
+                f.add("archived", IN_LIST, if (j.optInt("archived") != 0) HIDDEN else "Yes"); f.add("notes", "Notes", j.getString("notes"))
             }
             "shared_journey" -> {
                 f.add("name", "Name", j.getString("name")); f.add("start", "Goal start", date(j.getString("start"))); f.add("end", "Goal end", date(j.getString("end")))
@@ -242,7 +242,11 @@ internal class ReviewText(val s: Settings, private val records: Map<String, Sync
 
     val otherDevice: String get() = peerName?.trim()?.ifEmpty { null } ?: "Other device"
 
-    companion object { const val NONE = "None" }
+    companion object {
+        const val NONE = "None"
+        const val IN_LIST = "In your list"
+        const val HIDDEN = "No, hidden (archived)"
+    }
 }
 
 /** One item of the list: a review, with the others that belong to the same disagreement (§2). */
@@ -290,12 +294,12 @@ private fun item(review: ReviewData, linked: List<ReviewData>, records: Map<Stri
         ReviewKind.CHOICES -> "This was settled differently on two devices."
         ReviewKind.DUPLICATE_RECORDS -> {
             val duplicate = review.data.opt("reasons").toString().contains("duplicate")
-            title = if (duplicate) "Two similar ${name}s · ${dateTime(r.row(subject!!)!!.getLong("start"), t.s)}" else "Two overlapping ${name}s · ${dateTime(r.row(subject!!)!!.getLong("start"), t.s)}"
+            title = if (duplicate) "Two similar ${name}s · started ${dateTime(r.row(subject!!)!!.getLong("start"), t.s)}" else "Two overlapping ${name}s · started ${dateTime(r.row(subject!!)!!.getLong("start"), t.s)}"
             context = orderedSubjects(review).joinToString(" and ") { k -> r.row(k)!!.let { t.amount(it.getLong(if (table == "sessions") "volume" else "total")) } }
             if (duplicate) "This may be one $name logged twice." else "These two ${name}s were recorded at the same time."
         }
         ReviewKind.DUPLICATE_WITHDRAWAL -> {
-            context = movements.joinToString(" and ") { "${t.amount(-it.getLong("delta"))} at ${clock(it.getLong("time"), t.s)}" } + " · " + t.kindOfWithdrawal(movements.first().getString("kind"))
+            context = movements.joinToString(" and ") { "${t.amount(-it.getLong("delta"))} taken at ${clock(it.getLong("time"), t.s)}" } + " · " + t.kindOfWithdrawal(movements.first().getString("kind"))
             title = "Two similar withdrawals · $title"
             "This may be one withdrawal logged twice."
         }
@@ -315,8 +319,8 @@ private fun item(review: ReviewData, linked: List<ReviewData>, records: Map<Stri
             val stored = now.linkedBags(recordId(subject!!)).sumOf { it.getLong("initial") }
             "Its bags hold ${t.amount(stored)}, more than the ${t.amount(r.row(subject)!!.getLong("volume"))} pumped."
         }
-        ReviewKind.BACKUP -> if (many) "The backup has different versions of these records." else "The backup has a different version of this $name."
-        ReviewKind.RESTORE -> if (many) "The backup has records that were deleted here." else "The backup has this $name, which was deleted here."
+        ReviewKind.BACKUP -> if (many) "From an imported backup. Its copies of these records differ from yours." else "From an imported backup. Its copy of this $name differs from yours."
+        ReviewKind.RESTORE -> if (many) "From an imported backup. It has records that you deleted." else "From an imported backup. It has this $name, which you deleted."
     }
     if (many && review.kind in listOf(ReviewKind.BACKUP, ReviewKind.RESTORE, ReviewKind.EDITS, ReviewKind.EDIT_OR_DELETE, ReviewKind.CHOICES)) {
         title = "${review.subjects.size} records" + if (review.kind == ReviewKind.BACKUP || review.kind == ReviewKind.RESTORE) " from a backup" else " changed together"
