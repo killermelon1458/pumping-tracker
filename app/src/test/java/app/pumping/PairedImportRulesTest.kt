@@ -243,4 +243,26 @@ class PairedImportRulesTest {
         println("PAIRED-SIZE groups=${written.size} import=${(imported - started) / 1_000_000}ms receive=${(System.nanoTime() - imported) / 1_000_000}ms")
         assertEquals(401, b.dao.allSessions().size)
     }
+
+    /** Followup 22 CP2: refusals and failures are different answers; cancellation is neither; diagnostics get no content. */
+    @Test fun aFailedChoiceStoresNothingAndIsReported() = runBlocking {
+        val events = mutableListOf<app.pumping.observability.ObservationEvent>()
+        val store = stores.store(); val a = Repository(store.db, observe = { events += it }); val b = phone()
+        a.saveSession(pump("x", 1)); stores.merge(a, b)
+        a.saveSession(pump("x", 1, "A")); b.saveSession(pump("x", 1, "B")); stores.exchange(a, b)
+        val c = reviews(a).single(); val choice = ReviewAction.Select(c.groups()[0])
+        val shown = (a.previewReview(c.id, choice) as ReviewPreview.Ready).outcome
+        val sql = a.db.openHelper.writableDatabase; val before = records(a); val journal = a.sync.groups()
+        sql.execSQL("CREATE TRIGGER fail BEFORE INSERT ON sync_decisions BEGIN SELECT RAISE(ABORT,'x A'); END")
+        events.clear()
+        assertTrue(a.previewReview(c.id, choice) is ReviewPreview.Failed)
+        assertTrue(runCatching { a.resolveReview(c.id, choice, shown) }.exceptionOrNull() is ReviewFailed)
+        assertEquals(2, events.size); assertTrue(events.all { it.operation == app.pumping.observability.Observation.ACTION_ERROR && "x A" !in it.toString() })
+        assertEquals(before, records(a)); assertEquals(journal, a.sync.groups()); assertEquals(c.id, reviews(a).single().id)
+        sql.execSQL("DROP TRIGGER fail")
+        val job = kotlinx.coroutines.Job().apply { cancel() }
+        assertTrue(runCatching { kotlinx.coroutines.withContext(job) { a.previewReview(c.id, choice) } }.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+        a.resolveReview(c.id, choice, shown); same(a, b)
+        assertEquals(1, a.dao.allSessions().size); assertTrue(reviews(b).isEmpty())
+    }
 }

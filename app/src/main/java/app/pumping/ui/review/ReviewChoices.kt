@@ -197,6 +197,7 @@ private fun BagCorrection(review: ReviewData, d: ReviewDetail, records: Records,
 }
 
 private const val FEW_LINES = 12
+private const val UNEXPECTED = "Something went wrong while working out this choice. Nothing was changed, and the item stays here. You can choose another version or decide later."
 
 /**
  * The complete outcome before anything is stored. It is the engine's own result (`previewReview`), and confirming applies
@@ -208,10 +209,22 @@ private fun OutcomeDialog(p: PendingChoice, review: ReviewData, loaded: LoadedRe
     var busy by remember { mutableStateOf(false) }
     var changed by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
-    val preview by produceState<ReviewPreview?>(null, p, attempt) { value = null; value = source.preview(review.conflict.id, p.action) }
-    val ready = preview as? ReviewPreview.Ready
-    val words = remember(ready) { ready?.outcome?.let { ReviewText(loaded.text.s, it.before, loaded.text.peerName).outcome(it, review, p.action, loaded.set.linked) } }
-    val refused = failure ?: (preview as? ReviewPreview.Refused)?.let { refusal(it.reason, review, p.action) }
+    val result by produceState<Pair<ReviewPreview, OutcomeText?>?>(null, p, attempt) {
+        value = null
+        val preview = source.preview(review.conflict.id, p.action)
+        val shown = (preview as? ReviewPreview.Ready)?.outcome
+        value = try {
+            preview to shown?.let { ReviewText(loaded.text.s, it.before, loaded.text.peerName).outcome(it, review, p.action, loaded.set.linked) }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { source.failed(); ReviewPreview.Failed to null }
+    }
+    val ready = result?.first as? ReviewPreview.Ready
+    val words = result?.second
+    val refused = failure ?: when (val r = result?.first) {
+        is ReviewPreview.Refused -> refusal(r.reason, review, p.action)
+        ReviewPreview.Failed -> UNEXPECTED
+        else -> null
+    }
     val cancel = DialogAction(if (refused != null) "Close" else "Not now", ActionKind.TEXT, enabled = !busy, onClick = onDismiss)
     val confirm = DialogAction(p.confirm, if (words?.removes == true && p.open == null) ActionKind.DESTRUCTIVE else ActionKind.PRIMARY, enabled = ready != null && !busy) {
         if (p.open != null) { onDismiss(); p.open.invoke() } else {
@@ -222,6 +235,7 @@ private fun OutcomeDialog(p: PendingChoice, review: ReviewData, loaded: LoadedRe
                     onDone(p.confirm)
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (stale: ReviewChanged) { changed = true; busy = false; attempt++ }
+                catch (_: ReviewFailed) { failure = UNEXPECTED; busy = false }
                 catch (e: Exception) { failure = refusal(e.message.orEmpty(), review, p.action); busy = false }
             }
         }

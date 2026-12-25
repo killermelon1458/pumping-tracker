@@ -32,7 +32,7 @@ fun SyncReviewScreen(vm:PumpViewModel,s:Settings,focus: String? = null, onBack: 
     val peer by remember(context) { syncDeviceNameSource(context)?.pairedName ?: flowOf(null) }.collectAsStateWithLifecycle(null)
     val correct by rememberUpdatedState(manualRecord)
     val source = remember(vm) {
-        ReviewSource(vm.repo::readReviews, vm.repo::previewReview, vm.repo::resolveReview) { table, id, review -> correct(table, id, review) }
+        ReviewSource(vm.repo::readReviews, vm.repo::previewReview, vm.repo::resolveReview, vm.repo::reportReviewFailure) { table, id, review -> correct(table, id, review) }
     }
     ConflictReviewPage(conflicts, s, peer, source, focus, onBack)
 }

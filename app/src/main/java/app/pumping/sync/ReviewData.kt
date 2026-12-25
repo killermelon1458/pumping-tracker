@@ -2,6 +2,9 @@ package app.pumping.sync
 
 import androidx.room.withTransaction
 import app.pumping.data.Repository
+import app.pumping.observability.Observation
+import app.pumping.observability.ObservationEvent
+import app.pumping.observability.ResultCode
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -175,9 +178,13 @@ sealed interface ReviewPreview {
     class Ready(val outcome: ReviewOutcome) : ReviewPreview
     /** The engine refuses this choice now; [reason] is its own message. */
     class Refused(val reason: String) : ReviewPreview
+    /** Something unexpected went wrong. Nothing was stored, and diagnostics have the event without any record content. */
+    data object Failed : ReviewPreview
 }
 
 private class Rollback(val outcome: ReviewOutcome) : RuntimeException(null, null, false, false)
+/** An unexpected failure while storing a choice. The transaction was rolled back, so nothing was stored. */
+class ReviewFailed(cause: Throwable) : IllegalStateException("The choice could not be saved. Nothing was changed.", cause)
 class ReviewChanged : IllegalArgumentException("The records changed since this was shown. Look at the updated outcome before choosing.")
 
 private suspend fun Repository.state(): Triple<Map<String, SyncRow>, Set<String>, List<SyncConflict>> {
@@ -202,9 +209,22 @@ suspend fun Repository.previewReview(review: String, action: ReviewAction): Revi
     throw cancel
 } catch (refused: IllegalArgumentException) {
     ReviewPreview.Refused(refused.message.orEmpty())
+} catch (_: Exception) {
+    reportReviewFailure()
+    ReviewPreview.Failed
 }
 
+/** Only that it happened. The exception text can contain record values, so it is not kept. */
+internal fun Repository.reportReviewFailure() = observe(ObservationEvent(Observation.ACTION_ERROR, ResultCode.FAILURE))
+
 /** Applies [action] only if it still does exactly what [shown] said; otherwise nothing is stored. */
-suspend fun Repository.resolveReview(review: String, action: ReviewAction, shown: ReviewOutcome) = db.withTransaction {
-    if (outcomeOf(review, action).signature != shown.signature) throw ReviewChanged()
+suspend fun Repository.resolveReview(review: String, action: ReviewAction, shown: ReviewOutcome) = try {
+    db.withTransaction { if (outcomeOf(review, action).signature != shown.signature) throw ReviewChanged() }
+} catch (cancel: kotlinx.coroutines.CancellationException) {
+    throw cancel
+} catch (refused: IllegalArgumentException) {
+    throw refused
+} catch (failure: Exception) {
+    reportReviewFailure()
+    throw ReviewFailed(failure)
 }

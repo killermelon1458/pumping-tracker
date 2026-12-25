@@ -304,6 +304,10 @@ internal fun refusal(reason: String, review: ReviewData, action: ReviewAction): 
     "allocation is unchanged" in reason -> "Nothing would change. Enter a smaller amount or choose another bag."
     "Shared records changed" in reason -> "These records changed after the backup was imported, so its versions are out of date. Import the backup again to use it, or keep what is on this device."
     "lacks the complete change group" in reason -> "This version came from a backup that does not contain all of its changes, so it cannot be chosen. Choose the other version or correct the record by hand."
+    "Decide that review first" in reason -> "This version belongs with a record that another item here is about. Settle that item first, then come back to this one."
     "This conflict changed" in reason -> "This item changed or was settled while it was open."
-    else -> reason.ifBlank { "This choice is not possible for these records." }
+    // The engine's own record checks: true, but not written for people.
+    reason.isBlank() || Regex("(?i)invalid|missing|ledger|identity|relationship|audit|mismatch").containsMatchIn(reason) ->
+        "With this choice the records would no longer fit together, so it cannot be used. Nothing was changed. Choose another version, or correct the record by hand."
+    else -> reason
 }

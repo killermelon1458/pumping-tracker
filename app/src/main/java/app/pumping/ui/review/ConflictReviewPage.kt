@@ -24,6 +24,7 @@ import app.pumping.data.Settings
 import app.pumping.sync.*
 import app.pumping.ui.foundation.*
 import app.pumping.ui.shell.LocalSettingsPage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -32,6 +33,8 @@ class ReviewSource(
     val load: suspend () -> ReviewSet,
     val preview: suspend (review: String, ReviewAction) -> ReviewPreview,
     val resolve: suspend (review: String, ReviewAction, ReviewOutcome) -> Unit,
+    /** Records in diagnostics that something unexpected went wrong, without any content. */
+    val failed: () -> Unit = {},
     /** Opens the record's editor to settle the review with corrected values. */
     val correct: (table: String, id: String, review: String) -> Unit,
 )
@@ -52,12 +55,27 @@ fun ConflictReviewPage(conflicts: List<SyncConflict>, s: Settings, peerName: Str
     fun open(id: String?) { direct = false; if (page != null) { if (id == null) page.finishSub() else page.openSub(id) } else local = id }
 
     var loaded by remember { mutableStateOf<LoadedReviews?>(null) }
-    LaunchedEffect(conflicts, s, peerName) {
-        loaded = withContext(Dispatchers.Default) {
-            val set = source.load()
-            val text = ReviewText(s, set.records, peerName)
-            LoadedReviews(set, text, reviewItems(set, text))
+    var unreadable by remember { mutableStateOf(false) }
+    var attempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(conflicts, s, peerName, attempt) {
+        try {
+            loaded = withContext(Dispatchers.Default) {
+                val set = source.load()
+                val text = ReviewText(s, set.records, peerName)
+                // Every item is worked out here, so one that cannot be shown fails here and not while the page is drawn.
+                LoadedReviews(set, text, reviewItems(set, text)).also { l -> l.items.forEach { detailOf(it, l) } }
+            }
+            unreadable = false
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { source.failed(); loaded = null; unreadable = true }
+    }
+    if (unreadable && conflicts.isNotEmpty()) {
+        if (page == null && onBack != null) BackHandler { onBack() }
+        AppPage("Conflict review", rememberScrollState(), onBack, subtitle = "Synchronization", backTag = "conflicts-back") {
+            StatusBanner(StatusKind.WARNING, "These items could not be opened", "Nothing was changed, and your records are safe. Every item still waits for you.",
+                "Try again") { attempt++ }
         }
+        return
     }
     // Outlives the open item: storing a choice removes the review, which can take its page away before the result is reported.
     val scope = rememberCoroutineScope()

@@ -171,4 +171,35 @@ class ConflictReviewPageTest {
             }
         }
     }
+
+    /** Followup 22 CP2: a storage failure while previewing or saving is explained, stores nothing and leaves the item usable. */
+    @Test fun anUnexpectedFailureIsExplainedAndStoresNothing() {
+        val a = scenario(ConflictScenarios.Set.RECORDS); val before = records(a); val open = conflicts(a).map { it.id }.toSet()
+        fun block() = a.db.openHelper.writableDatabase.execSQL("CREATE TRIGGER fail BEFORE INSERT ON sync_decisions BEGIN SELECT RAISE(ABORT,'c1-pump 130000'); END")
+        fun allow() = a.db.openHelper.writableDatabase.execSQL("DROP TRIGGER fail")
+        show(a, pump(a, "fx2-c1-pump"))
+        block()
+        await(hasTestTag("choice")); compose.onAllNodes(hasTestTag("choice")).onFirst().performScrollTo().performClick()
+        await(hasText("Nothing was changed, and the item stays here", substring = true))
+        compose.onNodeWithText("c1-pump", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Close").performClick()
+        allow()
+        compose.onAllNodes(hasTestTag("choice")).onFirst().performScrollTo().performClick()
+        await(hasTestTag("outcome-Kept") or hasTestTag("outcome-Removed"))
+        block()
+        compose.onNode(hasTestTag("outcome-dialog")).assertExists()
+        compose.onAllNodes(hasClickAction() and hasAnyAncestor(hasTestTag("outcome-dialog"))).filter(!hasText("Not now")).onLast().performClick()
+        await(hasText("Nothing was changed, and the item stays here", substring = true))
+        assertEquals(before, records(a)); assertEquals(open, conflicts(a).map { it.id }.toSet())
+    }
+
+    @Test fun aListThatCannotBeReadOffersToTryAgain() {
+        val a = scenario(ConflictScenarios.Set.RECORDS); var broken = true; var reported = 0
+        compose.setContent { AppTheme(PUMPING_IDENTITY.defaultPalette, true, GroupLayout.HYBRID) {
+            ConflictReviewPage(conflicts(a), Settings(), null, ReviewSource({ if (broken) error("x") else a.readReviews() }, a::previewReview, a::resolveReview, { reported++ }) { _, _, _ -> }, null) {}
+        } }
+        await(hasText("These items could not be opened")); assertEquals(1, reported)
+        broken = false; compose.onNodeWithText("Try again").performClick()
+        await(hasText("7 to review"))
+    }
 }
