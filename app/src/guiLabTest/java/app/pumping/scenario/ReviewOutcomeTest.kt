@@ -17,7 +17,7 @@ import org.robolectric.annotation.Config
  * empty version, offers only choices that work, and stores exactly the outcome it stated.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [26, 35])
 class ReviewOutcomeTest {
     private val stores = ReviewStores()
     private val s = Settings(displayUnit = "mL", stashInputUnit = "mL", clock24 = true)

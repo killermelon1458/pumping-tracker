@@ -24,7 +24,7 @@ import org.robolectric.annotation.Config
 
 /** Conflict review as a person uses it, over the engine's own reviews (followup 21). */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w411dp-h891dp-xhdpi")
+@Config(sdk = [26, 35], qualifiers = "w411dp-h891dp-xhdpi")
 class ConflictReviewPageTest {
     @get:Rule val compose = createComposeRule()
     private val stores = ReviewStores()
