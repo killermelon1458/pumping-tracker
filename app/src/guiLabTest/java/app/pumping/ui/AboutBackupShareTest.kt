@@ -55,14 +55,12 @@ class AboutBackupShareTest {
         compose.onNodeWithText("Session CSV exported.").assertExists()
     }
 
-    @Test fun backupFlowsKeepTheirConfirmationsAndSafetyBackup() {
-        val src = File(listOf(File("src/main/java/app/pumping/ui"), File("app/src/main/java/app/pumping/ui")).first { it.isDirectory }, "BackupControls.kt").readText()
-        // The dialogs and their safety steps are unchanged; only the entry points moved into BackupActions.
-        listOf("Import native backup?", "Import iPhone backup", "Replace all native records?", "Replace all records?",
-            "Legacy export is not encrypted", "nativeSafetyExport.launch(\"pumping-safety-", "safetyExport.launch(\"pumping-safety-",
-            "nativeExport.launch(\"pumping-backup-", "csvExport.launch(\"pumping-sessions-")
-            .forEach { assertTrue("kept: $it", it in src) }
-        assertFalse(Regex("(?i)delete (all|every)").containsMatchIn(src))
+    @Test fun exportsKeepTheirStepsAndImportOpensItsOwnPage() {
+        val ui = listOf(File("src/main/java/app/pumping/ui"), File("app/src/main/java/app/pumping/ui")).first { it.isDirectory }
+        val src = File(ui, "BackupControls.kt").readText(); val page = File(ui, "ImportPage.kt").readText()
+        listOf("Legacy export is not encrypted", "nativeExport.launch(\"pumping-backup-", "csvExport.launch(\"pumping-sessions-", "onImport { BackupFiles.read").forEach { assertTrue("kept: $it", it in src) }
+        listOf("safety.launch(\"pumping-safety-", "Replace all records?", "Merge into these records").forEach { assertTrue("on the import page: $it", it in page) }
+        assertFalse(Regex("(?i)delete (all|every)").containsMatchIn(src + page))
     }
 
     @Test fun aboutIsReadOnlyWithTopLeftBackAndNoSave() {

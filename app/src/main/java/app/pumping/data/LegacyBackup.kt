@@ -54,6 +54,22 @@ class LegacyBackup(private val repo: Repository, private val settings: SettingsS
         return repo.db.withTransaction { repo.importPreview(incoming) }
     }
 
+    private suspend fun parsed(plan: LegacyPlan) = withParsedBackup(settings) { temp ->
+        LegacyBackup(temp, settings).importRecords(plan)
+        SyncRows.snapshot(temp.db).values.toList()
+    }
+
+    /** Everything the import screen shows about an iPhone backup. Stores nothing. */
+    suspend fun importPreview(plan: LegacyPlan): ImportPreview = repo.previewImport(parsed(plan),
+        merge = { import(plan, sharedConfirmed = true) },
+        replace = { import(plan, LegacyImportMode.REPLACE, replaceConfirmed = true) }, native = false)
+
+    suspend fun importMeasured(plan: LegacyPlan, replace: Boolean, preferences: Boolean, approved: Boolean, stamp: String?): ImportEffect =
+        repo.measureImport(parsed(plan), keep = true) {
+            import(plan, if (replace) LegacyImportMode.REPLACE else LegacyImportMode.MERGE, preferences, replaceConfirmed = replace,
+                sharedConfirmed = approved, reviewStamp = stamp)
+        }
+
     private val legacyTimestamp = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSSSSS")
 
     fun prepare(text: String, zone: ZoneId = ZoneId.systemDefault()): LegacyPlan =

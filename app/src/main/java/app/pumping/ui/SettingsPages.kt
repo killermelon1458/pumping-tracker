@@ -43,13 +43,24 @@ fun UnitsPage(s: Settings, prefs: PreferenceActions, onBack: (() -> Unit)?) {
     }
 }
 
-/** Backup & restore: Profile's backup controls, unchanged (import preview, Merge/Replace safety, exports). */
+/** Backup & restore. Importing is a nested page ([ImportPage]); leaving it closes the file and changes nothing. */
 @Composable
-fun BackupPage(vm: PumpViewModel, onBack: (() -> Unit)?) {
-    AppPage("Backup & restore", rememberScrollState(), onBack, backTag = "backup-back") {
-        BackupControls(vm)
+fun BackupPage(vm: PumpViewModel, onReviews: () -> Unit, onBack: (() -> Unit)?) {
+    val page = app.pumping.ui.shell.LocalSettingsPage.current
+    val flow = vm.importFlow
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val peer by remember(context) { syncDeviceNameSource(context)?.pairedName ?: kotlinx.coroutines.flow.flowOf(null) }.collectAsStateWithLifecycle(null)
+    val importing = flow.step != null && (page == null || page.sub == IMPORT_PAGE)
+    val close = { flow.close(); page?.finishSub(); Unit }
+    if (importing) ImportPage(flow, peer, onReviews = { close(); onReviews() }, onClose = close)
+    else {
+        LaunchedEffect(Unit) { flow.close() } // left with system Back, or restored without its file
+        AppPage("Backup & restore", rememberScrollState(), onBack, backTag = "backup-back") {
+            BackupControls(vm) { read -> flow.open(read); page?.openSub(IMPORT_PAGE) }
+        }
     }
 }
+private const val IMPORT_PAGE = "import"
 
 /** Diagnostics: Profile's observability controls, unchanged (debug mode, saving and clearing with confirmation). */
 @Composable

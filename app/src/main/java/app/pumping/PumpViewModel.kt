@@ -8,6 +8,7 @@ import app.pumping.data.*
 import app.pumping.domain.*
 import app.pumping.observability.Observation
 import app.pumping.observability.ResultCode
+import app.pumping.ui.ImportFlow
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
@@ -41,6 +42,11 @@ class PumpViewModel(application: Application) : AndroidViewModel(application) {
     val settings = store.settings.stateIn(viewModelScope, SharingStarted.Eagerly, Settings())
     val timer = store.timer.stateIn(viewModelScope, SharingStarted.Eagerly, TimerState())
     val error = MutableStateFlow<String?>(null)
+    /** The open backup file. Held here so that rotating the screen, or choosing where a safety copy goes, keeps it. */
+    val importFlow = ImportFlow(repo, store, viewModelScope, imported = { this.app.reminders.restore(this.app) }, report = { ok ->
+        this.app.observability.diagnostic(if (ok) Observation.BACKUP_IMPORT else Observation.BACKUP_ERROR,
+            if (ok) ResultCode.SUCCESS else ResultCode.INVALID, critical = !ok)
+    })
     private val mutex = Mutex()
     val boot
         get() = Global.getInt(app.contentResolver, Global.BOOT_COUNT, 0)

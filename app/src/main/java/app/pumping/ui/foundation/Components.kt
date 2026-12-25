@@ -408,6 +408,12 @@ fun InfoRow(title: String, value: String, icon: ImageVector? = null, accent: Acc
     }) { RowSummary(title) }
 }
 
+/** Read-only fact with its explanation beneath: "7 pumps", "1 new · 6 already here". Announced as one item. */
+@Composable
+fun FactRow(title: String, summary: String? = null, icon: ImageVector? = null, accent: Accent = Accent.NEUTRAL, tag: String = "fact-$title") {
+    RowFrame(Modifier.semantics(mergeDescendants = true) {}.testTag(tag), icon, accent, true, null) { RowTitle(title); if (summary != null) RowSummary(summary) }
+}
+
 /** A row holding free-form content (buttons, status, fields) with the group's padding. */
 @Composable
 fun ContentRow(content: @Composable ColumnScope.() -> Unit) {

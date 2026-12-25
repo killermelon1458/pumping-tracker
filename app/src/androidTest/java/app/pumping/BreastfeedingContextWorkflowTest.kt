@@ -81,8 +81,8 @@ class BreastfeedingContextWorkflowTest {
             compose.openSettingsRow("backup")
             val label="Import backup"
             compose.onNodeWithText(label).performScrollTo().performClick()
-            compose.waitUntil(15000) { compose.onAllNodesWithText("Import native backup?").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText("Import",substring=false).performClick()
+            compose.waitUntil(15000) { compose.onAllNodesWithTag("import-merge").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("import-merge").performScrollTo().performClick()
             compose.waitUntil(15000) { runBlocking { app().repository.dao.session(original.id) } != null }
             assertEquals(original,saved())
             assertEquals(pump.copy(archived=true),runBlocking { app().repository.dao.pumpProfile(pump.id) })

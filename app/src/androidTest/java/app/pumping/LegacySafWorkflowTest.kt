@@ -115,36 +115,31 @@ class LegacySafWorkflowTest {
                 }
             try {
                 press("Import backup")
-                waitFor("Import iPhone backup")
+                waitFor("iPhone backup")
             } finally {
                 instrumentation.removeMonitor(monitor)
             }
         }
         chooseSource()
-        compose.onNodeWithText("3 pump sessions · 1 stash events").assertIsDisplayed()
-        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("3 pumps").assertIsDisplayed()
+        press("Cancel")
         assertEquals(before, runBlocking { app.repository.dao.allSessions().size })
         chooseSource()
-        compose.onNodeWithText("Import", substring = false).performClick()
+        press("Merge into these records")
         compose.waitUntil(15000) {
             runBlocking { app.repository.dao.allSessions().size } == before + 3 &&
-                compose.onAllNodesWithText("Import iPhone backup").fetchSemanticsNodes().isEmpty()
+                compose.onAllNodesWithTag("import-done").fetchSemanticsNodes().isNotEmpty()
         }
+        press("Done")
         chooseSource()
-        compose
-            .onNodeWithText("Already present: 3 pumps · 1 stash events. Conflicts: 0.")
-            .assertIsDisplayed()
-        compose.onNodeWithText("Import", substring = false).performClick()
-        compose.waitUntil(15000) {
-            compose.onAllNodesWithText("Import iPhone backup").fetchSemanticsNodes().isEmpty()
-        }
+        compose.onNodeWithText("There is nothing to merge.").performScrollTo().assertIsDisplayed()
+        press("Cancel")
         assertEquals(before + 3, runBlocking { app.repository.dao.allSessions().size })
         assertEquals(1, runBlocking { app.repository.dao.allMovements().count { it.id == "1" } })
         chooseSource()
-        compose.onNodeWithText("Replace", substring = false).performClick()
         val cancelSafety = intercept(Intent.ACTION_CREATE_DOCUMENT, null)
         try {
-            compose.onNodeWithText("Save safety backup").performClick()
+            press("Replace all records")
             compose.waitForIdle()
             assertEquals(before + 3, runBlocking { app.repository.dao.allSessions().size })
         } finally {
@@ -153,7 +148,7 @@ class LegacySafWorkflowTest {
         val safety = uri("synthetic-safety.json")
         val safetyMonitor = intercept(Intent.ACTION_CREATE_DOCUMENT, safety)
         try {
-            compose.onNodeWithText("Save safety backup").performClick()
+            press("Replace all records")
             waitFor("Replace all records?")
         } finally {
             instrumentation.removeMonitor(safetyMonitor)
@@ -161,10 +156,9 @@ class LegacySafWorkflowTest {
         assertTrue(size(safety) > 0)
         assertEquals(7, JSONObject(read(safety)).getInt("version"))
         assertEquals(before + 3, JSONObject(read(safety)).getJSONArray("sessions").length())
-        compose.onNodeWithText("Confirm", substring = false).performClick()
-        compose.waitUntil(15000) {
-            compose.onAllNodesWithText("Import iPhone backup").fetchSemanticsNodes().isEmpty()
-        }
+        compose.onNode(hasText("Replace all records") and hasClickAction() and hasAnyAncestor(hasTestTag("replace-dialog"))).performClick()
+        compose.waitUntil(15000) { compose.onAllNodesWithTag("import-done").fetchSemanticsNodes().isNotEmpty() }
+        press("Done")
         assertEquals(3, runBlocking { app.repository.dao.allSessions().size })
         assertEquals(1, runBlocking { app.repository.dao.allBags().size })
         val destination = uri("synthetic-export.pumping")

@@ -513,9 +513,7 @@ class SyncEngine(private val repo:Repository) {
     internal suspend fun acceptImport(event:SyncImportEvent,incoming:List<SyncRow>,restoreDeleted:Boolean,reviewStamp:String?=null)=db.withTransaction {withContext(Capturing(db)) {
         val local=initialize()
         dao.importEvent(event.id)?.let{require(it.digest==event.digest && it.format==event.format){"Import identity conflicts"};return@withContext}
-        if (reviewStamp != null) require(repo.importPreview(incoming).reviewStamp == reviewStamp) {
-            "Shared history changed after review. Reopen the backup and review the updated preview."
-        }
+        if (reviewStamp != null && repo.importPreview(incoming).reviewStamp != reviewStamp) throw ImportChanged()
         val plan = planImport(incoming, restoreDeleted)
         val current = SyncRows.snapshot(db)
         val after = current + plan.added.associateBy { it.token }

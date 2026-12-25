@@ -168,7 +168,7 @@ fun PumpingRoot(vm: PumpViewModel) {
         // Settings rows host these sheets as pages (detail pane on wide windows), not as a full-window overlay.
         sheet = { id, close -> SettingsSheet(vm, s, id, requestNotification, close) },
         prefs = prefs,
-        backupPage = { onBack -> BackupPage(vm, onBack) },
+        backupPage = { onBack -> BackupPage(vm, { shell.openSettings("sync-review") }, onBack) },
         diagnosticsPage = { onBack -> DiagnosticsPage(vm, onBack) },
         share = { context.startActivity(shareIntent()) },
         legal = { context.startActivity(legalDocumentsIntent(context)) },

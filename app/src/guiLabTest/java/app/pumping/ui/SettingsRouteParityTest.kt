@@ -127,7 +127,7 @@ class SettingsRouteParityTest {
             // Followup 17 CP8: the Conflict review row is built by a helper (a page, or the review sheet as before).
             root.substringAfter("private fun reviewEntry(").substringBefore("internal fun trackingSyncIntent")
         // Handlers the Profile tab called, now called by Settings (Root wiring or the Settings pages).
-        listOf("prefs.inputUnit", "prefs::displayUnit", "prefs.clock24", "prefs::intervals", "BackupControls(vm)", "ObservabilityControls(vm)")
+        listOf("prefs.inputUnit", "prefs::displayUnit", "prefs.clock24", "prefs::intervals", "BackupControls(vm) {", "ObservabilityControls(vm)")
             .forEach { assertTrue("Settings pages use $it", it in pages) }
         listOf("it::deepFreezer", "shareIntent()", "legalDocumentsIntent(context)", "developmentLaunchers(context)", "BackupPage(vm",
             "DiagnosticsPage(vm", "PreferenceActions(vm.store, vm::launch)", "trackingSyncIntent(context)", "JourneyForm(", "ProfilePage(")

@@ -52,6 +52,8 @@ internal suspend fun Repository.requireReviewedAllocations(open: List<SyncConfli
         "Allocations exceed output"
     }
 }
+/** The records changed after the preview, so its numbers no longer hold. Nothing was imported. */
+class ImportChanged : IllegalArgumentException("Shared history changed after review. Reopen the backup and review the updated preview.")
 data class SharedImportPreview(val newRecords:Int,val duplicates:Int,val conflicts:Int,val deleted:Int,val linked:Boolean,val reviewStamp:String)
 internal suspend fun Repository.importPreview(incoming:List<SyncRow>):SharedImportPreview {
     val plan = sync.planImport(incoming)

@@ -17,6 +17,22 @@ class Backup(private val repo: Repository, private val settings: SettingsStore) 
         return repo.db.withTransaction { repo.importPreview(incoming) }
     }
 
+    private suspend fun parsed(text: String) = withParsedBackup(settings) { temp ->
+        Backup(temp, settings).importRecords(text)
+        SyncRows.snapshot(temp.db).values.toList()
+    }
+
+    /** Everything the import screen shows about [text]. Stores nothing. Fails when the file is not a valid backup. */
+    suspend fun preview(text: String): ImportPreview = repo.previewImport(parsed(text),
+        merge = { import(text, sharedConfirmed = true, restoreDeleted = it) },
+        replace = { import(text, replace = true, replaceConfirmed = true) }, native = true)
+
+    /** Imports [text] and reports what really changed. [approved] is the owner's approval to share the records. */
+    suspend fun importMeasured(text: String, replace: Boolean, preferences: Boolean, approved: Boolean, restoreDeleted: Boolean, stamp: String?): ImportEffect =
+        repo.measureImport(parsed(text), keep = true) {
+            import(text, preferences, replace, replaceConfirmed = replace, sharedConfirmed = approved, restoreDeleted = restoreDeleted, reviewStamp = stamp)
+        }
+
     suspend fun export(): String {
         val current = settings.settings.first()
         val preferences =
