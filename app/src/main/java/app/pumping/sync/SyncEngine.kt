@@ -206,7 +206,7 @@ class SyncEngine(private val repo:Repository) {
         }
         // A waiting change can build on one from another device that has not arrived.
         complete = complete && dao.waitingContexts(dataset).all { raw ->
-            raw != null && JSONObject(raw).let { c -> c.keys().asSequence().all { c.getLong(it) <= (through[it] ?: 0L) } }
+            raw.isNotEmpty() && JSONObject(raw).let { c -> c.keys().asSequence().all { c.getLong(it) <= (through[it] ?: 0L) } }
         }
         val tips = buildMap {
             for ((origin, sequence) in through) dao.digestAt(dataset, origin, sequence)?.let { put(origin, it) }

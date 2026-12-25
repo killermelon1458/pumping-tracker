@@ -306,7 +306,9 @@ class TrackingInterfaceDeviceTest {
                             app.repository.db.syncDao().allConflicts().none { it.kind == "STRUCTURAL" } ||
                             TrackingSyncStatusStore.status.value.pending != 0) delay(400)
                     }
-                    assertFalse(app.repository.sync.progress().complete)
+                    // Received in full and waiting for a decision (followup 22 C).
+                    assertTrue(app.repository.sync.progress().complete)
+                    assertTrue(app.repository.db.syncDao().hasUnappliedGroups(app.repository.sync.localState().dataset))
                     delay(12_000L)
                 }
                 "reset-identity" -> withContext(Dispatchers.Main) {

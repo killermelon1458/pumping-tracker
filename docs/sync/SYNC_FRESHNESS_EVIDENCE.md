@@ -1,10 +1,12 @@
 # Synchronization freshness: available evidence and implemented semantics
 
+**Amended by followups 22 and 22a (2026-12-24):** a manifest describes *received* changes, an answered challenge can confirm coverage, and the pill depends on elapsed time only.
+
 Scope: owner brief "GUI-1 Revision and Validation" §2 (PT-0024). This uses only information the existing protocol already carries. It changes no protocol message, encryption, reconciliation or conflict handling. Code: `TrackingFreshnessLedger.kt` (persistence and rules) and `SecurePreview.kt` (authenticated inputs).
 
 ## What the protocol already carries
 
-**Manifest.** `SyncProgress` = dataset, per-origin contiguous **applied** position (`through`), the digest at each position (`tips`), checkpoint identity and `complete`. It is a cut of the replica's applied history, not a counter. `SyncEngine.covers(p)` is true only when the local applied frontier contains every position in `p` with matching digests, the same checkpoint and a complete vector. Received-but-held or missing operations do not count.
+**Manifest.** `SyncProgress` = dataset, per-origin contiguous **received** position (`through`), the digest at each position (`tips`), checkpoint identity and `complete`. It is a cut of the replica's history, not a counter. `complete` is false when a change is known to exist and has not arrived. A change that waits for the owner's decision, or for another record under review, has arrived. `SyncEngine.covers(p)` is true only when the local frontier contains every position in `p` with matching digests, the same checkpoint and a complete vector. Missing changes do not count. Until followup 22 received-but-held changes did not count either, so one open review stopped every confirmation. An app without that change still says "not complete" while a review is open: neither side is confirmed then, and nothing else differs.
 
 **Sender state.** `senderState = {asOf, progress}`, where `asOf` is the sender's clock and `progress` its applied manifest, both read in one transaction. It is attached inside the end-to-end authenticated payload of:
 - every operation group: sealed once and replayed byte-identically, so `asOf` is its first preparation time;
@@ -13,14 +15,15 @@ Scope: owner brief "GUI-1 Revision and Validation" §2 (PT-0024). This uses only
 
 **When manifests are sent.**
 - **IP:** every foreground pass, every 1–20 s with backoff, runs a challenge-bound `progress-v1` exchange with the reachable peer.
-- **ARQS:** when the local outbox is empty, each relay cycle deposits a `relay-progress-request-v1`. The interval is ≥30 s when progress is unchanged and ≥2 s after a change.
+- **ARQS:** each relay cycle that may ask deposits a `relay-progress-request-v1`, also while local changes wait. The interval is ≥15 s, which is one for each idle 20 s poll, and ≥2 s after a change when nothing waits. It was ≥30 s, so one for every second poll, and a confirmation could be more than a minute old. The four newest questions stay answerable for 60 s.
 - **Offline changes:** they create groups that carry sender state when they are later submitted.
 - **Asynchronous use:** a sleeping peer's mailbox accumulates the awake device's groups and progress requests. On waking, it drains them, applies the groups, then evaluates their sender states.
 
 **What a receiver can conclude.**
 - **Coverage (one direction):** an authenticated sender state at `asOf = T`, whose progress the local applied frontier covers, proves that this device holds everything the peer had applied at T. This works asynchronously; the peer need not be online.
 - **Mutual (both directions):** a challenge-bound comparison in which the peer's current progress equals the local progress proves agreement now. The challenge is a fresh nonce over IP, or a relay probe answered within 60 s. It is stamped with the local clock.
-- **What the peer knows of this device:** the peer's manifest includes this device's origin. Equality, as in mutual, proves the peer has all local changes. Coverage alone does not, so local outstanding changes remain shown as pending: the pill shows "Last synced", never "Synced", while `pending > 0`.
+- **What the peer knows of this device:** the peer's manifest includes this device's origin. Equality, as in mutual, proves the peer has all local changes. Coverage alone does not, so local outstanding changes remain shown as pending in Synchronization settings. They do not change the pill (followup 22a).
+- **Coverage from an answered challenge:** when the peer answers this device's own challenge and everything in its manifest is here, this device had what the peer had when it asked. That is stamped with the local time of the question, so a peer clock that runs ahead does not matter.
 - **Relay acknowledgments and custody:** they establish delivery to the relay only. They are never used as freshness.
 
 **How status is derived, persisted and published.**
@@ -43,7 +46,7 @@ Scope: owner brief "GUI-1 Revision and Validation" §2 (PT-0024). This uses only
 - Coverage becomes the newest staged `asOf` whose progress is fully applied locally. It never decreases, unless a stored value lies in the future of the local clock.
 - A late relay response contributes coverage only, never mutual.
 - **Displayed time:** `max(mutual, coverage)`, persisted per relationship and dataset, and restored at start before network work.
-- **Pill:** "Synced" when that time is under one minute old with no pending changes, relay custody or actionable problem; otherwise "Last synced …". "Syncing" appears only while records are transferred or applied. Progress probes and empty polls never set it. The conflict indicator is unchanged.
+- **Pill:** "Synced" when that time is under one minute old, and nothing else decides it; otherwise "Last synced …". "Syncing" appears only while records are transferred or applied, across gaps of up to 45 seconds, until a confirmation. Progress probes, receipts and empty polls never set it. The rules are settled: [GUI_STANDARD.md, "Sync badge"](../gui/GUI_STANDARD.md). The conflict indicator is unchanged.
 
 **Clocks, duplicates and ordering.**
 - Duplicate envelopes are rejected by E2EE replay protection before staging.
@@ -53,7 +56,7 @@ Scope: owner brief "GUI-1 Revision and Validation" §2 (PT-0024). This uses only
 
 **What is not claimed.**
 - Connection establishment, relay authentication, polls, empty mailboxes and deposited packets never advance freshness.
-- A manifest whose referenced changes are missing or held never establishes coverage.
+- A manifest whose referenced changes are missing never establishes coverage.
 
 ## Verification
 

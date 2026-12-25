@@ -45,7 +45,7 @@ The handoff referenced `OWNER_LIVE_REVIEW_1_6_15.md` and `SYNC_SETUP_UX_PLAN.md`
 
 **Pill.** The layout and conflict indicator are kept.
 - The pill is withheld while the pairing is unknown.
-- It shows "Syncing" with a spinner, "Synced" when recent, and "Last synced <time or date>" otherwise.
+- It shows "Syncing" with a spinner, "Synced" for 60 seconds after a confirmation, and "Last synced <time or date>" otherwise ([settled rules](../gui/GUI_STANDARD.md)).
 - During the dataset review it shows "Review history". Relay custody alone is never shown as peer synchronization.
 
 **Profile.** The footer reads "Pumping <version> · Local-first · Free · No ads".

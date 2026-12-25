@@ -3,7 +3,9 @@ package app.pumping
 import android.graphics.Bitmap
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import app.pumping.data.Session
 import app.pumping.data.Settings
+import app.pumping.data.newId
 import app.pumping.sync.TrackingSyncStatusStore
 import app.pumping.sync.preview.TrackingSyncRuntime
 import app.pumping.ui.compactSyncLabel
@@ -16,7 +18,7 @@ import org.junit.Test
 
 /**
  * Holds a dedicated, paired installation in the foreground for `guiSeconds` and records every second the published
- * freshness, transfer flag and pill label. Synthetic records only. `guiWorkflow=cleanup` instead turns synchronization
+ * freshness, transfer flag and badge label. Synthetic records only. `guiWorkflow=cleanup` instead turns synchronization
  * off and deletes this installation's dedicated test relay identity.
  */
 class SyncFreshnessMonitorTest {
@@ -34,8 +36,15 @@ class SyncFreshnessMonitorTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             val started = System.currentTimeMillis()
             var shots = 0
+            // Optional: one synthetic record after this many seconds, and more samples a second (followup 22a).
+            var recordAt = args.getString("guiRecordAt")?.toInt()
+            val each = args.getString("guiEachMs")?.toLong() ?: 1_000L
             while (System.currentTimeMillis() - started < seconds * 1_000L) {
                 val now = System.currentTimeMillis()
+                recordAt?.takeIf { now - started >= it * 1_000L }?.let {
+                    recordAt = null
+                    runBlocking { app.repository.saveSession(Session(newId(), now - 1_200_000, now, 1200, 100_000)) }
+                }
                 val s = TrackingSyncStatusStore.status.value
                 out.appendText("$now pairing=${s.pairing} mutual=${s.mutualAt} covered=${s.peerCoverageAt} " +
                     "transferring=${s.transferring} pending=${s.pending} custody=${s.custody} label=${compactSyncLabel(s, now, Settings())}\n")
@@ -45,7 +54,7 @@ class SyncFreshnessMonitorTest {
                         .outputStream().use { bitmap?.compress(Bitmap.CompressFormat.PNG, 100, it) }
                     shots++
                 }
-                Thread.sleep(1_000)
+                Thread.sleep(each)
             }
         }
     }

@@ -271,6 +271,28 @@ A second product, for example Elimination Tracker, reuses `ui.foundation` and `u
 
 Pumping-specific entities never enter the foundation or shell packages. Configurable tab visibility and order will be a local setting keyed by destination ID. **Hiding a destination never stops synchronization and never deletes data.**
 
+## Sync badge (owner decision, followup 22a, 2026-12-24)
+
+**Settled. Changing any of this needs an explicit owner decision**, also when a change looks like a flicker fix. The states were
+built in 1.6.14-dev, removed by `83f98ff` while fixing PT-0025, and restored in followup 22.
+
+While sync is on and paired:
+
+| Badge | When |
+| --- | --- |
+| **Syncing** (spinner) | Only while records are sent, received or applied. Between batches of incomplete work it holds for a gap of up to 45 seconds. A confirmed completion ends it at once |
+| **Synced** (check mark) | The last confirmation is under 60 seconds old. **Elapsed time is the only condition** |
+| **Last synced** and the time | The last confirmation is 60 seconds old or more |
+| **Not yet synced** | There has never been a confirmation |
+
+- Checks, empty polls, control messages, receipts, duplicates, custody and pending counts never start or extend "Syncing".
+- Pending changes, custody, notices, open reviews and checks never remove "Synced".
+- Off, paused, unpaired, approval and error labels come first.
+- A transfer that is confirmed within a second is still drawn as "Syncing" for one second, so that it can be seen.
+- What counts as a confirmation: [SYNC_FRESHNESS_EVIDENCE.md](../sync/SYNC_FRESHNESS_EVIDENCE.md).
+- Tests: the `SyncBadge…Test` classes in `SyncBadgeBehaviorTest.kt`, one named test for each rule. They run ten minutes of two open devices on a virtual
+  clock, over both routes.
+
 ## Hosting and recomposition rules (followup 16)
 
 - A page that paints its own background also supplies the matching content color. `AppPage` does so (PT-0037, PT-0038), so it renders correctly in any host, including standalone activities without a Surface.

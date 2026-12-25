@@ -69,4 +69,14 @@ class ConfirmedExchangeTest {
         for (r in listOf(a, b)) r.sync.receive(c.sync.groups().single { it.payload.contains("first") })
         assertTrue(confirmed(a, b))
     }
+
+    /** A change that was stored and not looked at yet, for example when the app stopped in between, is not received yet. */
+    @Test fun aChangeNotLookedAtYetStopsConfirmation() = runBlocking {
+        val (a, b) = paired()
+        a.saveSession(pump("late", 6)); val late = a.sync.groups().last()
+        b.db.syncDao().group(late)
+        assertFalse(b.sync.progress().complete)
+        b.sync.audit() // what the next start of the app does
+        assertTrue(confirmed(a, b))
+    }
 }

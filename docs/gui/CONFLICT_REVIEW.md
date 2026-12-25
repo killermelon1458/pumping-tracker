@@ -58,7 +58,7 @@ group**: every record that device changed together. The other group is dropped w
 | **Shared bag number, possible duplicate bags** (SEMANTIC; C12) | Both bags | Keep both; renumber one; merge into either | Merge is refused if the bags come from different pumps |
 | **Overdrawn bag** (INVENTORY; C8) | The bag's whole ledger, balance | Correct one withdrawal's amount or its bag | Keep both: the bag never held that much. If no single correction fits, correct or delete a feed or withdrawal in its own tab |
 | **Bags exceed a pump** (ALLOCATION; C9) | The pump; linked bags by ID | Correct the pump's amount | Keep both, and saving the pump unchanged. If one bag was recorded twice, delete that bag in Stash |
-| **Backup versions** (STRUCTURAL, `reviewReason` IMPORT) | Current and backup rows, possibly many records | Select (all records together); by hand for a single pump or feed | "Use the backup" is refused if the records changed since the import: import again |
+| **Backup versions** (STRUCTURAL, `reviewReason` IMPORT) | Current and backup rows, possibly many records | Select (all records together); by hand for a single pump or feed | "Use the backup" is refused if the records changed since the import: import again. Since followup 22 each record of a backup has its own review ([PAIRED_IMPORT.md](../sync/PAIRED_IMPORT.md)) |
 | **Restore deleted records** (DELETE_EDIT, RESTORE) | Backup rows and deletion markers | Select | Same |
 
 **Effects while waiting:** edits show the earlier value both devices agreed on, or nothing if there is none. INVENTORY and
