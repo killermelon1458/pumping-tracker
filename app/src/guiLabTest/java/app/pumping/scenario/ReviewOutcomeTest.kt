@@ -12,6 +12,27 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+/** What the conflict page loads. */
+internal suspend fun loadedReviews(r: Repository, s: Settings = Settings(displayUnit = "mL", stashInputUnit = "mL", clock24 = true)): LoadedReviews {
+    val set = r.readReviews(); val text = ReviewText(s, set.records)
+    return LoadedReviews(set, text, reviewItems(set, text))
+}
+
+/** Every choice the page offers for [item], including its forms with values a person could enter. */
+internal fun offeredChoices(item: ReviewItem, loaded: LoadedReviews): List<ReviewAction> {
+    val review = item.review; val records = Records(loaded.set.records)
+    val offered = detailOf(item, loaded).options.map { it.action }
+    val forms = when (review.kind) {
+        ReviewKind.OVERDRAWN -> withdrawals(review).map {
+            val taken = -it.getLong("delta")
+            ReviewAction.CorrectWithdrawal(it.id(), review.data.getLong("balance") + taken, it.getString("bagId")) }
+        ReviewKind.DUPLICATE_WITHDRAWAL -> withdrawals(review).take(1).map { ReviewAction.CorrectWithdrawal(it.id(), 10_000, it.getString("bagId")) }
+        ReviewKind.BAG_NUMBER -> orderedSubjects(review).map { ReviewAction.EditBag(recordId(it), 77, records.row(it)!!.getString("notes")) }
+        else -> emptyList()
+    }
+    return offered + forms
+}
+
 /**
  * Conflict review against the engine (followup 21): every review of every scenario says what it is about, never shows an
  * empty version, offers only choices that work, and stores exactly the outcome it stated.
@@ -23,25 +44,7 @@ class ReviewOutcomeTest {
     private val s = Settings(displayUnit = "mL", stashInputUnit = "mL", clock24 = true)
     @After fun close() = stores.close()
 
-    private suspend fun items(r: Repository): Pair<LoadedReviews, List<ReviewItem>> {
-        val set = r.readReviews(); val text = ReviewText(s, set.records)
-        return LoadedReviews(set, text, reviewItems(set, text)).let { it to it.items }
-    }
-
-    /** Every choice the page offers for [item], including its forms with values a person could enter. */
-    private fun choices(item: ReviewItem, loaded: LoadedReviews): List<ReviewAction> {
-        val review = item.review; val records = Records(loaded.set.records)
-        val offered = detailOf(item, loaded).options.map { it.action }
-        val forms = when (review.kind) {
-            ReviewKind.OVERDRAWN -> withdrawals(review).map {
-                val taken = -it.getLong("delta")
-                ReviewAction.CorrectWithdrawal(it.id(), review.data.getLong("balance") + taken, it.getString("bagId")) }
-            ReviewKind.DUPLICATE_WITHDRAWAL -> withdrawals(review).take(1).map { ReviewAction.CorrectWithdrawal(it.id(), 10_000, it.getString("bagId")) }
-            ReviewKind.BAG_NUMBER -> orderedSubjects(review).map { ReviewAction.EditBag(recordId(it), 77, records.row(it)!!.getString("notes")) }
-            else -> emptyList()
-        }
-        return offered + forms
-    }
+    private suspend fun items(r: Repository) = loadedReviews(r, s).let { it to it.items }
 
     private fun every(set: ConflictScenarios.Set) = every(set.name) { stores.scenario(set).first }
 
@@ -60,7 +63,7 @@ class ReviewOutcomeTest {
                 assertTrue("A version has no content: ${c.title}", c.different.isNotEmpty() || c.same.isNotEmpty())
                 (c.different + c.same).forEach { row -> assertFalse(row.label, row.label.startsWith("Other detail")) }
             }
-            val actions = choices(item, loaded)
+            val actions = offeredChoices(item, loaded)
             if (item.review.kind != ReviewKind.ALLOCATION) assertTrue(item.title, actions.isNotEmpty())
             for (action in actions) {
                 // A fresh copy of the scenario for each choice; IDs differ between copies, so find the same place again.
@@ -68,7 +71,7 @@ class ReviewOutcomeTest {
                 val (l, list) = items(copy)
                 val same = list.single { it.title == item.title && it.context == item.context && it.review.kind == item.review.kind }
                 val index = actions.indexOf(action)
-                val act = choices(same, l)[index]
+                val act = offeredChoices(same, l)[index]
                 val p = copy.previewReview(same.id, act)
                 assertTrue("${item.title}: $act $p", p is ReviewPreview.Ready)
                 val outcome = (p as ReviewPreview.Ready).outcome
