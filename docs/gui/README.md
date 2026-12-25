@@ -9,6 +9,7 @@
 | [APPLICATION_SHELL.md](APPLICATION_SHELL.md) | Application shell, real Settings, appearance preferences (keys, backup, upgrade and downgrade), the tab-visibility plan and the Phase 3 handoff |
 | [CONFLICT_REVIEW.md](CONFLICT_REVIEW.md) | Followup 21, awaiting owner review: conflict review design, per-kind inventory of data, actions, effects and gaps |
 | [SYNTHETIC_SCENARIOS.md](SYNTHETIC_SCENARIOS.md) | Optional debug tool (followup 18): synthetic owner testing scenarios: inventory, isolation design (scenario host), coverage matrices and the owner guide |
+| [OWNER_BACKUP_PAIRS.md](OWNER_BACKUP_PAIRS.md) | Followup 23, awaiting owner review: realistic backups of two caregivers' phones, with exact steps for one and two phones |
 | [OWNER_TEST_FIXTURES.md](OWNER_TEST_FIXTURES.md) | Followup 19, awaiting owner review: ordinary importable backups with invented records and conflict reviews |
 | [VISUAL_REGRESSION.md](VISUAL_REGRESSION.md) | Visual regression check, fixtures, baselines and the explicit approval workflow |
 | [DESIGN_LAB.md](DESIGN_LAB.md) | Candidate design standard, the recorded owner review, provenance and the native-versus-custom component mapping |

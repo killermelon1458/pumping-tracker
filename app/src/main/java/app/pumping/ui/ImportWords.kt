@@ -33,9 +33,10 @@ internal fun ImportCounts.words(done: Boolean = false, restoring: Boolean = fals
 internal fun mergeLines(e: ImportEffect, shared: Boolean, peer: String, restoring: Boolean = false): List<String> = buildList {
     val differs = e.sum(ImportCounts::differs); val deleted = e.sum(ImportCounts::deleted)
     if (e.added > 0) add("Adds ${e.counts.mapValues { it.value.added }.words()}.")
-    else add("Adds nothing: every record in this backup is already here${if (differs + deleted > 0) ", in some form" else ""}.")
+    else add("Adds nothing: every record in this backup is already here${if (differs + deleted + e.settled > 0) ", in some form" else ""}.")
     add("Your existing records stay exactly as they are.")
     if (differs > 0) add("${records(differs)} ${it(differs, "differs", "differ")} from your copy. Your copy stays in use, and you choose later in Conflict review.")
+    if (e.settled > 0) add("${records(e.settled)} ${it(e.settled, "differs", "differ")} from your copy, but you already decided about ${it(e.settled, "it", "them")}. Nothing changes.")
     if (deleted > 0) add("${records(deleted)} you deleted ${it(deleted, "stays", "stay")} deleted" + if (restoring) " until you decide in Conflict review." else ".")
     val questions = e.questions.map { (q, n) -> when (q) {
         ImportQuestion.SAME_NUMBER -> if (n == 1) "two bags have the same number" else "bags share a number ($n times)"

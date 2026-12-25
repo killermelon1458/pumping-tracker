@@ -56,7 +56,9 @@ private fun waitingText(review: ReviewData, records: Map<String, SyncRow>, text:
     val token = review.subjects.singleOrNull() ?: return null
     if (review.kind !in listOf(ReviewKind.EDITS, ReviewKind.EDIT_OR_DELETE, ReviewKind.ROUTINE, ReviewKind.CHOICES)) return null
     val name = noun(token.table)
-    if (token !in records) return "Until you decide, this $name is not shown in the rest of the app."
+    val logged = when (token.table) { "pump_profiles" -> "pumps logged with it"; "formula_profiles" -> "feeds logged with it"; else -> null }
+    if (token !in records) return if (logged == null) "Until you decide, this $name is not shown in the rest of the app."
+        else "Until you decide, this $name and $logged are not shown in the rest of the app. Nothing is lost: they come back with your choice."
     val now = Records(records)
     val matches = review.versions.any { v -> text.compare(listOf(token to now, token to Records(records, v.rows)), "").different.isEmpty() && v.rows[token]?.let { it.value == null } != true }
     if (matches) return null

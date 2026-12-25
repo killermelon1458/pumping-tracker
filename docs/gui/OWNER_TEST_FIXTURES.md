@@ -1,5 +1,10 @@
 # Owner test fixtures (followup 19)
 
+> **Written for 1.6.40-gui.** Screen names and steps below describe that version. The files still import in newer versions, where
+> the import page names its actions **Merge into these records** and **Replace all records**, and each review names its record.
+> For realistic records from two phones, use [OWNER_BACKUP_PAIRS.md](OWNER_BACKUP_PAIRS.md). These seven files stay as
+> synthetic edge cases.
+
 Seven ordinary Pumping backups with invented records, for the **Pumping GUI** development app (built for and checked
 on 1.6.40-gui). They use the app's normal native backup format (version 7). Six contain unresolved conflict reviews.
 

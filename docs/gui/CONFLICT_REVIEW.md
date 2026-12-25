@@ -8,7 +8,9 @@ choice does. This screen only presents it. Requirements CONF-*: [NEXT_PROTOTYPE_
 
 1. **Name the record.** Every item shows its type and context (date and time, amount, name or bag number), then one plain
    sentence saying why it needs a decision, then any effect while it waits (a bag on hold, an earlier value shown).
-2. **Compare fields, differences first.** Same-valued fields follow, less prominent. A difference is never invisible: values
+2. **Summary first.** Only what differs stands above the choice. Values that are the same, the other records of the same change and
+   the remaining details follow it.
+   **Compare fields, differences first.** A difference is never invisible: values
    that round to the same text are shown with more precision, and a stored field without its own label is still listed.
 3. **Origin only when proven.** See §3.
 4. **Actions are named by their result** ("Keep 130 mL", "Delete the pump").
@@ -19,6 +21,14 @@ choice does. This screen only presents it. Requirements CONF-*: [NEXT_PROTOTYPE_
 6. **Refusals are explained.** If the engine refuses a choice, the dialog says why and offers no confirm button.
 7. **Deciding later is always there** and stores nothing. So does Back.
 8. **Destructive outcomes** (a record removed, or a version's records dropped) use the destructive button and name the loss.
+
+9. **Every displayed time says what it is:** started, stored, taken, moved, returned, or a labelled field.
+10. **Archiving is explained where it is chosen.** A saved pump or formula is "in your list" or "hidden from your list", never
+    active or archived alone, and the choice carries its name: "Keep Wearable in your list".
+11. **A review from a backup says so,** that the backup's copy differs from yours (or that you deleted the record), and that your copy
+    stays in use until you choose. Its choices are "Keep 140 mL" and "Use 130 mL from the backup".
+
+Rules 9 to 11 come from the owner's test of 1.6.41 (followup 23). `ReviewWordsTest` checks them for every review kind.
 
 ## 2. Layout
 

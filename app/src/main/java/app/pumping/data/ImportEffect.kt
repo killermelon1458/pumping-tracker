@@ -37,6 +37,8 @@ data class ImportEffect(
     val held: Int = 0,
     /** Reviews by reason, without those about differing versions. */
     val questions: Map<ImportQuestion, Int> = emptyMap(),
+    /** Items whose copy here differs, but whose difference was already decided in a review. Counted as already here. */
+    val settled: Int = 0,
 ) {
     fun sum(part: (ImportCounts) -> Int) = counts.values.sumOf(part)
     val added get() = sum(ImportCounts::added)
@@ -85,14 +87,18 @@ internal suspend fun Repository.measureImport(incoming: List<SyncRow>, keep: Boo
             val plan = if (shared) sync.planImport(incoming) else null
             change()
             val after = SyncRows.snapshot(db)
-            val opened = db.syncDao().allConflicts().filter { it.id !in openBefore }
+            val open = db.syncDao().allConflicts()
+            val opened = open.filter { it.id !in openBefore }
             val questions = opened.mapNotNull(::question).groupingBy { it }.eachCount()
             // A pump differs when its intervals do, and a bag when its stock history does.
             val differing = plan?.competing.orEmpty().flatMap { unit -> unit.map(::itemOf) }.toSet()
-            var held = 0
+            // The same difference is asked about once. Importing the file again must not promise another review.
+            fun waiting(row: SyncRow) = JSONObject(row.value!!).get("id").toString().let { id -> open.any { id in it.data } }
+            var held = 0; var settled = 0
             val counts = ImportItem.entries.associateWith { item ->
                 var c = ImportCounts()
                 for (row in incoming) if (row.table == item.table && row.value != null) c = when {
+                    row.token in differing && !waiting(row) -> { settled++; c.copy(here = c.here + 1) }
                     row.token in differing -> c.copy(differs = c.differs + 1)
                     row.token in before && row.token in after -> c.copy(here = c.here + 1)
                     row.token in after -> c.copy(added = c.added + 1)
@@ -103,7 +109,7 @@ internal suspend fun Repository.measureImport(incoming: List<SyncRow>, keep: Boo
                 }
                 c
             }
-            effect = ImportEffect(counts, opened.size, items(before.values), items(after.values), held, questions)
+            effect = ImportEffect(counts, opened.size, items(before.values), items(after.values), held, questions, settled)
             if (!keep) throw RolledBack()
         }
     } catch (_: RolledBack) { /* only a preview */ }

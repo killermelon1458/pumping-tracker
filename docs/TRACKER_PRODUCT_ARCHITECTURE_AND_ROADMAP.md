@@ -78,6 +78,16 @@ Integrate the new record types with persistence, editing, deletion, statistics, 
 
 Large-dataset synchronization optimization is deferred until after the initial Elimination Tracker product is available. The current engine is sufficiently useful for everyday synchronization; occasional slow but correct and resumable transfers do not justify delaying the second product.
 
+**Status confirmed from source, 2026-12-24 (followup 23): still deferred.** What exists serves correctness and bounded work, not large datasets:
+
+- only changes the peer has not confirmed are selected, by a database query, and sent again after an interruption;
+- a pass sends at most four changes over the local network. Each change is a message of its own;
+- the relay inbox is read in up to six slices of two per pass (followup 22);
+- pairing with Replace sends one checkpoint in resumable 24 KiB parts;
+- duplicate detection compares only records that are close in time.
+
+Not present: several changes in one message, compression, compaction of the journal in the running app, or projecting only what changed. Every received change projects the whole history again. Measured: 270 imported records took 34 seconds over the local network and 136 seconds over the relay.
+
 Future performance work should investigate useful-record latency, overall convergence time, batching, transport overhead and recovery behavior without sacrificing correctness. Implement improvements in the shared foundation so both products inherit them in future releases.
 
 Bluetooth and independent transport development are lower priority for the primary development track. They may continue in parallel when agent capacity, hardware availability and coordination permit. Do not allow experimental transports to destabilize the existing production synchronization path or delay the second application.

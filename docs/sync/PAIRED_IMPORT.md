@@ -39,9 +39,24 @@ whole groups aside.
 - **Already decided on an earlier version:** import the same backup again on an updated device. This works after compaction too.
 - There is no recovery tool.
 
+## The import page (followup 23)
+
+`ImportPage` replaced the dialogs, for native and iPhone backups. Code: `ImportEffect.kt`, `ImportFlow.kt`, `ImportWords.kt`.
+
+- **The preview is the import.** It runs in a transaction that is rolled back, and the difference is counted. The numbers after
+  the import are therefore the numbers before it. If the records change in between, nothing is stored and the page measures again.
+- **It counts what a person recognizes:** pumps, feeds, bags, saved pumps and formulas; each new, already here, to review, or
+  deleted here before. A pump whose intervals differ and a bag whose stock history differs count as differing.
+- **Merge into these records** and **Replace all records** are separate sections. Replace needs a saved safety backup and a
+  confirmation, and says why it is unavailable while paired.
+- **While paired,** Merge needs approval that the paired device receives the additions. Restoring deleted records and restoring
+  preferences are separate approvals, off by default.
+- **Not paired:** Merge is all or nothing. If a record differs, the page names what differs, and nothing changes.
+- A difference that was already decided is not announced as a review again when the same file is imported again.
+
 ## Remaining limits
 
-- When both devices add *different versions of one record* before they synchronize, or Merge pairing finds such a record, that
+- **PT-0053:** when both devices add *different versions of one record* before they synchronize, or Merge pairing finds such a record, that
   record and the rows linked to it are not shown until it is decided. Unrelated records are. Showing one version meanwhile
   needs a change of the projection, and devices with different app versions would then show different records.
 - A large import takes longer to reach the other device than one message did: 270 records took 34 seconds over the local
