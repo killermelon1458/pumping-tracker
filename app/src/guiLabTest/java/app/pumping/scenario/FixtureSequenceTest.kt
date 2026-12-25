@@ -20,9 +20,7 @@ import org.robolectric.annotation.Config
  * on one of two paired devices. No import or choice hides an unrelated record, every offered choice works or is refused with a
  * reason, and both devices end with the same records.
  */
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = PumpingApp::class)
-class FixtureSequenceTest {
+abstract class FixtureSequence {
     private val stores = PairedStores()
     @After fun close() = stores.close()
     private val zone = ZoneId.of("America/Chicago")
@@ -94,14 +92,34 @@ class FixtureSequenceTest {
         return problems
     }
 
-    private fun run(share: Boolean, name: String, full: Boolean, pick: ((Int) -> Int)?) = runBlocking {
+    protected fun run(share: Boolean, name: String, full: Boolean, pick: ((Int) -> Int)?) = runBlocking {
         assertEquals(emptyList<String>(), sequence(share, name, full, pick))
     }
+}
 
+// One class for each pair of runs, so they run beside each other.
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = PumpingApp::class)
+class FixtureSequenceMergedOpenTest : FixtureSequence() {
     @Test fun mergedOpen() = run(false, "merge/open", true, null)
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = PumpingApp::class)
+class FixtureSequenceSharedOpenTest : FixtureSequence() {
+    @Test fun sharedOpen() = run(true, "share/open", true, null)
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = PumpingApp::class)
+class FixtureSequenceFirstTest : FixtureSequence() {
     @Test fun mergedFirst() = run(false, "merge/first", false) { 0 }
-    @Test fun mergedLast() = run(false, "merge/last", false) { it - 1 }
-    @Test fun sharedOpen() = run(true, "share/open", false, null)
     @Test fun sharedFirst() = run(true, "share/first", false) { 0 }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = PumpingApp::class)
+class FixtureSequenceLastTest : FixtureSequence() {
+    @Test fun mergedLast() = run(false, "merge/last", false) { it - 1 }
     @Test fun sharedLast() = run(true, "share/last", false) { it - 1 }
 }
