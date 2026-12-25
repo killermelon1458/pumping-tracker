@@ -14,6 +14,8 @@ interface SyncDeviceNameSource {
     /** The saved name ("" when none was set). */
     val name: Flow<String>
     val current: String
+    /** The paired device's received name, for labels only; null when none was received or nothing is paired. */
+    val pairedName: Flow<String?> get() = kotlinx.coroutines.flow.flowOf(null)
     /** The runtime's own validation (trim, 48 characters, no control characters). */
     fun clean(raw: String): String
     suspend fun save(name: String)

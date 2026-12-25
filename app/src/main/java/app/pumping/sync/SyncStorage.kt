@@ -38,6 +38,7 @@ private const val GROUP_COLUMNS =
 
 data class SyncGroupHeader(@Embedded val value: SyncGroup, val payloadLength: Int)
 data class SyncSpan(val origin: String, val startSequence: Long, val endSequence: Long, val spanCount: Long)
+data class SyncWriter(val origin: String, val kind: String)
 data class SyncRoot(val digest: String, val context: String)
 
 @Dao interface SyncDao {
@@ -71,6 +72,9 @@ data class SyncRoot(val digest: String, val context: String)
     @Query("SELECT " + GROUP_COLUMNS + " FROM sync_groups WHERE dataset=:dataset AND origin='checkpoint' AND sequence=0")
     suspend fun checkpointHeader(dataset: String): SyncGroupHeader?
     suspend fun checkpoint(dataset: String): SyncGroup? = checkpointHeader(dataset)?.let { loadGroup(it) }
+    /** Which devices wrote groups containing [text] (a row's encoded key). Read-only, for review labels. */
+    @Query("SELECT DISTINCT origin,kind FROM sync_groups WHERE dataset=:dataset AND instr(payload,:text)>0")
+    suspend fun writers(dataset: String, text: String): List<SyncWriter>
     @Query("DELETE FROM sync_groups WHERE dataset=:dataset") suspend fun clearGroups(dataset:String)
     @Insert suspend fun group(value:SyncGroup)
     @Query("SELECT " + GROUP_COLUMNS + " FROM sync_groups WHERE id=:id")

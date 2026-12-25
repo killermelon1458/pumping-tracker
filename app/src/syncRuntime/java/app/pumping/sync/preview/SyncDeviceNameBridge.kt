@@ -18,6 +18,7 @@ object SyncDeviceNameBridge {
         return object : SyncDeviceNameSource {
             override val name: Flow<String> = runtime.options.map { it.deviceName }.distinctUntilChanged()
             override val current: String get() = runtime.options.value.deviceName
+            override val pairedName: Flow<String?> = runtime.pairedName
             override fun clean(raw: String) = cleanDeviceName(raw)
             override suspend fun save(name: String) = runtime.nameDevice(name)
             override fun saveDetached(name: String) = runtime.nameDeviceDetached(name)
