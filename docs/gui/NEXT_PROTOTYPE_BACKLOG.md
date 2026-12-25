@@ -93,7 +93,7 @@ Source: Agent Exchange `followups/13-expressive-migration-and-design-review.md` 
 
 ## Owner review of 1.6.40-gui: conflict review (2026-12-21; Exchange followup 19)
 
-The owner reviewed screenshots of the conflict cards. These are requirements for the **future conflict-review redesign**. Recording them does not authorize implementation. Defect: **PT-0028**.
+The owner reviewed screenshots of the conflict cards. These are requirements for the conflict-review redesign, authorized as Exchange followup 21 (2026-12-24): [CONFLICT_REVIEW.md](CONFLICT_REVIEW.md). Defect: **PT-0028**.
 
 **Observed:**
 - Cards give no record type or identity.

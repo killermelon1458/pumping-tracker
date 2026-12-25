@@ -7,6 +7,7 @@
 | [ADAPTIVE_SETTINGS.md](ADAPTIVE_SETTINGS.md) | **Adaptive Settings standard** (every route and nested detail), route inventory and per-route acceptance matrix; release gate PT-0040 |
 | [GUI_STANDARD.md](GUI_STANDARD.md) | **Permanent GUI architecture and design standard**: the four adopted goals, component roles, choice-group and contrast rules, provisional choices and phase gates. Read first. |
 | [APPLICATION_SHELL.md](APPLICATION_SHELL.md) | Application shell, real Settings, appearance preferences (keys, backup, upgrade and downgrade), the tab-visibility plan and the Phase 3 handoff |
+| [CONFLICT_REVIEW.md](CONFLICT_REVIEW.md) | **Current work (followup 21):** conflict review design, per-kind inventory of data, actions, effects and gaps |
 | [SYNTHETIC_SCENARIOS.md](SYNTHETIC_SCENARIOS.md) | Optional debug tool (followup 18): synthetic owner testing scenarios: inventory, isolation design (scenario host), coverage matrices and the owner guide |
 | [OWNER_TEST_FIXTURES.md](OWNER_TEST_FIXTURES.md) | Followup 19, awaiting owner review: ordinary importable backups with invented records and conflict reviews |
 | [VISUAL_REGRESSION.md](VISUAL_REGRESSION.md) | Visual regression check, fixtures, baselines and the explicit approval workflow |
