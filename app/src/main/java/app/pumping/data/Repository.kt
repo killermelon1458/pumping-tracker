@@ -21,6 +21,7 @@ class Repository(val db: PumpDatabase, internal val journalEnabled:Boolean=true,
     }
 
     suspend fun archivePumpProfile(id: String, archived: Boolean) = mutate {
+        sync.requireEditable("pump_profiles", id)
         val profile = requireNotNull(dao.pumpProfile(id)) { "This pump no longer exists" }
         dao.updatePumpProfile(profile.copy(archived = archived))
     }

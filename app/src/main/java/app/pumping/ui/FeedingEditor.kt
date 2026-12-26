@@ -28,6 +28,8 @@ private fun encodeWithdrawals(rows:List<WithdrawalDraft>)=JSONArray().apply{rows
 fun FeedingEditor(vm:PumpViewModel,s:Settings,existing:Feeding?,permission:()->Unit,close:()->Unit,resolutionId:String?=null) {
     val layout=rememberEditorLayout(EditorKind.FEEDING,vm.store)
     val profiles by vm.formulas.collectAsStateWithLifecycle()
+    val openReviews by vm.syncConflicts.collectAsStateWithLifecycle()
+    val undecided=remember(openReviews){openReviews.recordConflictIds()}
     val bags by vm.bags.collectAsStateWithLifecycle()
     val allLinks by vm.feedingWithdrawals.collectAsStateWithLifecycle()
     val id=rememberSaveable{existing?.id ?: newId()}
@@ -216,6 +218,7 @@ fun FeedingEditor(vm:PumpViewModel,s:Settings,existing:Feeding?,permission:()->U
                 "formula" -> CardBlock {
                     if(involvesFormula) {
                         FormulaSelector(profiles,profileId,existing?.formulaProfileId){ chosen ->profileId=chosen;recordedLabel=if(chosen==existing?.formulaProfileId)existing?.formulaName.orEmpty() else profiles.find{it.id==chosen}?.name.orEmpty()}
+                        if(profileId!=null && "formula_profiles/$profileId" in undecided)Text(UNDECIDED_IN_EDITOR,style=MaterialTheme.typography.bodySmall,modifier=Modifier.testTag("formula-undecided"))
                         if(recordedLabel.isNotEmpty())Text("Recorded formula: $recordedLabel")
                         if(profileId==null && recordedLabel.isNotEmpty())TextButton({recordedLabel=""},enabled=LocalEditorInteraction.current){Text("Clear recorded formula label")}
                     } else if(layout.editing)Text("Shown when Formula is selected") else { Text("Recorded formula: ${existing?.formulaName.orEmpty()}");Text("Formula removed on Save") }

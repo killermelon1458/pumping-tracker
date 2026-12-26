@@ -22,6 +22,7 @@ suspend fun Repository.archiveFormula(id: String, archived: Boolean) {
 }
 
 suspend fun Repository.deleteFormula(id: String) = mutate {
+    sync.requireEditable("formula_profiles", id)
     requireNotNull(feeding.formula(id)) { "Formula already deleted" }
     // ON DELETE SET NULL retains each recorded name snapshot.
     feeding.deleteFormula(id); dao.markDeleted(DeletionMarker("formula", id))

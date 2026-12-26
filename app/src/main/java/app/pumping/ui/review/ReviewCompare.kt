@@ -212,12 +212,14 @@ class OutcomeText(val sections: List<OutcomeSection>, val removes: Boolean)
 private fun ReviewText.changedFields(token: String, a: Records, b: Records): List<CompareRow> =
     compare(listOf(token to a, token to b), "").different
 
+/** Several lines as one. Joined notes have an empty line between them, which is not a part of its own. */
+internal fun oneLine(v: String) = v.lines().filter { it.isNotBlank() }.joinToString(", ")
+
 internal fun ReviewText.outcome(o: ReviewOutcome, review: ReviewData, action: ReviewAction, linked: Boolean): OutcomeText {
     val before = Records(o.before); val after = Records(o.after)
     val versions = if (action is ReviewAction.Select || action == ReviewAction.CorrectByHand) ordered(review) else emptyList()
     val origins = origins(versions)
     val chosen = (action as? ReviewAction.Select)?.group
-    fun oneLine(v: String) = v.replace("\n", ", ")
     val kept = mutableListOf<String>(); val changed = mutableListOf<String>(); val added = mutableListOf<String>(); val removed = mutableListOf<String>()
 
     // The two records of a pair can read the same, so each names its origin too.

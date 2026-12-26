@@ -19,17 +19,18 @@ object SemanticConflicts {
         val data=JSONObject().put("extra",extra).put("category",category).put("table",table).put("ids",JSONArray(ids.sorted())).put("reasons",JSONArray(reasons)).put("groups",JSONArray()).put("rows",JSONArray(rows.map{it.json()}))
         return SyncConflict(id,"SEMANTIC",reasons.joinToString(" · "),stableJson(data),JSONArray(held.sorted()).toString())
     }
-    suspend fun detect(repo:Repository):List<SyncConflict> {
+    /** [undecided] records are shown in one of several versions; comparing that one would let a choice here decide the other review. */
+    suspend fun detect(repo:Repository,undecided:Set<String> = emptySet()):List<SyncConflict> {
         val snapshot=SyncRows.snapshot(repo.db);val result=mutableListOf<SyncConflict>()
         val sessions=repo.dao.allSessions().sortedBy{it.id}
-        timePairs(sessions, { it.start }, { maxOf(it.start + 120000, it.end) }) { a,b ->
+        timePairs(sessions.filter{syncToken("sessions",it.id) !in undecided}, { it.start }, { maxOf(it.start + 120000, it.end) }) { a,b ->
             val reasons=buildList {
                 if(abs(a.start-b.start)<=120000 && abs(a.activeSeconds-b.activeSeconds)<=60 && near(a.volume,b.volume))add("Possible duplicate pumps")
                 if(overlap(a.start,a.end,b.start,b.end))add(if(a.elapsedKnown && b.elapsedKnown)"Pump times overlap" else "Recorded pump times overlap (nominal timing)")
             }
             if(reasons.isNotEmpty())result+=candidate("pump","sessions",listOf(a.id,b.id),reasons,snapshot)
         }
-        val feeds=repo.feeding.allFeedings().sortedBy{it.id}
+        val feeds=repo.feeding.allFeedings().filter{syncToken("feedings",it.id) !in undecided}.sortedBy{it.id}
         timePairs(feeds, { it.start }, { maxOf(it.start + 120000, it.end ?: it.start) }) { a,b ->
             val reasons=buildList {
                 if(abs(a.start-b.start)<=120000 && a.source==b.source && a.breastfeeding==b.breastfeeding && near(a.total,b.total) && optionalNear(a.breastfeedingVolume,b.breastfeedingVolume) && optionalNear(a.breastMilk,b.breastMilk) && optionalNear(a.formula,b.formula))add("Possible duplicate feeds")

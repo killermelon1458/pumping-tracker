@@ -45,9 +45,13 @@ class FormulaActions(
 @Composable
 fun FormulaManager(vm: PumpViewModel, close: () -> Unit, choose: ((String) -> Unit)? = null) {
     val profiles by vm.formulas.collectAsStateWithLifecycle()
+    val conflicts by vm.syncConflicts.collectAsStateWithLifecycle()
+    val undecided = remember(conflicts) { conflicts.recordConflictIds() }
+    var review by rememberSaveable { mutableStateOf<String?>(null) }
     FormulaManagerContent(profiles, remember(vm) {
         FormulaActions(vm::launch, { vm.repo.saveFormula(it) }, { id, a -> vm.repo.archiveFormula(id, a) }, { vm.repo.deleteFormula(it) })
-    }, close, choose)
+    }, close, undecided, { review = it }, choose)
+    review?.let { ProfileReview(vm, it) { review = null } }
 }
 
 /**
@@ -55,7 +59,8 @@ fun FormulaManager(vm: PumpViewModel, close: () -> Unit, choose: ((String) -> Un
  * formulas. Same records and repository calls as before; names recorded on feedings never change.
  */
 @Composable
-fun FormulaManagerContent(profiles: List<FormulaProfile>, actions: FormulaActions, close: () -> Unit, choose: ((String) -> Unit)? = null) {
+fun FormulaManagerContent(profiles: List<FormulaProfile>, actions: FormulaActions, close: () -> Unit,
+    undecided: Map<String, String> = emptyMap(), onReview: (String) -> Unit = {}, choose: ((String) -> Unit)? = null) {
     val nav = rememberManagerNav()
     if (nav.sub != null) {
         val existing = profiles.find { it.id == nav.editing }
@@ -68,18 +73,25 @@ fun FormulaManagerContent(profiles: List<FormulaProfile>, actions: FormulaAction
         AppGroup("Active formulas",
             footer = "Archive hides a formula from new feedings. Feedings keep their recorded formula names, and you can restore it.") {
             row { AddRow("Add new formula", if (profiles.isEmpty()) "Only a name is required" else null, "formula-add") { nav.open(ManagerNav.ADD) } }
-            profiles.filter { !it.archived }.forEach { p -> row { FormulaRow(p, actions, nav, choose) } }
+            profiles.filter { !it.archived }.forEach { p -> row { FormulaRow(p, actions, nav, undecided["formula_profiles/${p.id}"], onReview, choose) } }
         }
         val archived = profiles.filter { it.archived }
         if (archived.isNotEmpty()) AppGroup("Archived formulas",
             footer = "Not offered for new feedings. Names recorded on feedings stay unchanged. Restore a formula to offer it again.") {
-            archived.forEach { p -> row { FormulaRow(p, actions, nav, null) } }
+            archived.forEach { p -> row { FormulaRow(p, actions, nav, undecided["formula_profiles/${p.id}"], onReview, null) } }
         }
     }
 }
 
 @Composable
-private fun FormulaRow(p: FormulaProfile, actions: FormulaActions, nav: ManagerNav, choose: ((String) -> Unit)?) {
+private fun FormulaRow(p: FormulaProfile, actions: FormulaActions, nav: ManagerNav, review: String?, onReview: (String) -> Unit, choose: ((String) -> Unit)?) {
+    if (review != null) {
+        val open = { onReview(review) }
+        ItemRow(p.name, UNDECIDED_IN_LIST, Icons.Outlined.LocalDrink, Accent.WARNING, "formula-profile-${p.id}",
+            listOfNotNull(choose?.let { RowAction("Use", "formula-use-${p.id}", "Use ${p.name}") { it(p.id) } },
+                RowAction("Review", "formula-review-${p.id}", "Review ${p.name}", open)), "Review", open)
+        return
+    }
     val edit = { nav.open(ManagerNav.EDIT + p.id) }
     ItemRow(p.name, listOf(p.brand, p.variant).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { null },
         Icons.Outlined.LocalDrink, if (p.archived) Accent.NEUTRAL else Accent.PRIMARY, "formula-profile-${p.id}",
@@ -90,7 +102,7 @@ private fun FormulaRow(p: FormulaProfile, actions: FormulaActions, nav: ManagerN
                 if (p.archived) "Restore ${p.name}" else "Archive ${p.name}. Feedings keep its name.") {
                 actions.launch { actions.archive(p.id, !p.archived) }
             },
-        ), edit)
+        ), onClick = edit)
 }
 
 @androidx.compose.runtime.Immutable

@@ -23,6 +23,8 @@ fun SessionEditor(
 ) {
     val layout = rememberEditorLayout(EditorKind.PUMP, vm.store)
     val pumps by vm.pumps.collectAsStateWithLifecycle()
+    val openReviews by vm.syncConflicts.collectAsStateWithLifecycle()
+    val undecided = remember(openReviews) { openReviews.recordConflictIds() }
     var managingPumps by rememberSaveable { mutableStateOf(false) }
     var selectedPump by rememberSaveable { mutableStateOf(existing?.pumpProfileId) }
     var pumpInitialized by rememberSaveable { mutableStateOf(existing != null) }
@@ -461,6 +463,7 @@ fun SessionEditor(
                         selectedPump = it
                         pumpInitialized = true
                     }
+                    if (selectedPump != null && "pump_profiles/$selectedPump" in undecided) Text(UNDECIDED_IN_EDITOR, style = MaterialTheme.typography.bodySmall, modifier = androidx.compose.ui.Modifier.testTag("pump-undecided"))
                     TextButton({ managingPumps = true }, enabled = LocalEditorInteraction.current) { Text("Manage Pumps") }
                 }
                 "milk" -> CardBlock {

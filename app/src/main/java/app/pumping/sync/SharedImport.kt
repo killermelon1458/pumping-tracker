@@ -122,11 +122,12 @@ private fun units(rows: List<SyncRow>, movements: Map<String, SyncRow>): List<Li
 /**
  * @param current every row stored here, by token.
  * @param held rows that only held journal groups contain, by token: every version of them.
+ * @param undecided records that are shown in one of several versions until their review is decided.
  * @param open reviews waiting here, and [decided] ones.
  */
 internal fun planSharedImport(
     incoming: List<SyncRow>, current: Map<String, SyncRow>, held: Map<String, List<SyncRow>>,
-    open: Set<String>, decided: Set<String>, reviveLinks: Boolean = false,
+    undecided: Set<String>, open: Set<String>, decided: Set<String>, reviveLinks: Boolean = false,
 ): SharedImport {
     val states = mutableMapOf<String, ImportState>()
     val markers = current.values.filter { it.table == "deletions" }.map { it.data().let { j -> DeletionMarker(j.getString("kind"), j.getString("id")) } }
@@ -169,6 +170,7 @@ internal fun planSharedImport(
         if (row.table == "session_phases") continue
         val here = current[row.token]
         states[row.token] = when {
+            row.token in undecided -> if (sameRecord(here!!, row) || held[row.token].orEmpty().any { semanticValue(it) == semanticValue(row) }) ImportState.SAME else ImportState.HELD
             here != null -> if (row.table == "sync_corrections" || sameRecord(here, row) || held[row.token].orEmpty().any { semanticValue(it) == semanticValue(row) }) ImportState.SAME
                 else ImportState.REVIEW.also { review(row) }
             row.token in held -> ImportState.HELD

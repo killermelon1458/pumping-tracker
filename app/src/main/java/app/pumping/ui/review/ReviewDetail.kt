@@ -60,8 +60,14 @@ private fun waitingText(review: ReviewData, records: Map<String, SyncRow>, text:
     if (token !in records) return if (logged == null) "Until you decide, this $name is not shown in the rest of the app."
         else "Until you decide, this $name and $logged are not shown in the rest of the app. Nothing is lost: they come back with your choice."
     val now = Records(records)
-    val matches = review.versions.any { v -> text.compare(listOf(token to now, token to Records(records, v.rows)), "").different.isEmpty() && v.rows[token]?.let { it.value == null } != true }
-    if (matches) return null
+    val matching = ordered(review).filter { v -> text.compare(listOf(token to now, token to Records(records, v.rows)), "").different.isEmpty() && v.rows[token]?.let { it.value == null } != true }
+    if (matching.isNotEmpty()) {
+        // One of the versions is shown although nothing was decided (followup 24, PT-0053). Say so, and that it is not a choice.
+        val shown = matching.singleOrNull()?.let { text.origins(ordered(review))[ordered(review).indexOf(it)] }
+        val which = when { shown == null -> "one version of this $name"; shown.startsWith("Version ") -> "$shown of this $name"; else -> recordFrom(name, shown) }
+        return "Until you decide, the rest of the app shows $which. Nothing is chosen yet" +
+            (logged?.let { ", and $it are not affected" } ?: "") + "."
+    }
     val amount = when (token.table) { "sessions" -> "volume"; "feedings" -> "total"; else -> null }
     return "Until you decide, the rest of the app shows the earlier version of this $name" + (amount?.let { " (${text.amount(now.row(token)!!.getLong(it))})" } ?: "") + "."
 }
@@ -177,7 +183,7 @@ internal fun CompareTable(origins: List<String>, rows: List<CompareRow>) {
                 origins.forEach { Text(it, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleSmall, color = LocalAppRoles.current.accentText) }
             }
             rows.forEach { row ->
-                val spoken = row.label + ". " + origins.indices.joinToString(". ") { "${origins[it]}: ${row.values[it].replace("\n", ", ").replace("—", "none")}" }
+                val spoken = row.label + ". " + origins.indices.joinToString(". ") { "${origins[it]}: ${oneLine(row.values[it]).replace("—", "none")}" }
                 Column(Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = spoken; testTag = "compare-${row.key}" }) {
                     Supporting(row.label)
                     if (side) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

@@ -138,7 +138,7 @@ private fun itemOf(row: SyncRow): String {
 /** What does not fit, in the terms of the records themselves. */
 internal suspend fun Repository.whyRefused(incoming: List<SyncRow>, sameNumber: Boolean): MergeRefused = db.withTransaction {
     val here = SyncRows.snapshot(db)
-    val differing = planSharedImport(incoming, here, emptyMap(), emptySet(), emptySet()).competing.flatMap { u -> u.map(::itemOf) }.toSet()
+    val differing = planSharedImport(incoming, here, emptyMap(), emptySet(), emptySet(), emptySet()).competing.flatMap { u -> u.map(::itemOf) }.toSet()
     fun clashes(table: String, field: String): List<Any> {
         val used = here.values.filter { it.table == table }.associateBy { JSONObject(it.value!!).get(field).toString().lowercase() }
         return incoming.filter { it.table == table && it.value != null }.map { it to JSONObject(it.value!!).get(field) }

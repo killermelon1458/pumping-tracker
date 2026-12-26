@@ -50,11 +50,14 @@ class ConfirmedExchangeTest {
 
     /** A record whose parent is under review waits, received and held alike on both devices. */
     @Test fun aHeldDependentDoesNotStopConfirmation() = runBlocking {
-        val a = stores.store(); val b = stores.store()
-        a.savePumpProfile(PumpProfile("home", PumpType.STATIONARY, "Home on A")); b.savePumpProfile(PumpProfile("home", PumpType.STATIONARY, "Home on B"))
-        a.saveSession(pump("uses-home", 2, profile = "home"))
-        stores.merge(a, b)
-        assertEquals("pending-dependency", a.sync.groups().single { it.payload.contains("uses-home") }.let { a.db.syncDao().receipt(it.id)!!.outcome })
+        val a = stores.store(); a.saveSession(pump("parent", 2), listOf(Allocation(10_000, "Fridge", 4)))
+        val b = stores.store(); stores.backup(b).import(stores.backup(a).export())
+        a.saveSession(pump("parent", 2, "on A")); b.saveSession(pump("parent", 2, "on B"))
+        val dataset = java.util.UUID.randomUUID().toString()
+        for (r in listOf(a, b)) r.sync.adoptReviewedMerge(dataset, r.sync.joinManifest().stamp)
+        a.saveSession(a.dao.session("parent")!!, listOf(Allocation(20_000, "Freezer", 180))); stores.exchange(a, b)
+        // Until followup 24 a pump logged with an undecided saved pump waited like this too; now it is shown (PT-0053).
+        for (r in listOf(a, b)) assertEquals("pending-dependency", a.sync.groups().last { it.payload.contains("Freezer") }.let { r.db.syncDao().receipt(it.id)!!.outcome })
         assertTrue(confirmed(a, b))
     }
 

@@ -127,7 +127,7 @@ class ImportableFixturesTest {
             assertSameRecords(recordProjection(source.repo), recordProjection(target.repo))
             for (e in expected) assertTrue("${set.id} ${e.code}: ${restored.map { it.kind to it.summary }}",
                 restored.any { it.kind == e.kind && it.summary.contains(e.summary) && (it.data.contains(e.marker) || it.bags.contains(e.marker) || e.code == "C14") })
-            // An import is one operation, so one overdrawn bag holds every imported bag, not only itself (PT-0046).
+            // Restoring with Replace is still one operation, so one overdrawn bag holds every imported bag, not only itself (PT-0046).
             if (set == ConflictScenarios.Set.STASH) {
                 assertEquals(1, source.repo.dao.allBags().count { source.repo.db.syncDao().held(it.id) })
                 assertTrue(target.repo.dao.allBags().all { target.repo.db.syncDao().held(it.id) })
@@ -135,6 +135,16 @@ class ImportableFixturesTest {
             assertFalse("a restored dataset is not linked to any device", target.repo.sync.localState().linked)
             write("pumping-fixture-${set.id}", text, source.repo)
         }
+    }
+
+    /** PT-0046 does not happen when the same file is merged while paired: each imported record is a change of its own. */
+    @Test fun aPairedImportHoldsOnlyTheBagInQuestion() = runBlocking {
+        val (source, _) = conflictSource(ConflictScenarios.Set.STASH)
+        val text = Backup(source.repo, source.settings).export()
+        val target = store(); target.repo.sync.adoptDataset("paired")
+        Backup(target.repo, target.settings).import(text, sharedConfirmed = true)
+        fun held(repo: Repository) = runBlocking { repo.dao.allBags().filter { repo.db.syncDao().held(it.id) }.map { it.id } }
+        assertEquals(6, target.repo.dao.allBags().size); assertEquals(held(source.repo), held(target.repo)); assertEquals(1, held(target.repo).size)
     }
 
     private suspend fun resolve(repo: Repository, c: SyncConflict, choice: Int) {

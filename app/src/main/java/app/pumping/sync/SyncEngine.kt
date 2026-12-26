@@ -22,6 +22,10 @@ internal data class SyncProgress(
     val complete: Boolean,
 )
 
+private val undecidedKinds = listOf("STRUCTURAL", "DELETE_EDIT", "RESOLUTION")
+private val savedProfiles = setOf("pump_profiles", "formula_profiles")
+private val shownUndecided = setOf("sessions", "feedings")
+
 /** Trusted logical engine boundary. No transport, pairing or cryptographic authority is supplied here. */
 class SyncEngine(private val repo:Repository) {
     private val db get()=repo.db
@@ -54,7 +58,7 @@ class SyncEngine(private val repo:Repository) {
     suspend fun requireEditable(table:String,id:String) {
         if(coroutineContext[Capturing]?.resolution==true)return
         val token="$table/${SyncRows.key(table,id)}"
-        val pending=dao.allConflicts().filter{it.kind in listOf("STRUCTURAL","DELETE_EDIT","RESOLUTION")}.any {c->
+        val pending=dao.allConflicts().filter{it.kind in undecidedKinds}.any {c->
             val a=JSONObject(c.data).optJSONArray("rows") ?: JSONArray()
             (0 until a.length()).any {i->val j=a.getJSONObject(i);val r=SyncRow.from(j.optJSONObject("change") ?: j);r.token==token}
         }
@@ -503,7 +507,11 @@ class SyncEngine(private val repo:Repository) {
         val held = ready.filter { it.kind != "checkpoint" && it.id !in setAside && dao.receipt(it.id)?.outcome != "applied" }
             .flatMap(::rows).filter { it.value != null }.groupBy { it.token }
         val decided = dao.decisions().map { it.id }.toSet()
-        return planSharedImport(incoming, SyncRows.snapshot(db), held, dao.allConflicts().map { it.id }.toSet(), decided, restoreDeleted)
+        // Shown, but not decided: a backup neither competes with the version shown nor settles the review.
+        val current = SyncRows.snapshot(db)
+        val undecided = dao.allConflicts().filter { it.kind in undecidedKinds && !JSONObject(it.data).has("reviewReason") }
+            .flatMap(::contested).filterTo(mutableSetOf()) { it in current && it in held }
+        return planSharedImport(incoming, current, held, undecided, dao.allConflicts().map { it.id }.toSet(), decided, restoreDeleted)
     }
 
     /**
@@ -629,17 +637,25 @@ class SyncEngine(private val repo:Repository) {
         val suppressed=chosen.flatMap{j->JSONArray(j.getString("suppressed")).let{a->(0 until a.length()).map{a.getString(it)}}}.toSet()
         val active=members.filter{it.first.id !in suppressed}
         val conflicts=mutableListOf<SyncConflict>();val blocked=mutableSetOf<String>()
+        // Single records left out of a group whose other records stay (PT-0053), and the versions an undecided record has.
+        val withheld=mutableSetOf<Pair<String,String>>();val undecided=linkedMapOf<String,List<SyncRow>>()
         while(true) {
-            val previous=blocked.size
-            active.filter{it.first.id !in blocked}.groupBy{it.second.token}.values.forEach { values->
+            val previous=blocked.size+withheld.size
+            active.filter{it.first.id !in blocked && (it.first.id to it.second.token) !in withheld}.groupBy{it.second.token}.values.forEach { values->
                 val h=heads(values)
                 if(h.map{semanticValue(it.second)}.distinct().size>1) {
                     val kind=if(h.first().second.table=="sync_decisions")"RESOLUTION" else if(h.any{it.second.value==null})"DELETE_EDIT" else "STRUCTURAL"
                     conflicts+=proposal(kind,"Competing changes need review",h)
-                    blocked+=values.filter { (g,_)-> !h.all{(head,_)->g.id!=head.id && before(g,head)} }.map{it.first.id}
+                    val competing=values.filter { (g,_)-> !h.all{(head,_)->g.id!=head.id && before(g,head)} }
+                    val table=h.first().second.table
+                    val profile=table in savedProfiles
+                    // A pump or feed is only shown undecided when nothing else was stored with any version of it.
+                    if(profile || table in shownUndecided && kind=="STRUCTURAL" && competing.all{(g,_)->decoded.getValue(g.id).size==1})
+                        undecided.putIfAbsent(h.first().second.token,h.map{it.second})
+                    competing.forEach {(g,r)-> if(profile && g.states && r.value!=null)withheld+=g.id to r.token else blocked+=g.id}
                 }
             }
-            if(previous==blocked.size)break
+            if(previous==blocked.size+withheld.size)break
         }
         // Different phase IDs/positions still belong to one parent routine, not independent sessions.
         active.filter{it.second.table=="session_phases" && it.second.value!=null}.groupBy{JSONObject(it.second.value!!).getString("sessionId")}.forEach { (_,entries)->
@@ -647,11 +663,15 @@ class SyncEngine(private val repo:Repository) {
             if(concurrent.size>1) {val relevant=entries.filter{it.first in concurrent};conflicts+=proposal("STRUCTURAL","Competing power-pump routines",relevant);blocked+=concurrent.map{it.id}}
         }
         val ordered=ready
+        val standIns=standIns(undecided,active.map{it.second})
+        val shown=mutableSetOf<String>()
         var projection:Map<String,SyncRow>
         val pending=mutableSetOf<String>()
         while(true) {
             val result=linkedMapOf<String,SyncRow>();val owner=mutableMapOf<String,String>()
-            ordered.filter{it.id !in blocked && it.id !in suppressed && it.id !in pending}.forEach {g->decoded.getValue(g.id).forEach{r->if(r.value==null)result.remove(r.token) else {result[r.token]=r;owner[r.token]=g.id}}}
+            ordered.filter{it.id !in blocked && it.id !in suppressed && it.id !in pending}.forEach {g->decoded.getValue(g.id).forEach{r->if((g.id to r.token) in withheld)Unit else if(r.value==null)result.remove(r.token) else {result[r.token]=r;owner[r.token]=g.id}}}
+            shown.clear()
+            standIns.forEach{r->if(r.token !in result && references(r).all{it in result}){result[r.token]=r;shown+=r.token}}
             val missing=result.values.filter{r->references(r).any { it !in result }}.mapNotNull{owner[it.token]}.toSet()-pending
             if(missing.isEmpty()){projection=result;break};pending+=missing
         }
@@ -659,7 +679,7 @@ class SyncEngine(private val repo:Repository) {
         // Derived conflicts are re-created; restored business alternatives remain explicit review items.
         val decisionsNow=dao.decisions().associateBy{it.id}
         conflicts.addAll(dao.reviews().filter{it.id !in decisionsNow}.map{review->conflictFromJson(JSONObject(review.snapshot))})
-        conflicts.addAll(SemanticConflicts.detect(repo).filter{it.id !in decisionsNow})
+        conflicts.addAll(SemanticConflicts.detect(repo,shown).filter{it.id !in decisionsNow})
         dao.clearConflicts()
         dao.clearHolds()
         val inventoryGroups = inventoryLinks(ready.filter { it.id !in blocked && it.id !in suppressed && it.id !in pending })
@@ -677,7 +697,26 @@ class SyncEngine(private val repo:Repository) {
             held.forEach { dao.hold(SyncHold(it, conflict.id)) }
         }
         validateProjection()
-        all.forEach {g->dao.receipt(SyncReceipt(g.id,g.digest,when {g.id !in readyIds || g.id in pending->"pending-dependency";g.id in blocked->"pending-conflict";else->"applied"}))}
+        val withheldGroups=withheld.mapTo(mutableSetOf()){it.first}
+        all.forEach {g->dao.receipt(SyncReceipt(g.id,g.digest,when {g.id !in readyIds || g.id in pending->"pending-dependency";g.id in blocked || g.id in withheldGroups->"pending-conflict";else->"applied"}))}
+    }
+    /**
+     * What is shown for a record that two devices hold in different first versions, until someone decides (PT-0053). It is only
+     * shown: no journal change is written, and the review keeps every version. The choice depends on the versions alone, so
+     * devices that hold the same changes show the same one: in use before archived, then the latest change, then by content.
+     * Parents come first. A record that stock or intervals depend on is left out, as before.
+     */
+    private fun standIns(undecided:Map<String,List<SyncRow>>,active:List<SyncRow>):List<SyncRow> {
+        if(undecided.isEmpty())return emptyList()
+        val depended=if(undecided.keys.none{it.substringBefore('/') in shownUndecided})emptySet() else active.filter{it.value!=null}.flatMap {row->
+            val field=when(row.table){"bags"->"sourceSession" to "sessions";"session_phases"->"sessionId" to "sessions";"feeding_withdrawals"->"feedingRecordId" to "feedings";else->null}
+            listOfNotNull(field?.let{(name,table)->JSONObject(row.value!!).let{j->if(j.isNull(name))null else syncToken(table,j.getString(name))}})
+        }.toSet()
+        val order=SyncRows.tables.keys.toList()
+        return undecided.filterKeys{it !in depended}.values.mapNotNull {versions->
+            versions.filter{it.value!=null}.maxWithOrNull(compareBy<SyncRow>{JSONObject(it.value!!).optInt("archived")==0}
+                .thenBy{JSONObject(it.value!!).optLong("updated")}.thenBy{syncHash(it.value!!)})
+        }.sortedBy{order.indexOf(it.table)}
     }
     private fun references(row:SyncRow):List<String> = syncReferences(row)
     private fun applyProjection(desired:Map<String,SyncRow>) {

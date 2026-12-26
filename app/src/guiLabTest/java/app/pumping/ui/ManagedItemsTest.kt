@@ -153,4 +153,17 @@ class ManagedItemsTest {
         val edit = compose.onNodeWithTag("pump-edit-p1").getBoundsInRoot()
         assertTrue("Edit below the name at font 1.5", edit.top >= name.bottom - 1.dp)
     }
+
+    /** Followup 24: an undecided saved pump is shown, marked, and offers its review instead of changes that would be refused. */
+    @Test fun anUndecidedItemOffersItsReview() {
+        val opened = mutableListOf<String>()
+        compose.setContent { app.pumping.ui.foundation.AppTheme(app.pumping.ui.foundation.ProductPalette.PINK, dark = true) { androidx.compose.foundation.layout.Row {
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.weight(1f)) { PumpManagerContent(pumps.toList(), pumpActions, {}, mapOf("pump_profiles/p1" to "r1")) { opened += it } }
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.weight(1f)) { FormulaManagerContent(formulas.toList(), formulaActions, {}, mapOf("formula_profiles/f1" to "r2"), { opened += it }) }
+        } } }
+        compose.onAllNodes(androidx.compose.ui.test.hasText("Needs review. One version is shown until you decide.")).let { assertEquals(2, it.fetchSemanticsNodes().size) }
+        compose.onNodeWithTag("pump-archive-p1").assertDoesNotExist(); compose.onNodeWithTag("formula-edit-f1").assertDoesNotExist()
+        compose.onNodeWithTag("pump-review-p1").performClick(); compose.onNodeWithTag("formula-review-f1").performClick()
+        assertEquals(listOf("r1", "r2"), opened)
+    }
 }

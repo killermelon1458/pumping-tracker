@@ -158,12 +158,12 @@ abstract class SyncBadgeBehavior {
 
     internal fun pump(id: String, day: Int, notes: String = "") = Session(id, day * 86_400_000L, day * 86_400_000L + 1_200_000, 1200, 100_000, notes = notes, created = 1, updated = 1)
 
-    internal suspend fun pair(relay: Boolean, phase: Long = 7_000) {
+    internal suspend fun pair(relay: Boolean, phase: Long = 7_000, before: suspend () -> Unit = {}) {
         val wall = wallClock(); val up = syncClock()
         ShadowSystemClock.advanceBy(Duration.ofMinutes(10))
         assertTrue("both clocks are virtual", wallClock() - wall >= 600_000 && syncClock() - up >= 600_000)
         a = device("A"); b = device("B")
-        a.repo.saveSession(pump("shared", 1))
+        a.repo.saveSession(pump("shared", 1)); before()
         val response = requireNotNull(b.preview.approvePhysicallyScanned(b.preview.inspect(a.preview.invitation())).response)
         peer = a.preview.approvePhysicallyScanned(a.preview.inspect(response)).relationship
         val direct = lan(b)
@@ -241,6 +241,22 @@ class SyncBadgeWaitingTest : SyncBadgeBehavior() {
     }
     @Test fun rule2_anOpenReviewDoesNotRemoveSyncedOverTheLocalNetwork() = withOpenReview(false)
     @Test fun rule2_anOpenReviewDoesNotRemoveSyncedOverTheRelay() = withOpenReview(true)
+
+    /** Followup 24: a saved pump that differs is shown on both devices while undecided, and the decision travels. */
+    private fun undecidedSavedPump(relay: Boolean) = runBlocking {
+        pair(relay) { for (d in listOf(a, b)) { d.repo.savePumpProfile(PumpProfile("p", nickname = "Hand", notes = d.name)); d.repo.saveSession(pump("own${d.name}", if (d === a) 3 else 4).copy(pumpProfileId = "p")) } }
+        a.save(pump("later", 5).copy(pumpProfileId = "p")); run(120); a.labels.clear(); b.labels.clear()
+        for (d in listOf(a, b)) { assertEquals(4, d.repo.dao.allSessions().size); assertEquals(1, d.repo.db.syncDao().allConflicts().size) }
+        assertEquals(a.repo.dao.allPumpProfiles(), b.repo.dao.allPumpProfiles())
+        run(600); report("undecided saved pump ${if (relay) "relay" else "lan"}")
+        for (d in listOf(a, b)) assertEquals(d.name, mapOf("Synced" to 600), d.counts())
+        val c = b.repo.db.syncDao().allConflicts().single()
+        b.repo.sync.selectVersion(c.id, org.json.JSONObject(c.data).getJSONArray("groups").getString(0)); b.cadence.woken(); b.due = 0; run(120)
+        for (d in listOf(a, b)) { assertEquals(4, d.repo.dao.allSessions().size); assertEquals(0, d.repo.db.syncDao().allConflicts().size) }
+        assertEquals(a.repo.dao.allPumpProfiles(), b.repo.dao.allPumpProfiles())
+    }
+    @Test fun anUndecidedSavedPumpHidesNothingOverTheLocalNetwork() = undecidedSavedPump(false)
+    @Test fun anUndecidedSavedPumpHidesNothingOverTheRelay() = undecidedSavedPump(true)
 
     /** The relay holds a change of A that never reaches B. A still has everything B has, and each check confirms it. */
     @Test fun rule2_pendingChangesAndCustodyDoNotRemoveSynced() = runBlocking {

@@ -277,6 +277,7 @@ fun ItemRow(
     accent: Accent = Accent.PRIMARY,
     tag: String,
     actions: List<RowAction>,
+    clickLabel: String = "Edit",
     onClick: () -> Unit,
 ) {
     val t = LocalAppTokens.current
@@ -292,7 +293,7 @@ fun ItemRow(
     }
     val main: @Composable (Modifier) -> Unit = { m ->
         Box(m) {
-            RowFrame(Modifier.clickable(role = Role.Button, onClickLabel = "Edit", onClick = onClick).testTag(tag), icon, accent, true, null) {
+            RowFrame(Modifier.clickable(role = Role.Button, onClickLabel = clickLabel, onClick = onClick).testTag(tag), icon, accent, true, null) {
                 RowTitle(title)
                 if (summary != null) RowSummary(summary)
             }

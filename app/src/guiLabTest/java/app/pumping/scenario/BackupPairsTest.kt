@@ -121,16 +121,18 @@ class BackupPairsTest {
     }
 
     /**
-     * Each phone imports its own file first and both join with Merge. All decisions and records arrive, but until the saved
-     * pump is decided, the pumps logged with it are out of the lists (PT-0053). The owner guide does not use this order.
+     * Each phone imports its own file first and both join with Merge. Until 1.6.42-gui this hid 22 of 52 pumps until the
+     * saved pump was decided (PT-0053).
      */
     @Test fun pair2ImportedOnEachPhoneBeforePairing() = runBlocking {
         val f = shared(); val a = stores.store(); val b = stores.store()
         a.add(f.phoneA, replace = true); b.add(f.phoneB, replace = true); val all = records(a).keys + records(b).keys
         stores.merge(a, b); same(a, b); assertEquals(5, loadedReviews(a).items.size)
-        assertEquals(30, a.dao.allSessions().size)
+        // The one feed that is out was deleted on phone B and kept on phone A: a deletion waits for its decision, as before.
+        assertEquals(listOf(52, 49, 3, 2, 1), a.counts()); assertEquals(1, (all - records(b).keys).size)
+        assertEquals(listOf(ReviewKind.EDIT_OR_DELETE to "Feed", ReviewKind.EDITS to "Feed", ReviewKind.EDITS to "Pump", ReviewKind.EDITS to "Saved pump · Wearable", ReviewKind.DUPLICATE_RECORDS to "Two similar pumps"), a.titles())
         val loaded = loadedReviews(a); val text = detailOf(loaded.items.single { "Wearable" in it.title }, loaded).waiting
-        assertEquals("Until you decide, this saved pump and pumps logged with it are not shown in the rest of the app. Nothing is lost: they come back with your choice.", text)
+        assertEquals("Until you decide, the rest of the app shows the saved pump from the other device. Nothing is chosen yet, and pumps logged with it are not affected.", text)
         settle(a); stores.exchange(a, b); same(a, b); assertEquals(all, records(b).keys); assertEquals(listOf(52, 50, 3, 2, 1), b.counts())
     }
 

@@ -51,7 +51,11 @@ class PumpActions(
 @Composable
 fun PumpManager(vm: PumpViewModel, close: () -> Unit) {
     val profiles by vm.pumps.collectAsStateWithLifecycle()
-    PumpManagerContent(profiles, remember(vm) { PumpActions(vm::launch, { vm.repo.savePumpProfile(it) }, { id, a -> vm.repo.archivePumpProfile(id, a) }) }, close)
+    val conflicts by vm.syncConflicts.collectAsStateWithLifecycle()
+    val undecided = remember(conflicts) { conflicts.recordConflictIds() }
+    var review by rememberSaveable { mutableStateOf<String?>(null) }
+    PumpManagerContent(profiles, remember(vm) { PumpActions(vm::launch, { vm.repo.savePumpProfile(it) }, { id, a -> vm.repo.archivePumpProfile(id, a) }) }, close, undecided) { review = it }
+    review?.let { ProfileReview(vm, it) { review = null } }
 }
 
 /**
@@ -59,7 +63,9 @@ fun PumpManager(vm: PumpViewModel, close: () -> Unit) {
  * stated beside the action, and the editor as a nested page. Same records and repository calls as before.
  */
 @Composable
-fun PumpManagerContent(profiles: List<PumpProfile>, actions: PumpActions, close: () -> Unit) {
+fun PumpManagerContent(profiles: List<PumpProfile>, actions: PumpActions, close: () -> Unit,
+    /** Open reviews by "table/id"; such a pump offers its review instead of changes. */
+    undecided: Map<String, String> = emptyMap(), onReview: (String) -> Unit = {}) {
     val nav = rememberManagerNav()
     if (nav.sub != null) {
         val existing = profiles.find { it.id == nav.editing }
@@ -72,18 +78,24 @@ fun PumpManagerContent(profiles: List<PumpProfile>, actions: PumpActions, close:
         AppGroup("Active pumps",
             footer = "Choose a pump when logging. Archive hides a pump from new sessions; past sessions keep it, and you can restore it.") {
             row { AddRow("Add new pump", if (profiles.isEmpty()) "Brand and model are optional" else null, "pump-add") { nav.open(ManagerNav.ADD) } }
-            profiles.filter { !it.archived }.forEach { p -> row { PumpRow(p, actions, nav) } }
+            profiles.filter { !it.archived }.forEach { p -> row { PumpRow(p, actions, nav, undecided["pump_profiles/${p.id}"], onReview) } }
         }
         val archived = profiles.filter { it.archived }
         if (archived.isNotEmpty()) AppGroup("Archived pumps",
             footer = "Not offered when logging. Past sessions stay linked to them. Restore a pump to offer it again.") {
-            archived.forEach { p -> row { PumpRow(p, actions, nav) } }
+            archived.forEach { p -> row { PumpRow(p, actions, nav, undecided["pump_profiles/${p.id}"], onReview) } }
         }
     }
 }
 
 @Composable
-private fun PumpRow(p: PumpProfile, actions: PumpActions, nav: ManagerNav) {
+private fun PumpRow(p: PumpProfile, actions: PumpActions, nav: ManagerNav, review: String?, onReview: (String) -> Unit) {
+    if (review != null) {
+        val open = { onReview(review) }
+        ItemRow(p.nickname, UNDECIDED_IN_LIST, Icons.Outlined.WaterDrop, Accent.WARNING, "pump-profile-${p.id}",
+            listOf(RowAction("Review", "pump-review-${p.id}", "Review ${p.nickname}", open)), "Review", open)
+        return
+    }
     val edit = { nav.open(ManagerNav.EDIT + p.id) }
     val toggle = RowAction(if (p.archived) "Restore" else "Archive", "pump-archive-${p.id}",
         if (p.archived) "Restore ${p.nickname}" else "Archive ${p.nickname}. Past sessions keep it.") {
@@ -91,7 +103,7 @@ private fun PumpRow(p: PumpProfile, actions: PumpActions, nav: ManagerNav) {
     }
     ItemRow(p.nickname, listOf(p.type.label, p.customType, p.brand, p.model).filter { it.isNotBlank() }.joinToString(" · "),
         Icons.Outlined.WaterDrop, if (p.archived) Accent.NEUTRAL else Accent.PRIMARY, "pump-profile-${p.id}",
-        listOf(RowAction("Edit", "pump-edit-${p.id}", "Edit ${p.nickname}", edit), toggle), edit)
+        listOf(RowAction("Edit", "pump-edit-${p.id}", "Edit ${p.nickname}", edit), toggle), onClick = edit)
 }
 
 @androidx.compose.runtime.Immutable

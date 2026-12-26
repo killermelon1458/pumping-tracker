@@ -124,7 +124,9 @@ class PairedImportRulesTest {
         val two = phone(); two.saveSession(pump("x", 1, "second")); (12..16).forEach { two.saveSession(pump("two$it", it)) }
         val (a, b) = paired(export(phone().also { it.saveSession(pump("own", 30)) }))
         import(a, export(one)); import(b, export(two)); stores.exchange(a, b)
-        for (r in listOf(a, b)) assertEquals(11, r.dao.allSessions().size)
+        // The competing record too, in one version (followup 24, PT-0053; until then 11).
+        for (r in listOf(a, b)) assertEquals(12, r.dao.allSessions().size)
+        assertEquals(records(a), records(b))
         val c = reviews(a).single()
         a.sync.selectVersion(c.id, c.groups().last()); same(a, b)
         assertEquals(12, a.dao.allSessions().size)

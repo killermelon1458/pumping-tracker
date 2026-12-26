@@ -1,10 +1,14 @@
 package app.pumping.ui
 
+import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.pumping.PumpViewModel
 import app.pumping.data.*
@@ -50,6 +54,21 @@ internal fun List<SyncConflict>.recordConflictIds(): Map<String, String> = build
             val (_, values) = SyncRows.clauses(row.table, row.key)
             if (values.size == 1) putIfAbsent("${row.table}/${values[0]}", conflict.id)
         }
+    }
+}
+
+/** Said wherever a saved pump or formula with an open review is listed or chosen (followup 24, PT-0053). */
+internal const val UNDECIDED_IN_LIST = "Needs review. One version is shown until you decide."
+internal const val UNDECIDED_IN_EDITOR = "This one has a review waiting. You can use it meanwhile."
+
+/** Opens the review of a saved pump or formula over its list. */
+@Composable
+internal fun ProfileReview(vm: PumpViewModel, focus: String, close: () -> Unit) {
+    val s by vm.settings.collectAsStateWithLifecycle()
+    Dialog(close, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        PumpingFoundationTheme(s) { Surface(Modifier.fillMaxSize().systemBarsPadding()) {
+            SyncReviewScreen(vm, s, focus, close) { _, _, _ -> close(); vm.error.value = "Open Settings, then Conflict review, to correct a pump or feed by hand." }
+        } }
     }
 }
 
