@@ -1,6 +1,6 @@
 # Conflict review: design and behavior (followup 21)
 
-**Status:** implemented on `dev/gui` 2026-12-24 (1.6.41-gui); owner review pending. Test guide: §6. This is the reference for the Conflict
+**Status:** implemented on `dev/gui` 2026-12-24 (1.6.41-gui). **Accepted by the owner 2026-12-26** on 1.6.42-gui, on one phone with the followup 19 conflict files: "The new resolution GUI is fantastic." **Preserve this design; a later change needs a stated reason.** Not covered by that review: two phones, tablets. Test guide: §6. This is the reference for the Conflict
 review screen. The engine ([handoff](../sync/CONFLICT_ENGINE_AND_GUI_HANDOFF.md)) decides what a review is and what each
 choice does. This screen only presents it. Requirements CONF-*: [NEXT_PROTOTYPE_BACKLOG.md](NEXT_PROTOTYPE_BACKLOG.md).
 
@@ -71,7 +71,11 @@ group**: every record that device changed together. The other group is dropped w
 | **Backup versions** (STRUCTURAL, `reviewReason` IMPORT) | Current and backup rows, possibly many records | Select (all records together); by hand for a single pump or feed | "Use the backup" is refused if the records changed since the import: import again. Since followup 22 each record of a backup has its own review ([PAIRED_IMPORT.md](../sync/PAIRED_IMPORT.md)) |
 | **Restore deleted records** (DELETE_EDIT, RESTORE) | Backup rows and deletion markers | Select | Same |
 
-**Effects while waiting:** edits show the earlier value both devices agreed on, or nothing if there is none. INVENTORY and
+**Effects while waiting:** edits show the earlier value both devices agreed on. If there is none, one of the versions is shown
+(followup 24, PT-0053), for a saved pump, a formula, and a pump or feed that nothing in the stash depends on. The review names
+that version and says that nothing is chosen yet. My pumps and My formulas mark it **Needs review** with a Review button in
+place of Edit and Archive. A pump or feed whose stock is involved, an undecided interval list and a deleted record are still not
+shown. Rule: [PAIRED_IMPORT.md](../sync/PAIRED_IMPORT.md). INVENTORY and
 ALLOCATION put their bags on hold. The engine extends a hold to bags it treats as one stock operation (PT-0046).
 
 ## 5. Known gaps

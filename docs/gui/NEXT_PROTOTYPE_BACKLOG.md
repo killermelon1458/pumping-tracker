@@ -120,3 +120,12 @@ The owner reviewed screenshots of the conflict cards. These are requirements for
 - PT-0032.
 - Final legal approval.
 - Release qualification.
+
+## Owner review of 1.6.42-gui (2026-12-26; Exchange followup 24)
+
+One phone, with the older conflict files (`importable-fixtures-2026-12-24`).
+
+- **The conflict review is accepted:** "The new resolution GUI is fantastic." Preserve its design; later changes need a stated reason.
+- **The older conflict files are the preferred owner test set** ("alot more useful" than expected). Keep them, keep them working with new
+  builds, and keep their README current. Do not retire them in favor of the backup pairs.
+- **Not reported on, so not accepted:** the import page, the backup pairs, two-phone use. Tablet layout is untested.

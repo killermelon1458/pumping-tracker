@@ -1,12 +1,9 @@
 # Owner test fixtures (followup 19)
 
-> **Written for 1.6.40-gui.** Screen names and steps below describe that version. The files still import in newer versions, where
-> the import page names its actions **Merge into these records** and **Replace all records**, and each review names its record.
-> For realistic records from two phones, use [OWNER_BACKUP_PAIRS.md](OWNER_BACKUP_PAIRS.md). These seven files stay as
-> synthetic edge cases.
+> **The owner's preferred test files** (2026-12-26). Steps and names below are for 1.6.42-gui and newer. For realistic records
+> from two phones there is also [OWNER_BACKUP_PAIRS.md](OWNER_BACKUP_PAIRS.md).
 
-Seven ordinary Pumping backups with invented records, for the **Pumping GUI** development app (built for and checked
-on 1.6.40-gui). They use the app's normal native backup format (version 7). Six contain unresolved conflict reviews.
+Seven ordinary Pumping backups with invented records, for the **Pumping GUI** development app. They use the app's normal native backup format (version 7). Six contain unresolved conflict reviews.
 
 **Development app only.** Import replaces every record in the app you import into. Check that the app is named
 **Pumping GUI**, never your daily Pumping app. Policy: [DEVELOPMENT.md](../../DEVELOPMENT.md), "Release and development
@@ -17,12 +14,14 @@ data".
 1. Copy the files to the phone's Downloads folder.
 2. In Pumping GUI: **Settings → Backup & restore → Import backup**, then pick a file. The picker may shorten names; go by
    the number at the front.
-3. Choose **Replace**. Do not use Merge between these files.
-4. Turn on **Restore supported preferences** if you want the file's settings (tap the switch itself, not its label).
-5. **Save safety backup**, choose where to save it, then confirm **Replace all native records?**
-6. To start over, import the file again the same way.
+3. A page opens that says what is in the file. Nothing is stored yet.
+4. Turn on **Also use the backup's preferences** if you want the file's settings.
+5. Under **Replace**, tap **Replace all records**, choose where to save the safety backup, then confirm **Replace all records**.
+   This gives exactly the counts below. **Merge into these records** works too, but then your own records stay and some reviews
+   can differ.
+6. **Open Conflict review** on the last page goes straight to the reviews. To start over, import the file again the same way.
 
-If the app is paired, Replace is not offered. Unpair first (Settings → Synchronization), or clear the app's storage.
+If the app is paired, Replace is not available. Unpair first (Settings → Synchronization), or clear the app's storage.
 
 **Settings:** the switch restores mL units, the dark theme, storage durations (4 / 180 / 365 days), the deep freezer,
 savings cost (30), the feeding reminder interval (180 min) and its Start reference. The journey name and goal always come
@@ -50,8 +49,9 @@ Bags left (mL): #1 95, #2 89, #3 82, #4 76, #5 0, #6 10, #7 50, #8 20, #9 30, #1
 
 ## 3. Reviews to expect
 
-Tap the red **!** badge with a number at the top of Pump (or Settings → Conflict review), then **Review** on a
-card. The cards do not say which record they mean (PT-0028), so use this list. Until you decide, a record edited on both phones may show its original values.
+Tap the red **!** badge with a number at the top of Pump, or Settings → Conflict review. Each review names its record and says why
+it needs a decision. Open it, choose, and check the outcome before you confirm. Until you decide, a record edited on both phones
+may show its original values.
 
 **File 2:** each review has two versions of the same record.
 
@@ -61,7 +61,7 @@ card. The cards do not say which record they mean (PT-0028), so use this list. U
 | Pump, 21 Dec 11:00 (100 mL) | edited note | deleted |
 | Pump, 22 Dec 09:00 (110 mL) | 09:10–09:30 | 09:00–09:25 |
 | Feed, 22 Dec 10:00 (90 mL) | all formula, Formula A | 60 mL breast milk + 30 mL formula |
-| Pump in My pumps, "Wearable" | renamed "Wearable left" | archived |
+| Pump in My pumps, "Wearable" | renamed "Wearable left" | hidden from the list (archived) |
 | Formula A | brand "Example Nutrition Plus" | variant "Gentle" |
 | Journey goal | 22 Apr 2027 | 8 Mar 2027 |
 
@@ -74,13 +74,13 @@ card. The cards do not say which record they mean (PT-0028), so use this list. U
 - All six bags are on hold until bag #1 is resolved (PT-0046).
 
 **File 5:** pumps on 22 Dec at 08:00 (110 mL, with a 50 mL bag) and 08:01 (112 mL); feeds at 12:00, both 90 mL. Try
-Merge duplicates and Keep both.
+**One pump: keep 110 mL** and **Keep both**.
 
 **File 6:** pump, 22 Dec 10:00. Each device resolved the same conflict differently, which leaves three linked reviews.
 Resolving one or two can clear the rest.
 
 **File 7:** power pump, 22 Dec 16:00. Known defect PT-0032: both versions are identical, so this review should not
-exist. The import dialog says 0 sessions because the pump is hidden; it appears once you pick a version.
+exist. The import page counts no pump because it is hidden; it appears once you pick a version.
 
 A restored review stays until you resolve it **in Conflict review**. Editing the record elsewhere does not clear it.
 
@@ -112,8 +112,7 @@ made on one phone only is reported as a conflict, and the two power routines rai
 6. **Both:** Resume synchronization, and **Sync now** if nothing happens within a minute. Expect
    **7** reviews on both phones. Resolve on one phone; the other follows.
 
-**In 1.6.40-gui, a backup exported while the "Linked bags exceed" review is open cannot be imported** (PT-0045). That is
-why no file contains that case. It is fixed for the next GUI build, which can also import backups already made that way.
+No file contains the "Linked bags exceed" case, because 1.6.40-gui could not import it (PT-0045). Fixed since 1.6.41-gui.
 
 ## 5. What was checked
 

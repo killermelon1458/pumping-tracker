@@ -57,8 +57,10 @@ Reviews about an older copy of a record need a paired phone, because only then i
 | 4. Look at both phones | 52 pumps, 50 feeds, 3 bags. 4 reviews: pump 18 Dec 07:00 (130 or 115 mL), feed 18 Dec 17:00 (100 or 70 mL), **Wearable** (hidden or in your list), and a pump logged twice on 23 Dec 21:00 |
 | 5. Settle them on either phone | The same result on both, and no other record changes |
 
-**Do not** import the two Pair 2 files on two phones and then pair with **Merge records**. Nothing is lost, but until you decide
-about **Wearable**, 22 pumps logged with it are missing from the lists (known problem PT-0053).
+**Another order, in versions after 1.6.42-gui:** import each Pair 2 file on its own phone, then pair with **Merge records**.
+Expect 52 pumps and 49 feeds on both phones and 5 reviews. The missing feed was deleted on phone B and waits for its review.
+**Wearable** is marked **Needs review** in My pumps, and the pumps logged with it stay in the lists. In 1.6.42-gui and older, 22
+pumps are missing until you decide (PT-0053).
 
 ## How the files were made and checked
 

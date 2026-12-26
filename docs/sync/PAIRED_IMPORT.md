@@ -28,7 +28,7 @@ set the other group aside as a whole, and compaction erased it. (PT-0048)
 
 ## Mixed versions
 
-**The projection is unchanged**, and so are the schema, the protocol and the backup format. An older app applies the new groups
+**Followup 22 left the projection unchanged**, and so are the schema, the protocol and the backup format. An older app applies the new groups
 as ordinary changes. Checked with the 1.6.41-gui source and this source taking turns on the same databases, in both directions.
 What an older app does itself is not repaired: an import made there is still one group, and a choice made there still sets
 whole groups aside.
@@ -56,11 +56,28 @@ whole groups aside.
 
 ## Remaining limits
 
-- **PT-0053:** when both devices add *different versions of one record* before they synchronize, or Merge pairing finds such a record, that
-  record and the rows linked to it are not shown until it is decided. Unrelated records are. Showing one version meanwhile
-  needs a change of the projection, and devices with different app versions would then show different records.
+- A disputed **pump or feed with stock** (bags, withdrawals) or with power-pump intervals, and a record **deleted on one device
+  and kept on the other**, stay out of the lists until decided, together with the stock that belongs to them.
 - A large import takes longer to reach the other device than one message did: 270 records took 34 seconds over the local
   network and 136 seconds over the relay in the two-device test. The badge says "Syncing" throughout.
+
+## Records without a common version (followup 24, PT-0053)
+
+Merge pairing, or two imports before the devices synchronize, can give both devices *different first versions of one record*. Until
+1.6.42-gui neither was shown, nor any record that referred to it.
+
+- **A saved pump or formula never hides what uses it.** `SyncEngine.reconcile` leaves out only the disputed row, not its group,
+  and shows one of its versions (`standIns`).
+- **Which one:** one that is in use before an archived one; then the latest change (formulas, pumps and feeds record it, saved pumps do not);
+  then by content hash. The rule reads only the versions, so devices with the same changes show the same one in any order of arrival.
+- **It is display only.** No journal change is written, the review keeps every version, and its groups stay `pending-conflict`,
+  so nothing is compacted. The record cannot be edited, archived or deleted except by its review, it is not compared for
+  duplicates, and a backup neither competes with it nor settles it.
+- **Pumps and feeds** follow the same rule when each version was stored alone, without bags, withdrawals or intervals.
+  Anything with stock is unchanged: it is out of the lists and cannot be spent until decided. Showing it would need a design for
+  stock whose source is undecided.
+- **Mixed versions:** 1.6.42-gui and older still hide these records; the journal is the same, so both show the same records once
+  the review is decided or both are updated. Existing stores recover when the updated app starts.
 
 ## Imports used to stop confirmations (PT-0052)
 
